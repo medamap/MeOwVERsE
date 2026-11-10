@@ -180,6 +180,13 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             reverses_verdict_id TEXT REFERENCES verdicts(verdict_id), prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL);
         CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
         CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
+        """,
+        """
+        CREATE TABLE archives (
+            archive_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            seq INTEGER NOT NULL CHECK(seq > 0), action_kind TEXT NOT NULL,
+            zip_path TEXT NOT NULL UNIQUE, zip_hash TEXT NOT NULL, manifest_ref TEXT NOT NULL,
+            created_at TEXT NOT NULL, UNIQUE(ticket_id,seq));
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
