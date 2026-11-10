@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.Common.Domain;
 using MeOwVERsE.Common.Infrastructure;
 using MeOwVERsE.KittenKitten.Core.Application;
@@ -17,6 +18,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton<IActorRepository, InMemoryActorRepository>();
         services.TryAddSingleton<RegistryService>();
+        services.TryAddSingleton<IExecutionRegistry, ExecutionRegistry>();
         return services;
     }
 

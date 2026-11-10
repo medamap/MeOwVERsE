@@ -1,9 +1,9 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Domain;
 
 namespace MeOwVERsE.KittenKitten.Registry.Domain;
 
 public enum ActorKind { Human, Cli, Api, Manual }
-public enum CliKind { Codex, OpenCode, ClaudeCode, Gemini, Other }
 public enum ActorState { Active, Disabled, Excluded }
 
 /// <summary>Immutable registration snapshot. Models can only come from a probe.</summary>

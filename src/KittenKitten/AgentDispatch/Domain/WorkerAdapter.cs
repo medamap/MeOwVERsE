@@ -1,15 +1,7 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Text.Json.Serialization;
 
 namespace MeOwVERsE.KittenKitten.AgentDispatch.Domain;
-
-[JsonConverter(typeof(JsonStringEnumConverter<ErrorKind>))]
-public enum ErrorKind { auth, quota, context, model_unavailable, network, sandbox, unknown }
-
-public sealed record AdapterError(
-    [property: JsonPropertyName("code")] string Code,
-    [property: JsonPropertyName("kind")] ErrorKind Kind,
-    [property: JsonPropertyName("message")] string Message,
-    [property: JsonPropertyName("details")] string Details);
 
 public sealed record SpawnRequest(string TicketId, string InstructionReference, string WorkingDirectory,
     string Sandbox, string Model, string PromptReference);
@@ -30,18 +22,6 @@ public sealed record SpawnResult(string? SessionId, DateTimeOffset? StartedAt,
 }
 
 public sealed record InterruptResult(bool Succeeded, AdapterError? Error);
-
-/// <summary>MV5 §4.3 snapshot. Kept local to avoid a dependency on the Registry responsibility.</summary>
-public sealed record ProbeResult(
-    [property: JsonPropertyName("cliKind")] string CliKind,
-    [property: JsonPropertyName("version")] string Version,
-    [property: JsonPropertyName("authStatus")] string AuthStatus,
-    [property: JsonPropertyName("models")] IReadOnlyList<string> Models,
-    [property: JsonPropertyName("probedAt")] DateTimeOffset ProbedAt,
-    [property: JsonPropertyName("rawSummary")] string RawSummary)
-{
-    [JsonIgnore] public AdapterError? Error { get; init; }
-}
 
 public interface IWorkerAdapter
 {

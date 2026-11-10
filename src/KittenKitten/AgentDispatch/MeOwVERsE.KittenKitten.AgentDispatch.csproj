@@ -9,4 +9,9 @@
   <ItemGroup>
     <None Update="Infrastructure/error-patterns.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/MeOwVERsE.KittenKitten.Core.csproj" />
+    <ProjectReference Include="../../Common/MeOwVERsE.Common.csproj" />
+    <ProjectReference Include="../Common/MeOwVERsE.KittenKitten.Common.csproj" />
+  </ItemGroup>
 </Project>

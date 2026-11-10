@@ -67,9 +67,9 @@ public sealed class SqlitePersistenceTests
         var before = file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key");
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key"));
-        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("3", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
-        Assert.Equal("actors,events,force_authorizations,force_operations,meta,ticket_relations,tickets",
+        Assert.Equal("actors,events,force_authorizations,force_operations,meta,sessions,ticket_relations,tickets",
             file.Scalar("SELECT group_concat(name,',') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)"));
     }
 
@@ -258,7 +258,7 @@ public sealed class SqlitePersistenceTests
         var before = tables.Select(file.Dump).ToArray();
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, tables.Select(file.Dump));
-        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("3", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2026-11-10T00:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
         Assert.Equal("50", file.Scalar("SELECT value FROM meta WHERE key='ticket_number:KKT-'"));
@@ -289,9 +289,84 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(schema, file.Dump("sqlite_master"));
         file.Execute("DROP TABLE actors");
         using var db = new SqliteTicketingDatabase(file.ConnectionString);
-        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("3", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2", file.Scalar("SELECT count(*) FROM actors"));
     }
+
+    [Fact]
+    public void V2UpgradePreservesActorsTicketsAndMetadataAndAddsSessionConstraints()
+    {
+        using var file = new DatabaseFile();
+        file.Execute(V1Schema);
+        file.Execute(V2ActorsSchema);
+        file.Execute("""
+            UPDATE meta SET value='2' WHERE key='schema_version';
+            INSERT INTO meta VALUES('migration:0002','2026-11-10T01:00:00Z');
+            UPDATE actors SET display_name='custom seed', state='disabled' WHERE actor_id='gemini';
+            INSERT INTO tickets(ticket_id,title,kind,status,baseline_json,created_at,updated_at)
+                VALUES('KKT-0001','existing','chore','ready','{"head":"old"}',
+                    '2026-11-10T00:00:00Z','2026-11-10T00:00:00Z');
+            """);
+        var actors = file.Dump("actors");
+        var tickets = file.Dump("tickets");
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        Assert.Equal(actors, file.Dump("actors"));
+        Assert.Equal(tickets, file.Dump("tickets"));
+        Assert.Equal("3", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("2026-11-10T01:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
+        Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0003'"));
+        Assert.Equal("1", file.Scalar("SELECT count(*) FROM sqlite_master WHERE name='sessions_external_session_id' AND sql LIKE '%UNIQUE%WHERE ended_at IS NULL%'"));
+        Assert.Equal("2", file.Scalar("SELECT count(*) FROM pragma_foreign_key_list('sessions')"));
+        file.Execute("""
+            INSERT INTO actors(actor_id,actor_kind,cli_kind,state,created_at,updated_at)
+                VALUES('fake-worker','cli','fake','disabled','2026-11-11T00:00:00Z','2026-11-11T00:00:00Z');
+            """);
+        Assert.Equal("fake", file.Scalar("SELECT cli_kind FROM actors WHERE actor_id='fake-worker'"));
+    }
+
+    [Fact]
+    public void FailedV3UpgradeRollsBackActorRebuildAndCanBeRetried()
+    {
+        using var file = new DatabaseFile();
+        file.Execute(V1Schema);
+        file.Execute(V2ActorsSchema);
+        file.Execute("UPDATE meta SET value='2' WHERE key='schema_version'; CREATE TABLE sessions(existing TEXT)");
+        var actors = file.Dump("actors");
+        var metadata = file.Dump("meta");
+        var schema = file.Dump("sqlite_master");
+        Assert.Throws<SqliteException>(() => new SqliteTicketingDatabase(file.ConnectionString));
+        Assert.Equal(actors, file.Dump("actors"));
+        Assert.Equal(metadata, file.Dump("meta"));
+        Assert.Equal(schema, file.Dump("sqlite_master"));
+        file.Execute("DROP TABLE sessions");
+        using var db = new SqliteTicketingDatabase(file.ConnectionString);
+        Assert.Equal("3", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal(actors, file.Dump("actors"));
+    }
+
+    // Frozen KKT-0201 v2 migration, applied to the frozen v1 schema below.
+    private const string V2ActorsSchema = """
+        CREATE TABLE actors (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('gemini','Gemini CLI','cli','gemini','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('claude-code','Claude Code','cli','claude_code','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+        """;
 
     // Frozen KKT-0105 schema: exercises an actual pre-Registry database, not a v2 DB relabeled v1.
     private const string V1Schema = """

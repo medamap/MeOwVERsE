@@ -56,7 +56,7 @@ case "$scenario" in
     network-error) fail 'network error' ;;
     sandbox-error) fail 'sandbox denied' ;;
     unknown-crash) fail 'unexpected fixture crash' ;;
-    success|no-session-id|garbled-session-id|interruptible) ;;
+    success|no-session-id|garbled-session-id|interruptible|quota-after-start|auth-after-start) ;;
     *) fail 'unknown scenario' ;;
 esac
 if [ "$operation" = probe ]; then
@@ -75,6 +75,10 @@ case "$scenario" in
     no-session-id) ;;
     garbled-session-id) printf '{"type":"thread.started","thread_id":"broken-session-id"}\n' ;;
     *) printf '{"type":"thread.started","thread_id":"%s"}\n' "$known_id" ;;
+esac
+case "$scenario" in
+    quota-after-start) fail 'quota exceeded' ;;
+    auth-after-start) fail 'authentication failed' ;;
 esac
 printf '{"type":"item.completed","item":{"type":"agent_message","text":"fake work output"}}\n'
 if [ "$scenario" = interruptible ]; then

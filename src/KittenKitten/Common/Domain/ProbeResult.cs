@@ -1,8 +1,11 @@
 using System.Text.Json.Serialization;
 
-namespace MeOwVERsE.KittenKitten.Registry.Domain;
+namespace MeOwVERsE.KittenKitten.Common.Domain;
 
-public sealed class ProbeResult
+[JsonConverter(typeof(CliKindJsonConverter))]
+public enum CliKind { Codex, OpenCode, ClaudeCode, Gemini, Other, Fake }
+
+public sealed record ProbeResult
 {
     [JsonPropertyName("cliKind")]
     public CliKind CliKind { get; }
@@ -16,6 +19,7 @@ public sealed class ProbeResult
     public DateTimeOffset ProbedAt { get; }
     [JsonPropertyName("rawSummary")]
     public string RawSummary { get; }
+    [JsonIgnore] public AdapterError? Error { get; init; }
     // MV5 does not specify an authStatus vocabulary. Only explicit "valid" grants activation.
     [JsonIgnore]
     public bool IsAuthenticated => AuthStatus == "valid";
@@ -34,3 +38,5 @@ public sealed class ProbeResult
         Models = Array.AsReadOnly(models.ToArray()); ProbedAt = probedAt; RawSummary = rawSummary;
     }
 }
+
+public sealed class CliKindJsonConverter() : JsonStringEnumConverter<CliKind>(System.Text.Json.JsonNamingPolicy.CamelCase, false);

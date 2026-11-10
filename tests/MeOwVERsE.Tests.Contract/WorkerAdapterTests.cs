@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Text.Json;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
@@ -106,7 +107,7 @@ public sealed class WorkerAdapterTests : IDisposable
         await using var adapter = Adapter();
         var result = await adapter.ProbeAsync().WaitAsync(Timeout);
         Assert.Null(result.Error);
-        Assert.Equal("fake", result.CliKind);
+        Assert.Equal(CliKind.Fake, result.CliKind);
         Assert.Equal("1.0.0", result.Version);
         Assert.Equal("valid", result.AuthStatus);
         Assert.Equal(["fake-model", "fake-model-secondary"], result.Models);
