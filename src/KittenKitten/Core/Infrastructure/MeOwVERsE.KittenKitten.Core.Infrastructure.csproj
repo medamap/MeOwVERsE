@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../Domain/MeOwVERsE.KittenKitten.Core.Domain.csproj" />
-    <ProjectReference Include="../Application/MeOwVERsE.KittenKitten.Core.Application.csproj" />
-  </ItemGroup>
-</Project>

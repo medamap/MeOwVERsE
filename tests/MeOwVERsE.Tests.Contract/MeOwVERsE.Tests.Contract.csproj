@@ -8,13 +8,12 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <PackageReference Include="MessagePack" />
+    <PackageReference Include="MessagePipe" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Global/Domain/MeOwVERsE.Global.Domain.csproj" />
-    <ProjectReference Include="../../src/Global/Application/MeOwVERsE.Global.Application.csproj" />
-    <ProjectReference Include="../../src/Global/Infrastructure/MeOwVERsE.Global.Infrastructure.csproj" />
-    <ProjectReference Include="../../src/KittenKitten/Core/Application/MeOwVERsE.KittenKitten.Core.Application.csproj" />
-    <ProjectReference Include="../../src/Common/Domain/MeOwVERsE.Common.Domain.csproj" />
-    <ProjectReference Include="../../src/Common/Application/MeOwVERsE.Common.Application.csproj" />
+    <ProjectReference Include="../../src/Global/MeOwVERsE.Global.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />
   </ItemGroup>
 </Project>

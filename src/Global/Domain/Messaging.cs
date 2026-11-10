@@ -1,7 +1,4 @@
-using System.Runtime.CompilerServices;
 using MessagePack;
-
-[assembly: InternalsVisibleTo("MeOwVERsE.Global.Application")]
 
 namespace MeOwVERsE.Global.Domain;
 
