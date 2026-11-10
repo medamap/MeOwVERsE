@@ -1,0 +1,44 @@
+using MeOwVERsE.Common.Domain;
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
+
+namespace MeOwVERsE.KittenKitten.Registry.Application;
+
+/// <summary>Actor authorization at the command boundary; state rules remain in Ticketing.</summary>
+public sealed class TicketCommandService(RegistryService registry, TicketingService ticketing,
+    IForceAuthorizationStore authorizations, IClock clock)
+{
+    public ActorId RequireActor(string id)
+    {
+        var actor = new ActorId(id);
+        if (registry.GetActor(actor) is null) throw new ArgumentException($"Actor '{id}' is not registered.");
+        return actor;
+    }
+
+    public IReadOnlyList<Ticket> Register(IReadOnlyList<TicketRegistration> tickets,
+        IReadOnlyList<TicketRelationRequest> relations, ActorId actor)
+    {
+        RequireActor(actor.Value);
+        foreach (var ticket in tickets)
+            if (ticket.Assignee is { } assignee) RequireActor(assignee.Value);
+        return Value(ticketing.RegisterTickets(tickets, relations, actor));
+    }
+
+    public Ticket Cancel(TicketId id, ActorId actor, string reason)
+    {
+        registry.RequireBoss(actor);
+        return Value(ticketing.Transition(id, TicketStatus.Cancelled, actor, reason));
+    }
+
+    public ForceAuthorization Grant(ActorId actor, string reason)
+    {
+        registry.RequireBoss(actor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var grant = new ForceAuthorization(Guid.NewGuid().ToString("D"), actor, reason, clock.UtcNow);
+        authorizations.Add(grant);
+        return grant;
+    }
+
+    public static T Value<T>(TicketingResult<T> result) => result.Success ? result.Value! :
+        throw new InvalidOperationException(result.Error);
+}

@@ -8,15 +8,15 @@ public sealed class SqliteTicketRepository(SqliteTicketingDatabase database) : I
     public void Save(Ticket ticket) => database.Run(() =>
     {
         database.Execute("""
-            INSERT INTO tickets(ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,created_at,updated_at,baseline_json)
-            VALUES($id,$title,$kind,$status,$previous,$assignee,$instruction,$created,$updated,$baseline)
+            INSERT INTO tickets(ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,created_at,updated_at,baseline_json,milestone_id)
+            VALUES($id,$title,$kind,$status,$previous,$assignee,$instruction,$created,$updated,$baseline,$milestone)
             ON CONFLICT(ticket_id) DO UPDATE SET title=excluded.title,kind=excluded.kind,status=excluded.status,
                 previous_status=excluded.previous_status,assignee_actor_id=excluded.assignee_actor_id,
-                instruction_ref=excluded.instruction_ref,created_at=excluded.created_at,updated_at=excluded.updated_at,baseline_json=excluded.baseline_json
+                instruction_ref=excluded.instruction_ref,created_at=excluded.created_at,updated_at=excluded.updated_at,baseline_json=excluded.baseline_json,milestone_id=excluded.milestone_id
             """, ("$id", ticket.Id.Value), ("$title", ticket.Title), ("$kind", Name(ticket.Kind)),
             ("$status", Name(ticket.Status)), ("$previous", ticket.PreviousStatus is { } previous ? Name(previous) : null),
             ("$assignee", ticket.Assignee?.Value), ("$instruction", ticket.InstructionRef),
-            ("$baseline", ticket.BaselineJson), ("$created", Utc(ticket.CreatedAt)), ("$updated", Utc(ticket.UpdatedAt)));
+            ("$milestone", ticket.Milestone), ("$baseline", ticket.BaselineJson), ("$created", Utc(ticket.CreatedAt)), ("$updated", Utc(ticket.UpdatedAt)));
         database.Execute("DELETE FROM ticket_relations WHERE from_ticket_id=$id", ("$id", ticket.Id.Value));
         foreach (var relation in ticket.Relations)
             database.Execute("INSERT INTO ticket_relations VALUES($from,$to,$kind)",
@@ -35,7 +35,7 @@ public sealed class SqliteTicketRepository(SqliteTicketingDatabase database) : I
             while (reader.Read()) relations.Add(new(new(reader.GetString(0)), new(reader.GetString(1)), EnumValue<RelationKind>(reader.GetString(2))));
         var byTicket = relations.ToLookup(r => r.From);
         using var ticketsCommand = database.Command("""
-            SELECT ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,created_at,updated_at,baseline_json
+            SELECT ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,created_at,updated_at,baseline_json,milestone_id
             FROM tickets
             """ + (id is null ? " ORDER BY rowid" : " WHERE ticket_id=$id"), ("$id", id?.Value));
         using var ticketsReader = ticketsCommand.ExecuteReader();
@@ -48,7 +48,7 @@ public sealed class SqliteTicketRepository(SqliteTicketingDatabase database) : I
             tickets.Add(Ticket.Restore(ticketId, ticketsReader.GetString(1), EnumValue<TicketKind>(ticketsReader.GetString(2)),
                 Time(ticketsReader.GetString(7)), assignee is null ? null : new ActorId(assignee), Optional(ticketsReader, 6),
                 EnumValue<TicketStatus>(ticketsReader.GetString(3)), previous is null ? null : EnumValue<TicketStatus>(previous),
-                Time(ticketsReader.GetString(8)), byTicket[ticketId], Optional(ticketsReader, 9)));
+                Time(ticketsReader.GetString(8)), byTicket[ticketId], Optional(ticketsReader, 9), Optional(ticketsReader, 10)));
         }
         return tickets.AsReadOnly();
     }

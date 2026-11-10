@@ -187,6 +187,10 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             seq INTEGER NOT NULL CHECK(seq > 0), action_kind TEXT NOT NULL,
             zip_path TEXT NOT NULL UNIQUE, zip_hash TEXT NOT NULL, manifest_ref TEXT NOT NULL,
             created_at TEXT NOT NULL, UNIQUE(ticket_id,seq));
+        """,
+        """
+        ALTER TABLE tickets ADD COLUMN milestone_id TEXT;
+        CREATE INDEX tickets_milestone ON tickets(milestone_id);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

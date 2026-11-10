@@ -9,7 +9,7 @@ namespace MeOwVERsE.KittenKitten.Core.Application;
 // Keys allow relations to refer to tickets in the same batch before IDs are issued.
 // An endpoint may also be an existing ticket's full ID. Keys must not shadow existing IDs.
 public sealed record TicketRegistration(string Key, string Title, TicketKind Kind = TicketKind.Implement,
-    ActorId? Assignee = null, string? InstructionRef = null);
+    ActorId? Assignee = null, string? InstructionRef = null, string? Milestone = null);
 public sealed record TicketRelationRequest(string From, string To, RelationKind Kind);
 public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 {
@@ -19,7 +19,7 @@ public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 
 public sealed class TicketingService(ITicketRepository repository, ITicketEventStore events,
     ITicketNumberIssuer numbers, IForceOperationStore forceOperations, IClock clock,
-    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null)
+    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null, IForceAuthorizationStore? authorizations = null)
 {
     private readonly object gate = new();
     private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
@@ -62,7 +62,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     if (request.Assignee is { } assignee) _ = new ActorId(assignee.Value);
                 }
                 var now = clock.UtcNow;
-                added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee, r.InstructionRef)).ToList();
+                added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee, r.InstructionRef, r.Milestone)).ToList();
                 for (var i = 0; i < requests.Count; i++) keys.Add(requests[i].Key, added[i].Id);
                 all = existing.Concat(added).ToDictionary(t => t.Id);
                 foreach (var ticket in added)
@@ -151,8 +151,18 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         string? authorizationRef, ActorId? approvedBy, string? reason, bool isManual = false) =>
         ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, approvedBy, true);
 
+    public TicketingResult<Ticket> ForceWithAuthorization(TicketId id, TicketStatus to, ActorId actor,
+        string authorizationRef, string reason) =>
+        ChangeStatus(id, to, actor, reason, false, null, authorizationRef, null, true, requireGrant: true);
+
+    public TicketingResult<Ticket> Ready(TicketId id, ActorId actor) =>
+        ChangeStatus(id, TicketStatus.Ready, actor, null, false, null, null, null, false, requireNew: true);
+
+    public TicketingResult<Ticket> Unhold(TicketId id, ActorId actor, string? reason = "Unhold") =>
+        ChangeStatus(id, default, actor, reason, false, null, null, null, false, restorePrevious: true);
+
     private TicketingResult<Ticket> ChangeStatus(TicketId id, TicketStatus to, ActorId actor, string? reason,
-        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null)
+        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null, bool requireGrant = false, bool restorePrevious = false, bool requireNew = false)
     {
         lock (gate)
         {
@@ -165,11 +175,24 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                 _ = new ActorId(actor.Value);
                 ticket = repository.Get(id) ?? throw new ArgumentException("Ticket not found.");
                 from = ticket.Status;
+                if (requireNew && from != TicketStatus.New) throw new InvalidOperationException("Ready requires a new ticket.");
+                if (restorePrevious)
+                {
+                    if (from != TicketStatus.OnHold || ticket.PreviousStatus is not { } previous)
+                        throw new InvalidOperationException("Ticket is not on hold with a previous status.");
+                    to = previous;
+                }
                 now = clock.UtcNow;
                 if (force)
                 {
                     ArgumentException.ThrowIfNullOrWhiteSpace(authorizationRef);
                     ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+                    if (requireGrant)
+                    {
+                        var grant = authorizations?.GetAvailable(authorizationRef)
+                            ?? throw new ArgumentException("Authorization does not exist, is expired/revoked, or has already been used.");
+                        approvedBy = grant.GrantedBy;
+                    }
                     if (approvedBy is not { } approver) throw new ArgumentException("Approver is required.");
                     ticket.ForceTransition(to, now, authorizationRef, approver, reason);
                 }

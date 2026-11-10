@@ -203,7 +203,7 @@ public sealed class JudgmentTests : IDisposable
     public void V4UpgradePreservesDataAndMigrationFailureRollsBackAndRetries(bool fail)
     {
         using (var p = Provider()) { _ = Ticket(p); }
-        Execute("DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
+        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key='migration:0007'; DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
         var tickets = Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -220,7 +220,7 @@ public sealed class JudgmentTests : IDisposable
             _ = p.GetRequiredService<IVerdictLedger>().GetAll();
             Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         }
-        Assert.Equal("6", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("7", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(tickets, Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
         Assert.Equal("3", Scalar("SELECT count(*) FROM pragma_foreign_key_list('verdicts')"));
