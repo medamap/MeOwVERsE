@@ -157,6 +157,17 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         CREATE UNIQUE INDEX sessions_external_session_id ON sessions(external_session_id) WHERE ended_at IS NULL;
         CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
         CREATE INDEX sessions_actor ON sessions(worker_actor_id, ended_at);
+        """,
+        """
+        CREATE TABLE reports (
+            report_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            seq INTEGER NOT NULL CHECK(seq > 0), body_ref TEXT NOT NULL, claims_json TEXT NOT NULL,
+            submitted_by TEXT NOT NULL REFERENCES actors(actor_id), submitted_at TEXT NOT NULL,
+            UNIQUE(ticket_id,seq));
+        CREATE TABLE verifications (
+            verification_id TEXT PRIMARY KEY NOT NULL, report_id TEXT NOT NULL REFERENCES reports(report_id),
+            claim_index INTEGER NOT NULL CHECK(claim_index >= 0), result INTEGER NOT NULL CHECK(result IN (0,1)),
+            actual_value TEXT NOT NULL, verified_at TEXT NOT NULL, UNIQUE(report_id,claim_index));
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
