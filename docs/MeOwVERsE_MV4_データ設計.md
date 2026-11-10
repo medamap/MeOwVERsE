@@ -1,0 +1,146 @@
+# MeOwVERsE データ設計書（MV4「ミャーミャー」成果物）
+
+版: v1.0（2026-11-09）
+進め方: DB から設計しない。まずドメインモデル（集約・エンティティ・値オブジェクト）を定義し、その永続化として DB スキーマとファイル形式を導く。完了条件: MV3 の要件が要求する情報の全てに置き場所があること（§5 の対応表）。
+
+## 1. ドメインモデル
+
+### 1.1 Ticketing コンテキスト
+- **集約: Ticket**（集約ルート）
+  - TicketId（値オブジェクト: プレフィックス＋連番。文字列として不変）
+  - Title / Kind（値オブジェクト: 7種の列挙）/ InstructionRef（MewMew 内の指示書への参照）
+  - Status（値オブジェクト: 11状態。遷移は遷移表でのみ許可。on_hold 時は PreviousStatus を保持）
+  - AssigneeId（担当者への参照。集約外は ID 参照のみ）
+  - Relations（値オブジェクトの集合: RelationKind ＋ 相手 TicketId）
+  - Baseline（値オブジェクト: 作業開始時の git HEAD と dirty ファイルのハッシュ一覧。in_progress 開始時に確定）
+  - RejectCount / LastRejectReasonCode（差し戻しの集計。同一理由の連続検出に使う）
+  - 不変条件: 遷移表外の状態変更を集約自身が拒否する（force は集約の外の承認文脈を経てのみ、§1.6）。
+- **エンティティ: Session**（Ticket に属する実行単位）
+  - SessionId（adapter が確定捕捉した外部セッションID）、WorkerActorId、CliKind、Model、StartedAt / EndedAt、ExitCode、ErrorKind（分類済みエラー）、CaptureProvenance（どの経路で ID を捕捉したか）
+
+### 1.2 Verification コンテキスト
+- **値オブジェクト: Claim**（種類： Exists / LineCount / HashEquals / SetEquals / CommandRun、対象、期待値）
+- **エンティティ: Report**（TicketId、Seq、自由文、Claims の集合、提出者、提出時刻）
+- **値オブジェクト: VerificationResult**（Claim 毎の成否、実測値、検証者＝システム、検証時刻）
+
+### 1.3 Judgment コンテキスト
+- **エンティティ: Verdict**（追記専用の台帳エントリ）
+  - TicketId、Stage（Stage1 / Final / BossAcceptance）、Decision（accept / reject / fail / reverse）、ReasonCode、Reason、JudgeActorId、Model、SessionRef、DecidedAt
+  - ReversesVerdictId（覆しの場合の対象。任意だが覆し時は必須）
+  - PrevHash / EntryHash（ハッシュチェーン。前エントリのハッシュを含む自エントリのハッシュ）
+- 不変条件: Verdict は作成後に変更・削除できない。訂正は新しい Verdict（reversal）でのみ行う。
+
+### 1.4 Registry コンテキスト
+- **集約: Actor**（担当者）
+  - ActorId、DisplayName、ActorKind（human / cli / api / manual）、CliKind（codex / opencode / muse / none）、ExecutablePath、ProbeMethod、AllowedModels（実測スナップショット＋取得日時）、SkillTags、CostTier、MaxConcurrency、State（active / disabled / excluded）
+  - boss は ActorKind=human の単一 Actor に BossFlag を持つ形で表現し、権限チェックはこのフラグでのみ行う（名前やラベルの文字列一致で判定しない）
+
+### 1.5 Archive（MewMew）コンテキスト
+- アーカイブ構築部品の正式名は **ZipDeKure**（2026-11-09 ユーザー決定により正式部品名として採用）。役割分担: MewMew はデータの総称、ZipDeKure はアクション毎の成果物アーカイブを構築する部品。旧 TaskSystem 時代の手作業 zip の後継であり、構築・命名・配置は全てシステムが行う。
+- **エンティティ: ArchiveEntry**（TicketId、Seq、ActionKind、ZipPath、ZipHash、ManifestRef、CreatedAt）
+- **値オブジェクト: Manifest**（同梱ファイルの一覧と各 SHA-256、生成メタ情報）
+
+### 1.6 承認と手動操作（Ticketing 横断）
+- **エンティティ: ForceAuthorization**（boss の承認文脈）
+  - Scope（対象操作・対象範囲の記述）、GrantedBy（boss の ActorId）、GrantedAt、ExpiresAt（常時承認の場合。都度承認は単発レコード）、Note（boss の言葉の要約）
+- **エンティティ: ForceOperation**（force 実行の記録: TicketId、FromStatus、ToStatus、AuthorizationId、ExecutedBy、Reason、ExecutedAt）
+- **エンティティ: ManualOperationNote**（boss 手動操作の伝播管理: OperationEventId、AcknowledgedBy（監査者／オペレータの ActorId）、AcknowledgedAt。未確認の一覧が常時引ける）
+
+### 1.7 イベント（全コンテキスト共有の台帳）
+- **エンティティ: Event**（追記専用）
+  - EventId、OccurredAt、ActorId、TicketId（任意）、EventKind、Payload（JSON)、ManualFlag（boss 手動操作か）、ForceFlag
+  - 状態遷移は全て Event として記録され、Ticket の現状態は Event の最新適用結果として保持する（現状態はキャッシュであり、正は Event 列）
+
+### 1.8 記憶（Consultation コンテキスト）
+- **エンティティ: MemoryItem**（重要度付き履歴: Importance（critical / high / normal / low)、Kind（decision / fact / summary / note)、Body、SourceRef、CreatedAt、SupersededBy（任意））
+- 要約の階層化: 古い MemoryItem は要約され、上位の要約アイテムから辿れる形にする（詳細は MV6 の Consultation 設計と MV 後のコンテキスト基盤設計で扱う）
+
+## 2. DB スキーマ（SQLite）
+永続化の正本。型は SQLite の素直な型で表す。時刻は ISO 8601（UTC）文字列、ID はテキスト主キー。
+
+| テーブル | 主な列 | 備考 |
+|---|---|---|
+| actors | actor_id PK, display_name, actor_kind, cli_kind, executable_path, probe_method, allowed_models_json, skill_tags_json, cost_tier, max_concurrency, state, is_boss, created_at, updated_at | is_boss は最大1行のみ true（部分ユニーク索引で担保） |
+| tickets | ticket_id PK, title, kind, status, previous_status, assignee_actor_id FK, instruction_ref, baseline_json, reject_count, last_reject_reason_code, created_at, updated_at | status の現値キャッシュ。正は events |
+| ticket_relations | from_ticket_id, to_ticket_id, relation_kind, PK(from,to,kind) | 登録時に循環検出（アプリ層） |
+| sessions | session_id PK（内部ID）, external_session_id, ticket_id FK, worker_actor_id FK, cli_kind, model, started_at, ended_at, exit_code, error_kind, capture_provenance | external_session_id にユニーク索引 |
+| events | event_id PK, occurred_at, actor_id FK, ticket_id FK（NULL可）, event_kind, payload_json, is_manual, is_force | 追記専用。UPDATE/DELETE はアプリ層で禁止し、doctor が件数と連続性を検査 |
+| reports | report_id PK, ticket_id FK, seq, body_ref（MewMew パス）, claims_json, submitted_by FK, submitted_at | seq はチケット内で連番 |
+| verifications | verification_id PK, report_id FK, claim_index, result, actual_value, verified_at | claim 毎に1行 |
+| verdicts | verdict_id PK, ticket_id FK, stage, decision, reason_code, reason, judge_actor_id FK, model, session_ref, decided_at, reverses_verdict_id FK（NULL可）, prev_hash, entry_hash | 追記専用。entry_hash にユニーク索引。チェーン検証を doctor が行う |
+| archives | archive_id PK, ticket_id FK, seq, action_kind, zip_path, zip_hash, manifest_ref, created_at | |
+| force_authorizations | authorization_id PK, kind（force / acceptance / delegation), scope_json（対象プロジェクト・開発マイルストン・操作種別）, granted_by FK, granted_at, expires_at（NULL可）, note, revoked_at（NULL可） | 承認文脈と包括委任（FR-T08 / FR-T11）を同じ仕組みで管理する。委任は対象マイルストンの完了でも終了する |
+| force_operations | operation_id PK, ticket_id FK, from_status, to_status, authorization_id FK, executed_by FK, reason, executed_at | |
+| manual_operation_notes | note_id PK, event_id FK, acknowledged_by FK（NULL可）, acknowledged_at（NULL可） | 未確認 = acknowledged_by が NULL |
+| memory_items | item_id PK, importance, kind, body, source_ref, created_at, superseded_by FK（NULL可） | |
+| dev_milestones | milestone_id PK, name, repo_ref, branch_name, state, created_at, closed_at | 開発マイルストン（MV とは別概念）。tickets に milestone_id 列を追加して所属を表す |
+| vcs_links | link_id PK, ticket_id FK, host_kind（github/gitlab）, branch_name, base_branch, pr_url, pr_state, merged_at | チケットと PR/MR の紐付け（FR-G03） |
+| prompt_templates | template_id PK, juncture_kind, version, body_ref（docs/雛形集への参照）, updated_at | 節目ウィザードとシステムプロンプトの雛形（FR-G06）。使用時は版を events に記録する |
+| projects | project_id PK, name, local_path, remote_url, host_kind（github/gitlab）, branch_strategy_json, datastore_path, created_at | プロジェクト登録簿（FR-G08）。MeOwVERsE 本体側の DB に置く。プロジェクト側 DB（ミャーミャー）は datastore_path の先にプロジェクト毎に生成される |
+
+プロジェクト側の配置（初期化ウィザード FR-G07 が作る形）:
+```
+<project-repo>/
+  MeOwVERsE/            … 本体の submodule（版を固定して取り込む）
+  MewMew/               … プロジェクトのデータ群（MV4 §3.1）
+  <datastore>/          … ミャーミャー（プロジェクトの DB 実体）
+  ContextFiles/         … 生成される文脈ファイル
+```
+MeOwVERsE 本体のインストール（マシン側）と、プロジェクト repo 内の submodule は別物として扱う: 本体はマシンに先に導入され、初期化ウィザードを実行する主体であり、submodule はプロジェクトが版を固定して参照する写しである。
+| meta | key PK, value | スキーマ版数、プレフィックス等の単一行設定 |
+
+## 3. ファイル形式（MewMew / ContextFiles / handoff）
+### 3.1 MewMew レイアウト（プロジェクト側に置くデータ置き場）
+```
+MewMew/
+  .staging/<ticket-id>/<seq>/        … 構築中の一時置き場（完成後に削除）
+  Archive/<ticket-id>/<seq>_<action>_<yyyymmdd-hhmmss>.zip
+  Reports/<ticket-id>/<seq>.md       … レポート自由文（DB の body_ref が指す）
+  Instructions/<ticket-id>.md        … 指示書
+```
+- zip の中身: instruction/ report/ review/ diff/（changes.patch、changed_files.txt、files/ に変更後ファイルを相対パス維持で同梱） evidence/（検証結果、実行ログ末尾、CLI 情報） manifest.json
+- manifest.json: 全同梱ファイルのパスと SHA-256、チケットID、seq、action、生成時刻、生成者（システム版数）。形式は System.Text.Json で読み書きする素直な JSON。
+
+### 3.2 ContextFiles 構成（v1）
+Nyajesty が DB と MewMew から再生成する。手編集は次回生成で上書きされる（FR-C03）。
+```
+ContextFiles/
+  00_purpose.md        … 目的と原則（MV1 概要の要約。docs 正本への参照つき）
+  10_status.md         … 全チケットの状態一覧（生成時刻つき）
+  20_decisions.md      … 署名付き判定の要約列（新しい順）
+  30_open_items.md     … 未完チケットと再開点、未確認の手動操作の明示
+  40_next.md           … 次チケットと指示書への参照
+  50_memory.md         … MemoryItem の重要度順の抜粋
+```
+- 各ファイル冒頭に生成時刻と生成元（DB の最終イベントID）を打刻し、鮮度を判定可能にする。
+
+### 3.3 handoff パッケージ
+- ContextFiles の一式＋対象チケットの指示書＋直近 MewMew アーカイブへの参照を1つのフォルダ（または zip）にまとめたもの。生成規則は FR-M03 に従う。
+
+## 4. 保持とローテーション
+- events / verdicts は無期限保持（台帳の性質上、削除しない）。容量見込みは年間でも数十 MB 級。
+- .staging は構築完了と同時に削除。失敗時は証拠として残し、doctor が残骸を報告する。
+- ログファイル（実行ログ全文）は MewMew の evidence に末尾を同梱し、全文はプロジェクト側の作業領域に委ねる（MeOwVERsE の正本に含めない）。
+
+## 5. 情報の置き場所 対応表（MV3 要件との照合・抜粋）
+| MV3 の情報 | 置き場所 |
+|---|---|
+| 状態遷移と理由（FR-T02） | events（全遷移）＋ tickets.status（現値キャッシュ） |
+| ベースライン（FR-S03） | tickets.baseline_json |
+| セッションID と捕捉経路（FR-S01） | sessions.external_session_id / capture_provenance |
+| エラー分類（FR-S04） | sessions.error_kind |
+| プローブ実測（FR-S05） | actors.allowed_models_json ＋取得日時 |
+| claims と検証結果（FR-V01/V02） | reports.claims_json / verifications |
+| 署名付き判定と覆し（FR-J01/J02） | verdicts（ハッシュチェーン、reverses_verdict_id） |
+| 差し戻し理由と連続検出（FR-J03） | verdicts.reason_code ＋ tickets.reject_count / last_reject_reason_code |
+| 担当者登録簿（FR-R01） | actors |
+| アーカイブとハッシュ（FR-M01） | archives ＋ MewMew の zip / manifest |
+| force の承認文脈と実行記録（FR-T08） | force_authorizations / force_operations |
+| 手動操作と確認状態（FR-T09/T10） | events.is_manual ＋ manual_operation_notes |
+| 重要度付き記憶（FR-C 系） | memory_items |
+| プレフィックス等の設定（FR-T06） | meta |
+
+置き場所のない情報: なし（本書作成時点）。
+
+---
+次工程: MV5 では本書のモデルを前提に、サービス層 API、トップレベル口、MCP、adapter 契約、メッセージカタログを設計する。
