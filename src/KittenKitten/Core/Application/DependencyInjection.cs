@@ -23,7 +23,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         TicketId.ValidatePrefix(prefix);
-        services.AddSingleton(_ => new SqliteTicketingDatabase(connectionString));
+        services.AddProjectDatabaseSqlite(connectionString);
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
         services.Replace(ServiceDescriptor.Singleton<ITicketNumberIssuer, SqliteTicketNumberIssuer>());
@@ -32,6 +32,24 @@ public static class DependencyInjection
         services.Replace(ServiceDescriptor.Singleton(new TicketingOptions(prefix)));
         return services.AddTicketing(prefix);
     }
+
+    /// <summary>Register the single project database shared by Ticketing and Registry.</summary>
+    public static IServiceCollection AddProjectDatabaseSqlite(this IServiceCollection services, string connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        var canonical = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString).ToString();
+        var existing = services.FirstOrDefault(d => d.ServiceType == typeof(ProjectDatabaseConfiguration))
+            ?.ImplementationInstance as ProjectDatabaseConfiguration;
+        if (existing is not null && !new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(existing.ConnectionString)
+            .EquivalentTo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(canonical)))
+            throw new InvalidOperationException("Ticketing and Registry must share the same project database connection string.");
+        services.TryAddSingleton(new ProjectDatabaseConfiguration(canonical));
+        services.TryAddSingleton(_ => new SqliteTicketingDatabase(canonical));
+        return services;
+    }
+
+    private sealed record ProjectDatabaseConfiguration(string ConnectionString);
 
     public static IServiceCollection AddTicketing(this IServiceCollection services, string prefix = "KKT-")
     {

@@ -67,9 +67,9 @@ public sealed class SqlitePersistenceTests
         var before = file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key");
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key"));
-        Assert.Equal("1", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
-        Assert.Equal("events,force_authorizations,force_operations,meta,ticket_relations,tickets",
+        Assert.Equal("actors,events,force_authorizations,force_operations,meta,ticket_relations,tickets",
             file.Scalar("SELECT group_concat(name,',') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)"));
     }
 
@@ -238,6 +238,88 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(4, observed);
     }
 
+    [Fact]
+    public void V1UpgradePreservesEveryExistingTableAndMetadataAndDoesNotResetSeeds()
+    {
+        using var file = new DatabaseFile();
+        file.Execute(V1Schema);
+        file.Execute("""
+            INSERT INTO tickets(ticket_id,title,kind,status,assignee_actor_id,created_at,updated_at,baseline_json,reject_count)
+                VALUES('KKT-0042','legacy','chore','new','opaque-worker','2026-11-10T00:00:00Z','2026-11-10T00:00:00Z','{"base":"old"}',2);
+            INSERT INTO ticket_relations VALUES('KKT-0042','KKT-0042','relates');
+            INSERT INTO events VALUES('00000000-0000-0000-0000-000000000001','2026-11-10T00:00:00Z','opaque-worker',
+                'KKT-0042','registered','{}',0,0);
+            INSERT INTO force_authorizations VALUES('auth','force','{}','opaque-boss','2026-11-10T00:00:00Z',NULL,'note',NULL);
+            INSERT INTO force_operations VALUES('00000000-0000-0000-0000-000000000002','KKT-0042','new','accepted',
+                'auth','opaque-worker','opaque-boss','reason','2026-11-10T00:00:00Z');
+            INSERT INTO meta VALUES('ticket_number:KKT-','50');
+            """);
+        string[] tables = ["tickets", "ticket_relations", "events", "force_authorizations", "force_operations"];
+        var before = tables.Select(file.Dump).ToArray();
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        Assert.Equal(before, tables.Select(file.Dump));
+        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("2026-11-10T00:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
+        Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
+        Assert.Equal("50", file.Scalar("SELECT value FROM meta WHERE key='ticket_number:KKT-'"));
+        Assert.Equal("2", file.Scalar("SELECT count(*) FROM actors WHERE state='excluded'"));
+        var metadata = file.Dump("meta");
+        // An edited seed must not be reset or duplicated on subsequent initialization.
+        file.Execute("UPDATE actors SET display_name='custom seed', state='disabled' WHERE actor_id='gemini'");
+        var actors = file.Dump("actors");
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        Assert.Equal(metadata, file.Dump("meta"));
+        Assert.Equal(actors, file.Dump("actors"));
+        Assert.Equal(before, tables.Select(file.Dump));
+        using var provider = file.Provider();
+        Assert.Equal("opaque-worker", provider.GetRequiredService<ITicketRepository>().Get(new("KKT-0042"))!.Assignee!.Value.Value);
+        Assert.Equal("KKT-0051", provider.GetRequiredService<ITicketNumberIssuer>().Next("KKT-").Value);
+    }
+
+    [Fact]
+    public void FailedV2UpgradeLeavesV1DataAndVersionUnchangedAndCanBeRetried()
+    {
+        using var file = new DatabaseFile();
+        file.Execute(V1Schema);
+        file.Execute("CREATE TABLE actors(existing TEXT)");
+        var meta = file.Dump("meta");
+        var schema = file.Dump("sqlite_master");
+        Assert.Throws<SqliteException>(() => new SqliteTicketingDatabase(file.ConnectionString));
+        Assert.Equal(meta, file.Dump("meta"));
+        Assert.Equal(schema, file.Dump("sqlite_master"));
+        file.Execute("DROP TABLE actors");
+        using var db = new SqliteTicketingDatabase(file.ConnectionString);
+        Assert.Equal("2", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("2", file.Scalar("SELECT count(*) FROM actors"));
+    }
+
+    // Frozen KKT-0105 schema: exercises an actual pre-Registry database, not a v2 DB relabeled v1.
+    private const string V1Schema = """
+        CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+        INSERT INTO meta VALUES('schema_version','1'),('migration:0001','2026-11-10T00:00:00Z');
+        CREATE TABLE tickets (
+            ticket_id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
+            status TEXT NOT NULL, previous_status TEXT, assignee_actor_id TEXT, instruction_ref TEXT,
+            baseline_json TEXT, reject_count INTEGER NOT NULL DEFAULT 0, last_reject_reason_code TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE ticket_relations (
+            from_ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id) DEFERRABLE INITIALLY DEFERRED,
+            to_ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id) DEFERRABLE INITIALLY DEFERRED,
+            relation_kind TEXT NOT NULL, PRIMARY KEY(from_ticket_id,to_ticket_id,relation_kind));
+        CREATE TABLE events (
+            event_id TEXT PRIMARY KEY NOT NULL, occurred_at TEXT NOT NULL, actor_id TEXT NOT NULL,
+            ticket_id TEXT REFERENCES tickets(ticket_id), event_kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL, is_manual INTEGER NOT NULL, is_force INTEGER NOT NULL);
+        CREATE INDEX events_ticket_id ON events(ticket_id);
+        CREATE TABLE force_authorizations (
+            authorization_id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, scope_json TEXT NOT NULL,
+            granted_by TEXT NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT, note TEXT, revoked_at TEXT);
+        CREATE TABLE force_operations (
+            operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL, authorization_id TEXT NOT NULL,
+            executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        """;
+
     private sealed class DatabaseFile : IDisposable
     {
         private readonly string directory = Path.Combine(Path.GetTempPath(), "kkt0105-persistence-" + Guid.NewGuid().ToString("N"));
@@ -268,6 +350,22 @@ public sealed class SqlitePersistenceTests
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             return Convert.ToString(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture)!;
+        }
+        public string Dump(string table)
+        {
+            using var connection = new SqliteConnection(ConnectionString);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT * FROM {table} ORDER BY rowid";
+            using var reader = command.ExecuteReader();
+            var rows = new List<object[]>();
+            while (reader.Read())
+            {
+                var values = new object[reader.FieldCount];
+                reader.GetValues(values);
+                rows.Add(values);
+            }
+            return System.Text.Json.JsonSerializer.Serialize(rows);
         }
         public void Dispose() => Directory.Delete(directory, true);
     }
