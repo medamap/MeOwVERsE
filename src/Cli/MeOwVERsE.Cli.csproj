@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../KittenKitten/Core/Application/MeOwVERsE.KittenKitten.Core.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Common/Application/MeOwVERsE.KittenKitten.Common.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Registry/Application/MeOwVERsE.KittenKitten.Registry.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/AgentDispatch/Application/MeOwVERsE.KittenKitten.AgentDispatch.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Verification/Application/MeOwVERsE.KittenKitten.Verification.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Judgment/Application/MeOwVERsE.KittenKitten.Judgment.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Archive/Application/MeOwVERsE.KittenKitten.Archive.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Doctor/Application/MeOwVERsE.KittenKitten.Doctor.Application.csproj" />
+    <ProjectReference Include="../KittenKitten/Vcs/Application/MeOwVERsE.KittenKitten.Vcs.Application.csproj" />
+    <ProjectReference Include="../Nyajesty/Common/Application/MeOwVERsE.Nyajesty.Common.Application.csproj" />
+    <ProjectReference Include="../Nyajesty/Board/Application/MeOwVERsE.Nyajesty.Board.Application.csproj" />
+    <ProjectReference Include="../Nyajesty/Consultation/Application/MeOwVERsE.Nyajesty.Consultation.Application.csproj" />
+    <ProjectReference Include="../Nyajesty/Handoff/Application/MeOwVERsE.Nyajesty.Handoff.Application.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ConsoleAppFramework" />
+  </ItemGroup>
+</Project>
