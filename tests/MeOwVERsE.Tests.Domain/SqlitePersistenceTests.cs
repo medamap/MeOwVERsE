@@ -67,9 +67,9 @@ public sealed class SqlitePersistenceTests
         var before = file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key");
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key"));
-        Assert.Equal("4", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("5", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
-        Assert.Equal("actors,events,force_authorizations,force_operations,meta,reports,sessions,ticket_relations,tickets,verifications",
+        Assert.Equal("actors,events,force_authorizations,force_operations,meta,reports,sessions,ticket_relations,tickets,verdicts,verifications",
             file.Scalar("SELECT group_concat(name,',') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)"));
     }
 
@@ -258,7 +258,7 @@ public sealed class SqlitePersistenceTests
         var before = tables.Select(file.Dump).ToArray();
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, tables.Select(file.Dump));
-        Assert.Equal("4", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("5", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2026-11-10T00:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
         Assert.Equal("50", file.Scalar("SELECT value FROM meta WHERE key='ticket_number:KKT-'"));
@@ -289,7 +289,7 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(schema, file.Dump("sqlite_master"));
         file.Execute("DROP TABLE actors");
         using var db = new SqliteTicketingDatabase(file.ConnectionString);
-        Assert.Equal("4", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("5", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2", file.Scalar("SELECT count(*) FROM actors"));
     }
 
@@ -312,7 +312,7 @@ public sealed class SqlitePersistenceTests
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(actors, file.Dump("actors"));
         Assert.Equal(tickets, file.Dump("tickets"));
-        Assert.Equal("4", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("5", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2026-11-10T01:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0003'"));
         Assert.Equal("1", file.Scalar("SELECT count(*) FROM sqlite_master WHERE name='sessions_external_session_id' AND sql LIKE '%UNIQUE%WHERE ended_at IS NULL%'"));
@@ -340,7 +340,7 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(schema, file.Dump("sqlite_master"));
         file.Execute("DROP TABLE sessions");
         using var db = new SqliteTicketingDatabase(file.ConnectionString);
-        Assert.Equal("4", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("5", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(actors, file.Dump("actors"));
     }
 
