@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -66,15 +67,15 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
                     var root = document.RootElement;
                     if (root.GetProperty("type").GetString() != "probe.completed") continue;
                     var result = root.GetProperty("result").Deserialize<ProbeResult>();
-                    if (result is not null && result.CliKind == "fake" && !string.IsNullOrWhiteSpace(result.Version) &&
+                    if (result is not null && result.CliKind == CliKind.Fake && !string.IsNullOrWhiteSpace(result.Version) &&
                         !string.IsNullOrWhiteSpace(result.AuthStatus) && result.Models is not null &&
                         !result.Models.Any(string.IsNullOrWhiteSpace) && result.ProbedAt != default && result.RawSummary is not null)
-                        return result with { Models = Array.AsReadOnly(result.Models.ToArray()) };
+                        return result;
                 }
-                catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
+                catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) { }
             }
         }
-        return new ProbeResult("fake", "", "unknown", [], DateTimeOffset.UtcNow, string.Join('\n', output))
+        return new ProbeResult(CliKind.Fake, "", "unknown", [], DateTimeOffset.UtcNow, string.Join('\n', output))
         { Error = completion.Error ?? ProtocolError("invalid_probe", "No valid probe event was received.") };
     }
 

@@ -10,4 +10,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Common/MeOwVERsE.KittenKitten.Common.csproj" />
+  </ItemGroup>
 </Project>

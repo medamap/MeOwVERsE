@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MeOwVERsE.KittenKitten.Core.Domain;

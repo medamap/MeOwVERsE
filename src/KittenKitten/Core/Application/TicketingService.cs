@@ -123,16 +123,36 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         }
     }
 
+    public TicketingResult<Ticket> RecordBaseline(TicketId id, string baselineJson)
+    {
+        lock (gate)
+        {
+            using var transaction = transactions?.Begin();
+            var ticket = repository.Get(id);
+            if (ticket is null || ticket.Status != TicketStatus.Ready)
+                return TicketingResult<Ticket>.Fail("Baseline requires a ready ticket.");
+            ticket.RecordBaseline(baselineJson, clock.UtcNow);
+            repository.Save(ticket);
+            transaction?.Commit();
+            return TicketingResult<Ticket>.Ok(ticket.Snapshot());
+        }
+    }
+
     public TicketingResult<Ticket> Transition(TicketId id, TicketStatus to, ActorId actor,
         string? reason = null, bool isManual = false, string? sessionRef = null) =>
         ChangeStatus(id, to, actor, reason, isManual, sessionRef, null, null, false);
+
+    /// <summary>Enlists a related persistence write in the same status/event transaction.</summary>
+    public TicketingResult<Ticket> TransitionWithPersistence(TicketId id, TicketStatus to, ActorId actor,
+        Action persistenceChange, string? reason = null, string? sessionRef = null) =>
+        ChangeStatus(id, to, actor, reason, false, sessionRef, null, null, false, persistenceChange);
 
     public TicketingResult<Ticket> ForceTransition(TicketId id, TicketStatus to, ActorId actor,
         string? authorizationRef, ActorId? approvedBy, string? reason, bool isManual = false) =>
         ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, approvedBy, true);
 
     private TicketingResult<Ticket> ChangeStatus(TicketId id, TicketStatus to, ActorId actor, string? reason,
-        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force)
+        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null)
     {
         lock (gate)
         {
@@ -165,6 +185,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             { return TicketingResult<Ticket>.Fail(ex.Message); }
 
+            persistenceChange?.Invoke();
             repository.Save(ticket);
             events.Append(new(Guid.NewGuid(), now, actor, id,
                 force ? TicketEventKind.ForceApplied : TicketEventKind.StatusChanged, from, to, reason,

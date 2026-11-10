@@ -129,6 +129,34 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             VALUES('claude-code','Claude Code','cli','claude_code','excluded',
                 strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             ON CONFLICT(actor_id) DO NOTHING;
+
+        """,
+        """
+        CREATE TABLE actors_v3 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v3 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v3 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        CREATE TABLE sessions (
+            session_id TEXT PRIMARY KEY NOT NULL, external_session_id TEXT NOT NULL,
+            ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            worker_actor_id TEXT NOT NULL REFERENCES actors(actor_id), cli_kind TEXT NOT NULL,
+            model TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER,
+            error_kind TEXT, capture_provenance TEXT NOT NULL);
+        -- A resumed invocation reuses the external ID; only live invocations must be unique.
+        CREATE UNIQUE INDEX sessions_external_session_id ON sessions(external_session_id) WHERE ended_at IS NULL;
+        CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
+        CREATE INDEX sessions_actor ON sessions(worker_actor_id, ended_at);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

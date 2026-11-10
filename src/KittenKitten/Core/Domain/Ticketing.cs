@@ -77,6 +77,13 @@ public sealed class Ticket
     public TicketStatus? PreviousStatus { get; private set; }
     public ActorId? Assignee { get; }
     public string? InstructionRef { get; }
+    public string? BaselineJson { get; private set; }
+
+    internal void RecordBaseline(string json, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        BaselineJson = json; UpdatedAt = now;
+    }
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset UpdatedAt { get; private set; }
     private readonly List<TicketRelation> relations = [];
@@ -138,10 +145,10 @@ public sealed class Ticket
     // Persistence reconstitution preserves state without performing new domain operations.
     internal static Ticket Restore(TicketId id, string title, TicketKind kind, DateTimeOffset createdAt,
         ActorId? assignee, string? instructionRef, TicketStatus status, TicketStatus? previousStatus,
-        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations)
+        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations, string? baselineJson = null)
     {
         var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef)
-        { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt };
+        { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt, BaselineJson = baselineJson };
         ticket.relations.AddRange(relations);
         return ticket;
     }
@@ -149,7 +156,7 @@ public sealed class Ticket
     public Ticket Snapshot()
     {
         var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef)
-        { Status = Status, PreviousStatus = PreviousStatus, UpdatedAt = UpdatedAt };
+        { Status = Status, PreviousStatus = PreviousStatus, UpdatedAt = UpdatedAt, BaselineJson = BaselineJson };
         copy.relations.AddRange(relations);
         return copy;
     }
