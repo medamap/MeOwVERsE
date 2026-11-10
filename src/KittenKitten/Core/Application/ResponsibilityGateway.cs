@@ -4,6 +4,9 @@ using MeOwVERsE.Global.Domain;
 
 namespace MeOwVERsE.KittenKitten.Core.Application;
 
+// Temporary local observation port; signatures must use Domain types only.
+// Do not use this port as a direct call path to Doctor. Reconsider boundary
+// notifications when the Doctor responsibility is implemented.
 public interface IDoctorHook
 {
     void BufferOverflow(MessageAddress destination, MvMessage message);

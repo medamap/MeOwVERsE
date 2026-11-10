@@ -1,3 +1,4 @@
+using MeOwVERsE.Common.Domain;
 namespace MeOwVERsE.Common.Application;
 
 public sealed class CentralHub

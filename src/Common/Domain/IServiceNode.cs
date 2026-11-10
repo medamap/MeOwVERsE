@@ -1,4 +1,4 @@
-namespace MeOwVERsE.Common.Application;
+namespace MeOwVERsE.Common.Domain;
 
 public interface IServiceNode
 {

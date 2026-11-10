@@ -1,4 +1,4 @@
-using MeOwVERsE.Global.Application;
+using MeOwVERsE.Global.Domain;
 
 namespace MeOwVERsE.Global.Infrastructure;
 

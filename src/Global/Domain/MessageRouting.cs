@@ -1,6 +1,4 @@
-using MeOwVERsE.Global.Domain;
-
-namespace MeOwVERsE.Global.Application;
+namespace MeOwVERsE.Global.Domain;
 
 public static class DirectionRules
 {

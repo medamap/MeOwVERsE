@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="TngTech.ArchUnitNET" />
     <PackageReference Include="xunit" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
@@ -13,7 +14,8 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Global/MeOwVERsE.Global.csproj" />
-    <ProjectReference Include="../../src/KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />
+    <!-- Load every responsibility, including ones not yet used by behavioral tests. -->
+    <ProjectReference Include="../../src/**/*.csproj"
+                      Exclude="../../src/Host/**/*.csproj;../../src/Cli/**/*.csproj" />
   </ItemGroup>
 </Project>
