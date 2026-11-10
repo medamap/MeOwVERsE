@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Domain/MeOwVERsE.KittenKitten.Archive.Domain.csproj" />
+    <ProjectReference Include="../Application/MeOwVERsE.KittenKitten.Archive.Application.csproj" />
   </ItemGroup>
 </Project>

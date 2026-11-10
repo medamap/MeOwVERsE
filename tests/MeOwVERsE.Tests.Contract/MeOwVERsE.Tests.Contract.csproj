@@ -9,4 +9,12 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Global/Domain/MeOwVERsE.Global.Domain.csproj" />
+    <ProjectReference Include="../../src/Global/Application/MeOwVERsE.Global.Application.csproj" />
+    <ProjectReference Include="../../src/Global/Infrastructure/MeOwVERsE.Global.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Core/Application/MeOwVERsE.KittenKitten.Core.Application.csproj" />
+    <ProjectReference Include="../../src/Common/Domain/MeOwVERsE.Common.Domain.csproj" />
+    <ProjectReference Include="../../src/Common/Application/MeOwVERsE.Common.Application.csproj" />
+  </ItemGroup>
 </Project>

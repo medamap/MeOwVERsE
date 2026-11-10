@@ -42,6 +42,16 @@ docs/                … 設計文書一式と運用ルール、雛形集
 - 責任の Presentation → 自分の Application のみ。
 - グループ Core → 自グループ Common と Global の契約のみ（責任の内部は参照しない）。
 - 兄弟の責任同士は参照しない。連携は Core の Application API か、エンベロープ付きメッセージの中継（DDD 方針 §3.6）でのみ行う。
+
+【追記 2026-11-10: 参照許可表の是正（KKT-0103 Session B の阻害報告を受け、監査者が決定）】
+理由: Session A の許可表のままでは、(1) Application 層に置いたポート（インターフェイス）を Infrastructure が実装できない、(2) メッセージ契約（Global.Application）を各責任の Application が利用できない、(3) Global.Domain が Common.Domain の EntityId を使えない（循環になる）、という3点の不整合が実装段階で判明した。いずれも DDD 方針 §3.2 の階層（上位→下位、Infrastructure は最外周）の読み落としであり、方針自体は変えない。是正:
+1. 責任の Infrastructure → 自分の Domain ＋ **自分の Application**（Application のポート実装のため）。グループ Common / Core / Global の Infrastructure も同型とする。
+2. 責任の Application → 従来の参照に加え **Global.Application**（エンベロープ規則・ルーティング等の全体契約の利用のため）。Global は最下層であり循環は生じない。
+3. エンベロープの CorrelationId は Global.Domain 内の専用値型 `CorrelationId`（Guid ラッパ）とする。Common.Domain の EntityId は Global から参照しない。
+4. Global.Domain のペイロード DTO には **MessagePack.Annotations**（属性専用、依存を持たない）の PackageReference を許可する。
+5. テストプロジェクトは、検証対象のアセンブリへの ProjectReference を持ってよい（参照方向の固定は src 側の規律であり、テストは対象を参照する側に立つ）。
+なお Nyajesty 群に Core 責任は存在しないため、ルーティング表の他グループ宛て経路は論理アドレスとして登録し、実行可能なゲートウェイの有無とは区別する。
+
 DI 登録は責任毎の `AddXxx()` 拡張にまとめ、ホストが一括で組み立てる（LifetimeScope の読み替え）。常駐サービスは CentralHub 方式で起動する。各ドメイン責任の Application 層には、その責任の出入り口である**責任内 Core ゲートウェイ**（常駐サービス）を置く。グループ Core 責任はグループのゲートウェイを担う（方向モデルは MV5 §6.1、DDD 方針 §3.6）。
 
 ## 2. 実装の開発マイルストン（DM）

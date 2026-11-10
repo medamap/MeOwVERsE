@@ -5,6 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../Domain/MeOwVERsE.KittenKitten.Core.Domain.csproj" />
     <ProjectReference Include="../../Common/Application/MeOwVERsE.KittenKitten.Common.Application.csproj" />
+    <ProjectReference Include="../../../Global/Application/MeOwVERsE.Global.Application.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
