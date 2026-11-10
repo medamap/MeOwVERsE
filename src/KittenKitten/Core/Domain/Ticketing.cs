@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -165,7 +165,8 @@ public sealed class Ticket
 public sealed record TicketEvent(Guid EventId, DateTimeOffset OccurredAt, ActorId ActorId, TicketId TicketId,
     TicketEventKind EventKind, TicketStatus? From = null, TicketStatus? To = null, string? Reason = null,
     bool IsManual = false, bool IsForce = false, string? AuthorizationRef = null,
-    ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null);
+    ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null, Guid? VerdictId = null, bool EscalationWarning = false,
+    string? ReasonCode = null, int? RejectCount = null);
 
 public sealed record ForceOperation(Guid OperationId, TicketId TicketId, TicketStatus FromStatus,
     TicketStatus ToStatus, string AuthorizationRef, ActorId ExecutedBy, ActorId ApprovedBy,
