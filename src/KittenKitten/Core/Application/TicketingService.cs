@@ -19,7 +19,7 @@ public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 
 public sealed class TicketingService(ITicketRepository repository, ITicketEventStore events,
     ITicketNumberIssuer numbers, IForceOperationStore forceOperations, IClock clock,
-    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper)
+    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null)
 {
     private readonly object gate = new();
     private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
@@ -41,6 +41,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
     {
         lock (gate)
         {
+            using var transaction = transactions?.Begin();
             List<Ticket> added;
             List<TicketEvent> pendingEvents = [];
             Dictionary<TicketId, Ticket> all;
@@ -83,6 +84,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             foreach (var ticket in all.Values.Where(t => added.Any(a => a.Id == t.Id) || pendingEvents.Any(e => e.Relation?.From == t.Id)))
                 repository.Save(ticket);
             foreach (var ticketEvent in pendingEvents) events.Append(ticketEvent);
+            transaction?.Commit();
             foreach (var ticket in added)
             {
                 var payload = new TicketRegisteredPayload(ticket.Id.Value, ticket.Kind.ToString().ToLowerInvariant(), ticket.Title, actor.Value);
@@ -98,6 +100,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
     {
         lock (gate)
         {
+            using var transaction = transactions?.Begin();
             Ticket ticket;
             TicketRelation relation;
             DateTimeOffset now;
@@ -115,6 +118,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             { return TicketingResult<Ticket>.Fail(ex.Message); }
             repository.Save(ticket);
             events.Append(new(Guid.NewGuid(), now, actor, from, TicketEventKind.RelationAdded, Relation: relation));
+            transaction?.Commit();
             return TicketingResult<Ticket>.Ok(ticket.Snapshot());
         }
     }
@@ -132,6 +136,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
     {
         lock (gate)
         {
+            using var transaction = transactions?.Begin();
             Ticket ticket;
             TicketStatus from;
             DateTimeOffset now;
@@ -165,6 +170,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                 force ? TicketEventKind.ForceApplied : TicketEventKind.StatusChanged, from, to, reason,
                 isManual, force, authorizationRef, approvedBy, sessionRef));
             if (force) forceOperations.Append(new(Guid.NewGuid(), id, from, to, authorizationRef!, actor, approvedBy!.Value, reason!, now));
+            transaction?.Commit();
             var payload = new TicketTransitionedPayload(id.Value, from.ToWireName(), to.ToWireName(), actor.Value, reason);
             var correlation = CorrelationId.New();
             foreach (var destination in TransitionDestinations)

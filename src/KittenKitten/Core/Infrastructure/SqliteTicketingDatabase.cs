@@ -1,0 +1,153 @@
+using System.Globalization;
+using MeOwVERsE.KittenKitten.Core.Application;
+using Microsoft.Data.Sqlite;
+
+namespace MeOwVERsE.KittenKitten.Core.Infrastructure;
+
+/// <summary>Shared synchronous connection and transaction boundary for the four ticketing ports.</summary>
+public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
+{
+    private readonly object gate = new();
+    private readonly SqliteConnection connection;
+    private SqliteTransaction? transaction;
+    private bool disposed;
+
+    public SqliteTicketingDatabase(string connectionString)
+    {
+        var builder = new SqliteConnectionStringBuilder(connectionString) { ForeignKeys = true };
+        connection = new SqliteConnection(builder.ToString());
+        try
+        {
+            connection.Open();
+            Migrate();
+        }
+        catch { connection.Dispose(); throw; }
+    }
+
+    public ITicketingTransactionScope Begin()
+    {
+        Monitor.Enter(gate);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (transaction is not null) throw new InvalidOperationException("Nested ticketing transactions are not supported.");
+            // Acquire the writer lock before reading, including across service providers/processes.
+            transaction = connection.BeginTransaction(deferred: false);
+            return new Scope(this);
+        }
+        catch { Monitor.Exit(gate); throw; }
+    }
+
+    internal T Run<T>(Func<T> action)
+    {
+        lock (gate)
+        {
+            if (transaction is not null) return action();
+            using var scope = Begin();
+            var result = action();
+            scope.Commit();
+            return result;
+        }
+    }
+
+    internal SqliteCommand Command(string sql, params (string Name, object? Value)[] parameters)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return command;
+    }
+
+    internal void Execute(string sql, params (string Name, object? Value)[] parameters)
+    {
+        using var command = Command(sql, parameters);
+        command.ExecuteNonQuery();
+    }
+
+    private void Migrate()
+    {
+        using var scope = Begin();
+        Execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
+        using var versionCommand = Command("SELECT value FROM meta WHERE key = 'schema_version'");
+        var version = int.Parse((string?)versionCommand.ExecuteScalar() ?? "0", CultureInfo.InvariantCulture);
+        if (version < 0 || version > Migrations.Length)
+            throw new InvalidOperationException($"Unsupported ticketing schema version: {version}.");
+        for (var next = version + 1; next <= Migrations.Length; next++)
+        {
+            Execute(Migrations[next - 1]);
+            Execute("INSERT INTO meta(key,value) VALUES($key,$value)",
+                ("$key", $"migration:{next:D4}"), ("$value", Utc(DateTimeOffset.UtcNow)));
+            Execute("INSERT INTO meta(key,value) VALUES('schema_version',$version) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("$version", next.ToString(CultureInfo.InvariantCulture)));
+        }
+        scope.Commit();
+    }
+
+    private static readonly string[] Migrations =
+    ["""
+        CREATE TABLE tickets (
+            ticket_id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,
+            status TEXT NOT NULL, previous_status TEXT, assignee_actor_id TEXT, instruction_ref TEXT,
+            baseline_json TEXT, reject_count INTEGER NOT NULL DEFAULT 0, last_reject_reason_code TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE ticket_relations (
+            from_ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id) DEFERRABLE INITIALLY DEFERRED,
+            to_ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id) DEFERRABLE INITIALLY DEFERRED,
+            relation_kind TEXT NOT NULL, PRIMARY KEY(from_ticket_id,to_ticket_id,relation_kind));
+        CREATE TABLE events (
+            event_id TEXT PRIMARY KEY NOT NULL, occurred_at TEXT NOT NULL, actor_id TEXT NOT NULL,
+            ticket_id TEXT REFERENCES tickets(ticket_id), event_kind TEXT NOT NULL,
+            payload_json TEXT NOT NULL, is_manual INTEGER NOT NULL, is_force INTEGER NOT NULL);
+        CREATE INDEX events_ticket_id ON events(ticket_id);
+        CREATE TABLE force_authorizations (
+            authorization_id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, scope_json TEXT NOT NULL,
+            granted_by TEXT NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT, note TEXT, revoked_at TEXT);
+        CREATE TABLE force_operations (
+            operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL, authorization_id TEXT NOT NULL,
+            executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        """];
+
+    internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+    internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+    internal static string Name<T>(T value) where T : struct, Enum =>
+        System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
+    internal static T EnumValue<T>(string value) where T : struct, Enum => Enum.Parse<T>(value.Replace("_", ""), true);
+    internal static string? Optional(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    private sealed class Scope(SqliteTicketingDatabase database) : ITicketingTransactionScope
+    {
+        private bool finished;
+        public void Commit() => Finish(true);
+        public void Dispose() => Finish(false);
+        private void Finish(bool commit)
+        {
+            if (finished) return;
+            try
+            {
+                if (commit) database.transaction!.Commit();
+            }
+            finally
+            {
+                try { database.transaction!.Dispose(); }
+                finally
+                {
+                    database.transaction = null;
+                    finished = true;
+                    Monitor.Exit(database.gate);
+                }
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            connection.Dispose();
+            disposed = true;
+        }
+    }
+}

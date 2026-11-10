@@ -8,7 +8,10 @@ using Xunit;
 
 namespace MeOwVERsE.Tests.Domain;
 
-public sealed class TicketingTests
+public sealed class TicketingTests() : TicketingTestsBase(false);
+public sealed class SqliteTicketingTests() : TicketingTestsBase(true);
+
+public abstract class TicketingTestsBase(bool sqlite)
 {
     private static readonly ActorId Actor = new("worker");
     private static readonly ActorId Boss = new("boss-id");
@@ -45,6 +48,13 @@ public sealed class TicketingTests
             Assert.Throws<InvalidOperationException>(() => ticket.Transition(to, Now.AddMinutes(1), "test reason"));
             Assert.Equal(from, ticket.Status);
         }
+        // Exercise the same table through each persistence adapter and application boundary.
+        using var fixture = new Fixture(sqlite);
+        fixture.Repository.Save(At(from));
+        var result = fixture.Service.Transition(new("KKT-9999"), to, Actor, "test reason");
+        Assert.Equal(unconditional || contextual, result.Success);
+        Assert.Equal(result.Success ? to : from, fixture.Repository.Get(new("KKT-9999"))!.Status);
+        Assert.Equal(result.Success ? 1 : 0, fixture.Events.GetAll().Count);
     }
 
     [Theory]
@@ -79,7 +89,7 @@ public sealed class TicketingTests
     [InlineData("session-123")]
     public void InterruptedRequiresSessionReference(string? session)
     {
-        using var fixture = new Fixture();
+        using var fixture = new Fixture(sqlite);
         var id = fixture.Register("resume");
         fixture.Move(id, TicketStatus.Ready, TicketStatus.InProgress, TicketStatus.Interrupted);
         var before = fixture.Events.GetAll().Count;
@@ -92,7 +102,7 @@ public sealed class TicketingTests
     [Fact]
     public void T_DOM03_AllBlockingPredecessorsMustBeAccepted()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var result = f.Service.RegisterTickets([new("later", "later"), new("first", "first"), new("second", "second")],
             [new("later", "first", RelationKind.Blocks), new("later", "second", RelationKind.Blocks)], Actor);
         Assert.True(result.Success, result.Error);
@@ -110,7 +120,7 @@ public sealed class TicketingTests
     [InlineData(3)]
     public void T_DOM04_CyclicBatchesHaveNoPersistedEffects(int length)
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var existing = f.Register("existing");
         var events = f.Events.GetAll().Count;
         var requests = Enumerable.Range(0, length).Select(i => new TicketRegistration($"n{i}", $"node {i}")).ToArray();
@@ -127,7 +137,7 @@ public sealed class TicketingTests
     [Fact]
     public void CyclesAcrossExistingAndNewTicketsAreRejected()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var a = f.Register("a");
         var result = f.Service.RegisterTickets([new("b", "b")],
             [new(a.Value, "b", RelationKind.Blocks), new("b", a.Value, RelationKind.Blocks)], Actor);
@@ -142,7 +152,7 @@ public sealed class TicketingTests
         var issuer = new InMemoryTicketNumberIssuer();
         var issued = await Task.WhenAll(Enumerable.Range(0, 500).Select(_ => Task.Run(() => issuer.Next("KKT-"))));
         Assert.Equal(500, issued.Distinct().Count());
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var results = await Task.WhenAll(Enumerable.Range(0, 200).Select(i => Task.Run(() => f.Service.RegisterTicket($"ticket {i}", Actor))));
         Assert.All(results, r => Assert.True(r.Success, r.Error));
         Assert.Equal(200, results.Select(r => r.Value!.Id).Distinct().Count());
@@ -159,7 +169,7 @@ public sealed class TicketingTests
     {
         foreach (var reason in new string?[] { null, "", " \t" })
             Assert.ThrowsAny<ArgumentException>(() => At(from).Transition(to, Now, reason));
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var ticket = At(from);
         f.Repository.Save(ticket);
         Assert.False(f.Service.Transition(ticket.Id, to, Actor).Success);
@@ -182,7 +192,7 @@ public sealed class TicketingTests
     [InlineData("auth", "boss-id", " ")]
     public void ForceRequiresAllThreeApprovalFields(string? authorization, string? approver, string? reason)
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var id = f.Register("force");
         var result = f.Service.ForceTransition(id, TicketStatus.Accepted, Actor, authorization,
             approver is null ? null : new ActorId(approver), reason);
@@ -195,7 +205,7 @@ public sealed class TicketingTests
     [Fact]
     public void ForceRecordsApprovalExecutorReasonAndManualFlag()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var id = f.Register("force");
         Assert.False(f.Service.Transition(id, TicketStatus.Accepted, Actor).Success);
         Assert.True(f.Service.ForceTransition(id, TicketStatus.Accepted, Actor, "approval-ref", Boss, "approved", true).Success);
@@ -219,7 +229,7 @@ public sealed class TicketingTests
     [Fact]
     public void AddRelationRejectsCyclesAndUnknownEndpointsWithoutEvents()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var a = f.Register("a");
         var b = f.Register("b");
         var c = f.Register("c");
@@ -239,7 +249,7 @@ public sealed class TicketingTests
     [Fact]
     public void InvalidBatchDoesNotSaveEarlierValidTickets()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         Assert.False(f.Service.RegisterTickets([new("valid", "title"), new("invalid", " ")], [], Actor).Success);
         Assert.False(f.Service.RegisterTickets([new("same", "one"), new("same", "two")], [], Actor).Success);
         Assert.False(f.Service.RegisterTickets([new("valid", "title")], [new("valid", "missing", RelationKind.Blocks)], Actor).Success);
@@ -252,7 +262,7 @@ public sealed class TicketingTests
     [Fact]
     public void RepositoryAndStoreReadsAreIndependentSnapshots()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var id = f.Register("snapshot");
         var first = f.Repository.Get(id)!;
         first.Transition(TicketStatus.Ready, Now);
@@ -323,12 +333,19 @@ public sealed class TicketingTests
         public ITicketRepository Repository { get; }
         public ITicketEventStore Events { get; }
         public IForceOperationStore Forces { get; }
-        public Fixture()
+        private readonly string? directory;
+        public Fixture(bool sqlite)
         {
             var services = new ServiceCollection();
             services.AddSingleton<IClock>(new FixedClock());
             services.AddSingleton(new EnvelopeStamper(() => Now.ToUnixTimeSeconds()));
-            services.AddTicketing();
+            if (sqlite)
+            {
+                directory = Path.Combine(Path.GetTempPath(), "kkt0105-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(directory);
+                services.AddTicketingSqlite($"Data Source={Path.Combine(directory, "tickets.db")};Pooling=False");
+            }
+            else services.AddTicketing();
             provider = services.BuildServiceProvider();
             Service = provider.GetRequiredService<TicketingService>();
             Repository = provider.GetRequiredService<ITicketRepository>();
@@ -350,7 +367,11 @@ public sealed class TicketingTests
             }
         }
         public void Accept(TicketId id) => Move(id, TicketStatus.Ready, TicketStatus.InProgress, TicketStatus.Processed, TicketStatus.InReview, TicketStatus.Accepted);
-        public void Dispose() => provider.Dispose();
+        public void Dispose()
+        {
+            provider.Dispose();
+            if (directory is not null) Directory.Delete(directory, true);
+        }
     }
     private sealed class FixedClock : IClock
     {

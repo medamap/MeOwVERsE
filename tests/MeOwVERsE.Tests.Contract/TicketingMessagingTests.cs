@@ -10,7 +10,10 @@ using Xunit;
 
 namespace MeOwVERsE.Tests.Contract;
 
-public sealed class TicketingMessagingTests
+public sealed class TicketingMessagingTests() : TicketingMessagingTestsBase(false);
+public sealed class SqliteTicketingMessagingTests() : TicketingMessagingTestsBase(true);
+
+public abstract class TicketingMessagingTestsBase(bool sqlite)
 {
     private static readonly ActorId Actor = new("ticket-operator");
     private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
@@ -23,7 +26,7 @@ public sealed class TicketingMessagingTests
     [Fact]
     public void RegistrationReachesOnlyBoardAndConsultationWithTextIdAndStampedEnvelope()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var result = f.Service.RegisterTicket("調査チケット", Actor, TicketKind.Survey);
         Assert.True(result.Success, result.Error);
         f.AssertDelivery(MessageType.TicketRegistered, Board, Consultation);
@@ -46,7 +49,7 @@ public sealed class TicketingMessagingTests
     [InlineData(true)]
     public void NormalAndForceTransitionsReachOnlyBoardArchiveAndDoctor(bool force)
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var ticket = f.Service.RegisterTicket("transition", Actor).Value!;
         f.Clear();
         var result = force
@@ -74,7 +77,7 @@ public sealed class TicketingMessagingTests
     [Fact]
     public void TransitionPayloadUsesCatalogStatusNamesForCompoundStates()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         var id = f.Service.RegisterTicket("states", Actor).Value!.Id;
         foreach (var status in new[] { TicketStatus.Ready, TicketStatus.InProgress, TicketStatus.OnHold, TicketStatus.InProgress,
             TicketStatus.Processed, TicketStatus.InReview })
@@ -101,7 +104,7 @@ public sealed class TicketingMessagingTests
     [Fact]
     public void SuccessfulBatchPublishesEachTicketAfterRelationsAndEventsAreSaved()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         using var observer = f.Provider.GetRequiredService<ISubscriber<MvMessage>>().Subscribe(message =>
         {
             Assert.Equal(2, f.Repository.GetAll().Count);
@@ -125,7 +128,7 @@ public sealed class TicketingMessagingTests
     [Fact]
     public void FailedRegistrationCycleAndTransitionsPublishNothing()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(sqlite);
         Assert.False(f.Service.RegisterTicket(" ", Actor).Success);
         Assert.False(f.Service.RegisterTickets([new("a", "a"), new("b", "b")],
             [new("a", "b", RelationKind.Blocks), new("b", "a", RelationKind.Blocks)], Actor).Success);
@@ -152,11 +155,18 @@ public sealed class TicketingMessagingTests
         public Dictionary<(MessageType Type, MessageAddress Address), List<MvMessage>> Received { get; } = [];
         private readonly List<IDisposable> subscriptions = [];
 
-        public Fixture()
+        private readonly string? directory;
+        public Fixture(bool sqlite)
         {
             var services = new ServiceCollection();
             services.AddSingleton<IClock>(new FixedClock());
-            services.AddTicketing();
+            if (sqlite)
+            {
+                directory = Path.Combine(Path.GetTempPath(), "kkt0105-messaging-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(directory);
+                services.AddTicketingSqlite($"Data Source={Path.Combine(directory, "tickets.db")};Pooling=False");
+            }
+            else services.AddTicketing();
             Provider = services.BuildServiceProvider();
             Service = Provider.GetRequiredService<TicketingService>();
             Repository = Provider.GetRequiredService<ITicketRepository>();
@@ -215,6 +225,7 @@ public sealed class TicketingMessagingTests
         {
             foreach (var subscription in subscriptions) subscription.Dispose();
             Provider.Dispose();
+            if (directory is not null) Directory.Delete(directory, true);
         }
     }
 
