@@ -18,4 +18,7 @@
     <ProjectReference Include="../../src/**/*.csproj"
                       Exclude="../../src/Host/**/*.csproj;../../src/Cli/**/*.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../../tools/fake-cli/fake-cli.sh" Link="fake-cli/fake-cli.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
