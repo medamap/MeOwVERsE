@@ -107,8 +107,8 @@ public sealed class MessagingTests
     [Fact]
     public void ThreePayloadsRoundTripAndFactoriesSetMetadata()
     {
-        var registered = new TicketRegisteredPayload(Guid.NewGuid(), "implement", "題名", "登録者");
-        var transitioned = new TicketTransitionedPayload(registered.TicketId, "New", "Ready", "実行者", "理由");
+        var registered = new TicketRegisteredPayload("KKT-0104", "implement", "題名", "登録者");
+        var transitioned = new TicketTransitionedPayload(registered.TicketId, "new", "ready", "実行者", "理由");
         var manual = new ManualOperationPerformedPayload("target", "操作", "actor");
         var correlation = CorrelationId.New();
         var a = MvMessageFactory.TicketRegistered(Source, Remote, registered, correlation);
