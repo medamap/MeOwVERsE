@@ -42,6 +42,26 @@ docs/                … 設計文書一式と運用ルール、雛形集
 - 責任の Presentation → 自分の Application のみ。
 - グループ Core → 自グループ Common と Global の契約のみ（責任の内部は参照しない）。
 - 兄弟の責任同士は参照しない。連携は Core の Application API か、エンベロープ付きメッセージの中継（DDD 方針 §3.6）でのみ行う。
+
+【追記 2026-11-10: 参照許可表の是正（KKT-0103 Session B の阻害報告を受け、監査者が決定）】
+理由: Session A の許可表のままでは、(1) Application 層に置いたポート（インターフェイス）を Infrastructure が実装できない、(2) メッセージ契約（Global.Application）を各責任の Application が利用できない、(3) Global.Domain が Common.Domain の EntityId を使えない（循環になる）、という3点の不整合が実装段階で判明した。いずれも DDD 方針 §3.2 の階層（上位→下位、Infrastructure は最外周）の読み落としであり、方針自体は変えない。是正:
+1. 責任の Infrastructure → 自分の Domain ＋ **自分の Application**（Application のポート実装のため）。グループ Common / Core / Global の Infrastructure も同型とする。
+2. 責任の Application → 従来の参照に加え **Global.Application**（エンベロープ規則・ルーティング等の全体契約の利用のため）。Global は最下層であり循環は生じない。
+3. エンベロープの CorrelationId は Global.Domain 内の専用値型 `CorrelationId`（Guid ラッパ）とする。Common.Domain の EntityId は Global から参照しない。
+4. Global.Domain のペイロード DTO には **MessagePack.Annotations**（属性専用、依存を持たない）の PackageReference を許可する。
+5. テストプロジェクトは、検証対象のアセンブリへの ProjectReference を持ってよい（参照方向の固定は src 側の規律であり、テストは対象を参照する側に立つ）。
+なお Nyajesty 群に Core 責任は存在しないため、ルーティング表の他グループ宛て経路は論理アドレスとして登録し、実行可能なゲートウェイの有無とは区別する。
+
+【追記2 2026-11-11: アセンブリ粒度の変更（案B 採用、boss 承認）】
+検討経緯: KKT-0103 の実装で「責任×層」の細粒度分割と参照許可表の煩雑さが問題になり、監査者の検討指示で Codex が2本の検討レポート（ゆるさの粒度、アセンブリ粒度と担保方法）を提出、監査者が取捨選択し、boss が案B を条件つきで承認した。実測根拠: PoppoLibrary は本体全体が1アセンブリ（asmdef は本体＋Demo の2つ）であり、層分割は実践上の必須ではないこと。MeOwVERsE の現コードは手書き43ファイル・706行の骨格段階で、移行コストが最小であること。
+決定:
+1. アセンブリは**責任単位**とする（Global、全体 Common、各グループの Core/Common/各責任、Host、Cli、将来の Mcp 等の入口）。層（Presentation / Application / Infrastructure / Domain）はフォルダと名前空間で区別し、フォルダ＝名前空間は維持する。プロジェクト名＝責任名とし、全層の名前空間をプロジェクト名に一致させる義務は置かない。不要な Presentation は作らない。
+2. 参照規律は2層に分ける: (a) 責任間の ProjectReference は下位方向のみ・循環禁止・兄弟参照禁止を維持する。(b) アセンブリ内の層方向・使用してよい名前空間/API は、Tests.Contract のアーキテクチャテストで担保する（違反 fixture でテストが実際に失敗することも確認する）。規律テストは移行と同時に整備し、実行されない運用では案B の成立条件を満たさない。
+3. 追記1の是正1（Infrastructure → 自分の Application）と是正2（Application → Global.Application）は、同一責任内の統合によりプロジェクト参照としては消滅し、(b) の名前空間規律へ変換される。追記1の是正3（CorrelationId)、是正4（MessagePack.Annotations)、是正5（テストの対象参照）は維持する。
+4. エンベロープの書き換えは専用操作（GatewayOperations 等）に限定する規律を、アーキテクチャテストの呼び出し規則と不変条件テストで担保する。
+5. 物理分離の例外（特定の共有契約の保護、異なる TFM/配布単位 等）は、必要になった時点で理由を記録して個別に決定する。全責任への自動適用はしない。
+移行は KKT-0103 の是正作業として実施する（移行完了までは現行構成が有効）。ゆるさ全般の許容ラインは DDD 方針の追記「オニオンアーキテクチャにおけるゆるさの許容ライン」を正とする。
+
 DI 登録は責任毎の `AddXxx()` 拡張にまとめ、ホストが一括で組み立てる（LifetimeScope の読み替え）。常駐サービスは CentralHub 方式で起動する。各ドメイン責任の Application 層には、その責任の出入り口である**責任内 Core ゲートウェイ**（常駐サービス）を置く。グループ Core 責任はグループのゲートウェイを担う（方向モデルは MV5 §6.1、DDD 方針 §3.6）。
 
 ## 2. 実装の開発マイルストン（DM）
