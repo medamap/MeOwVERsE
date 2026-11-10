@@ -280,7 +280,7 @@ public sealed class ArchiveTests : IDisposable
     public void V5UpgradePreservesDataAndFailureRollsBackAndCanRetry(bool fail)
     {
         using (var p = Provider()) { _ = Ticket(p); }
-        Execute("DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; UPDATE meta SET value='5' WHERE key='schema_version'");
+        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key='migration:0007'; DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; UPDATE meta SET value='5' WHERE key='schema_version'");
         var tickets = Scalar("SELECT group_concat(ticket_id || ':' || title) FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -292,7 +292,7 @@ public sealed class ArchiveTests : IDisposable
             Execute("DROP TABLE archives");
         }
         using (var p = Provider()) Assert.Empty(p.GetRequiredService<IArchiveRepository>().GetByTicket(new("KKT-0001")));
-        Assert.Equal("6", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("7", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0006'"));
         Assert.Equal(tickets, Scalar("SELECT group_concat(ticket_id || ':' || title) FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));

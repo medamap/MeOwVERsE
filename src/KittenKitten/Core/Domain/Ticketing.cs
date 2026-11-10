@@ -77,6 +77,7 @@ public sealed class Ticket
     public TicketStatus? PreviousStatus { get; private set; }
     public ActorId? Assignee { get; }
     public string? InstructionRef { get; }
+    public string? Milestone { get; }
     public string? BaselineJson { get; private set; }
 
     internal void RecordBaseline(string json, DateTimeOffset now)
@@ -90,14 +91,14 @@ public sealed class Ticket
     public IReadOnlyList<TicketRelation> Relations => relations.AsReadOnly();
 
     public Ticket(TicketId id, string title, TicketKind kind, DateTimeOffset now,
-        ActorId? assignee = null, string? instructionRef = null)
+        ActorId? assignee = null, string? instructionRef = null, string? milestone = null)
     {
         _ = new TicketId(id.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (assignee is { } actor) _ = new ActorId(actor.Value);
         Id = id; Title = title; Kind = kind; Status = TicketStatus.New;
-        Assignee = assignee; InstructionRef = instructionRef; CreatedAt = UpdatedAt = now;
+        Assignee = assignee; InstructionRef = instructionRef; Milestone = milestone; CreatedAt = UpdatedAt = now;
     }
 
     public void Transition(TicketStatus to, DateTimeOffset now, string? reason = null, string? sessionRef = null)
@@ -145,9 +146,9 @@ public sealed class Ticket
     // Persistence reconstitution preserves state without performing new domain operations.
     internal static Ticket Restore(TicketId id, string title, TicketKind kind, DateTimeOffset createdAt,
         ActorId? assignee, string? instructionRef, TicketStatus status, TicketStatus? previousStatus,
-        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations, string? baselineJson = null)
+        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations, string? baselineJson = null, string? milestone = null)
     {
-        var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef)
+        var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef, milestone)
         { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt, BaselineJson = baselineJson };
         ticket.relations.AddRange(relations);
         return ticket;
@@ -155,7 +156,7 @@ public sealed class Ticket
 
     public Ticket Snapshot()
     {
-        var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef)
+        var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef, Milestone)
         { Status = Status, PreviousStatus = PreviousStatus, UpdatedAt = UpdatedAt, BaselineJson = BaselineJson };
         copy.relations.AddRange(relations);
         return copy;
@@ -188,4 +189,11 @@ public interface IForceOperationStore
 {
     void Append(ForceOperation operation);
     IReadOnlyList<ForceOperation> GetAll();
+}
+
+public sealed record ForceAuthorization(string AuthorizationId, ActorId GrantedBy, string Reason, DateTimeOffset GrantedAt);
+public interface IForceAuthorizationStore
+{
+    void Add(ForceAuthorization authorization);
+    ForceAuthorization? GetAvailable(string id);
 }

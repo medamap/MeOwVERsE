@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
         services.Replace(ServiceDescriptor.Singleton<ITicketNumberIssuer, SqliteTicketNumberIssuer>());
         services.Replace(ServiceDescriptor.Singleton<IForceOperationStore, SqliteForceOperationStore>());
+        services.Replace(ServiceDescriptor.Singleton<IForceAuthorizationStore, SqliteForceAuthorizationStore>());
         services.Replace(ServiceDescriptor.Singleton<ITicketingTransaction>(p => p.GetRequiredService<SqliteTicketingDatabase>()));
         services.Replace(ServiceDescriptor.Singleton(new TicketingOptions(prefix)));
         return services.AddTicketing(prefix);
