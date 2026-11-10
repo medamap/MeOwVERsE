@@ -17,6 +17,22 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddTicketingSqlite(this IServiceCollection services,
+        string connectionString, string prefix = "KKT-")
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        TicketId.ValidatePrefix(prefix);
+        services.AddSingleton(_ => new SqliteTicketingDatabase(connectionString));
+        services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
+        services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
+        services.Replace(ServiceDescriptor.Singleton<ITicketNumberIssuer, SqliteTicketNumberIssuer>());
+        services.Replace(ServiceDescriptor.Singleton<IForceOperationStore, SqliteForceOperationStore>());
+        services.Replace(ServiceDescriptor.Singleton<ITicketingTransaction>(p => p.GetRequiredService<SqliteTicketingDatabase>()));
+        services.Replace(ServiceDescriptor.Singleton(new TicketingOptions(prefix)));
+        return services.AddTicketing(prefix);
+    }
+
     public static IServiceCollection AddTicketing(this IServiceCollection services, string prefix = "KKT-")
     {
         ArgumentNullException.ThrowIfNull(services);

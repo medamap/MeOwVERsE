@@ -135,6 +135,17 @@ public sealed class Ticket
         relations.Add(relation); UpdatedAt = now;
     }
 
+    // Persistence reconstitution preserves state without performing new domain operations.
+    internal static Ticket Restore(TicketId id, string title, TicketKind kind, DateTimeOffset createdAt,
+        ActorId? assignee, string? instructionRef, TicketStatus status, TicketStatus? previousStatus,
+        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations)
+    {
+        var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef)
+        { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt };
+        ticket.relations.AddRange(relations);
+        return ticket;
+    }
+
     public Ticket Snapshot()
     {
         var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef)
