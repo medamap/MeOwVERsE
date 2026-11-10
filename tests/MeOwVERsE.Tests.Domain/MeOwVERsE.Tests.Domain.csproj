@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Common/MeOwVERsE.Common.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
     <ProjectReference Include="../../src/KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />
   </ItemGroup>
 </Project>

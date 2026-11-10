@@ -11,4 +11,8 @@
     <PackageReference Include="MessagePipe" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Registry shares the project DB connection/transaction; migrations remain owned here. -->
+    <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Registry" />
+  </ItemGroup>
 </Project>

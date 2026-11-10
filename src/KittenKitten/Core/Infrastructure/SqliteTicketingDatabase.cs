@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MeOwVERsE.KittenKitten.Core.Infrastructure;
 
-/// <summary>Shared synchronous connection and transaction boundary for the four ticketing ports.</summary>
+/// <summary>Shared project DB connection, migrations and transaction boundary for Ticketing and Registry.</summary>
 public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
 {
     private readonly object gate = new();
@@ -107,6 +107,28 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
             from_status TEXT NOT NULL, to_status TEXT NOT NULL, authorization_id TEXT NOT NULL,
             executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        """,
+        """
+        CREATE TABLE actors (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('gemini','Gemini CLI','cli','gemini','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('claude-code','Claude Code','cli','claude_code','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
