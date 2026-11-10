@@ -67,11 +67,11 @@ public readonly record struct MvMessage(MessageEnvelope Envelope, ReadOnlyMemory
 
 [MessagePackObject]
 public sealed record TicketRegisteredPayload(
-    [property: Key(0)] Guid TicketId, [property: Key(1)] string Kind,
+    [property: Key(0)] string TicketId, [property: Key(1)] string Kind,
     [property: Key(2)] string Title, [property: Key(3)] string RegisteredBy);
 [MessagePackObject]
 public sealed record TicketTransitionedPayload(
-    [property: Key(0)] Guid TicketId, [property: Key(1)] string OldStatus,
+    [property: Key(0)] string TicketId, [property: Key(1)] string OldStatus,
     [property: Key(2)] string NewStatus, [property: Key(3)] string PerformedBy,
     [property: Key(4)] string? Reason = null);
 [MessagePackObject]

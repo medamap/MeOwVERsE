@@ -1,0 +1,192 @@
+using MessagePipe;
+using MeOwVERsE.Global.Application;
+using MeOwVERsE.Global.Domain;
+using MeOwVERsE.Common.Domain;
+using MeOwVERsE.KittenKitten.Core.Domain;
+
+namespace MeOwVERsE.KittenKitten.Core.Application;
+
+// Keys allow relations to refer to tickets in the same batch before IDs are issued.
+// An endpoint may also be an existing ticket's full ID. Keys must not shadow existing IDs.
+public sealed record TicketRegistration(string Key, string Title, TicketKind Kind = TicketKind.Implement,
+    ActorId? Assignee = null, string? InstructionRef = null);
+public sealed record TicketRelationRequest(string From, string To, RelationKind Kind);
+public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
+{
+    public static TicketingResult<T> Ok(T value) => new(true, value, null);
+    public static TicketingResult<T> Fail(string error) => new(false, default, error);
+}
+
+public sealed class TicketingService(ITicketRepository repository, ITicketEventStore events,
+    ITicketNumberIssuer numbers, IForceOperationStore forceOperations, IClock clock,
+    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper)
+{
+    private readonly object gate = new();
+    private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
+    private static readonly MessageAddress[] RegistrationDestinations =
+    [new(DomainGroup.Nyajesty, DomainRole.Board), new(DomainGroup.Nyajesty, DomainRole.Consultation)];
+    private static readonly MessageAddress[] TransitionDestinations =
+    [new(DomainGroup.Nyajesty, DomainRole.Board), new(DomainGroup.KittenKitten, DomainRole.Archive),
+        new(DomainGroup.KittenKitten, DomainRole.Doctor)];
+
+    public TicketingResult<Ticket> RegisterTicket(string title, ActorId actor,
+        TicketKind kind = TicketKind.Implement, ActorId? assignee = null, string? instructionRef = null)
+    {
+        var result = RegisterTickets([new("ticket", title, kind, assignee, instructionRef)], [], actor);
+        return result.Success ? TicketingResult<Ticket>.Ok(result.Value![0]) : TicketingResult<Ticket>.Fail(result.Error!);
+    }
+
+    public TicketingResult<IReadOnlyList<Ticket>> RegisterTickets(IReadOnlyList<TicketRegistration> requests,
+        IReadOnlyList<TicketRelationRequest> relations, ActorId actor)
+    {
+        lock (gate)
+        {
+            List<Ticket> added;
+            List<TicketEvent> pendingEvents = [];
+            Dictionary<TicketId, Ticket> all;
+            try
+            {
+                _ = new ActorId(actor.Value);
+                ArgumentNullException.ThrowIfNull(requests);
+                ArgumentNullException.ThrowIfNull(relations);
+                var existing = repository.GetAll();
+                var keys = existing.ToDictionary(t => t.Id.Value, t => t.Id, StringComparer.Ordinal);
+                var unique = new HashSet<string>(keys.Keys, StringComparer.Ordinal);
+                foreach (var request in requests)
+                {
+                    ArgumentException.ThrowIfNullOrWhiteSpace(request.Key);
+                    ArgumentException.ThrowIfNullOrWhiteSpace(request.Title);
+                    if (!unique.Add(request.Key)) throw new ArgumentException("Batch keys must be unique and cannot shadow existing IDs.");
+                    if (!Enum.IsDefined(request.Kind)) throw new ArgumentException("Unknown ticket kind.");
+                    if (request.Assignee is { } assignee) _ = new ActorId(assignee.Value);
+                }
+                var now = clock.UtcNow;
+                added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee, r.InstructionRef)).ToList();
+                for (var i = 0; i < requests.Count; i++) keys.Add(requests[i].Key, added[i].Id);
+                all = existing.Concat(added).ToDictionary(t => t.Id);
+                foreach (var ticket in added)
+                    pendingEvents.Add(new(Guid.NewGuid(), now, actor, ticket.Id, TicketEventKind.Registered, To: TicketStatus.New));
+                foreach (var relation in relations)
+                {
+                    if (!keys.TryGetValue(relation.From, out var from) || !keys.TryGetValue(relation.To, out var to))
+                        throw new ArgumentException("Unknown relation endpoint.");
+                    var edge = new TicketRelation(from, to, relation.Kind);
+                    all[from].AddRelation(edge, now);
+                    pendingEvents.Add(new(Guid.NewGuid(), now, actor, from, TicketEventKind.RelationAdded, Relation: edge));
+                }
+                if (HasBlocksCycle(all.Values)) throw new InvalidOperationException("Blocks cycle detected; batch was not registered.");
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { return TicketingResult<IReadOnlyList<Ticket>>.Fail(ex.Message); }
+
+            // Validation is complete before any repository/event/message mutation.
+            foreach (var ticket in all.Values.Where(t => added.Any(a => a.Id == t.Id) || pendingEvents.Any(e => e.Relation?.From == t.Id)))
+                repository.Save(ticket);
+            foreach (var ticketEvent in pendingEvents) events.Append(ticketEvent);
+            foreach (var ticket in added)
+            {
+                var payload = new TicketRegisteredPayload(ticket.Id.Value, ticket.Kind.ToString().ToLowerInvariant(), ticket.Title, actor.Value);
+                var correlation = CorrelationId.New();
+                foreach (var destination in RegistrationDestinations)
+                    publisher.PublishStamped(stamper, MvMessageFactory.TicketRegistered(Source, destination, payload, correlation));
+            }
+            return TicketingResult<IReadOnlyList<Ticket>>.Ok(Array.AsReadOnly(added.Select(t => t.Snapshot()).ToArray()));
+        }
+    }
+
+    public TicketingResult<Ticket> AddRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)
+    {
+        lock (gate)
+        {
+            Ticket ticket;
+            TicketRelation relation;
+            DateTimeOffset now;
+            try
+            {
+                _ = new ActorId(actor.Value);
+                var all = repository.GetAll().ToDictionary(t => t.Id);
+                if (!all.TryGetValue(from, out ticket!) || !all.ContainsKey(to)) throw new ArgumentException("Unknown relation endpoint.");
+                relation = new(from, to, kind);
+                now = clock.UtcNow;
+                ticket.AddRelation(relation, now);
+                if (HasBlocksCycle(all.Values)) throw new InvalidOperationException("Blocks cycle detected.");
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { return TicketingResult<Ticket>.Fail(ex.Message); }
+            repository.Save(ticket);
+            events.Append(new(Guid.NewGuid(), now, actor, from, TicketEventKind.RelationAdded, Relation: relation));
+            return TicketingResult<Ticket>.Ok(ticket.Snapshot());
+        }
+    }
+
+    public TicketingResult<Ticket> Transition(TicketId id, TicketStatus to, ActorId actor,
+        string? reason = null, bool isManual = false, string? sessionRef = null) =>
+        ChangeStatus(id, to, actor, reason, isManual, sessionRef, null, null, false);
+
+    public TicketingResult<Ticket> ForceTransition(TicketId id, TicketStatus to, ActorId actor,
+        string? authorizationRef, ActorId? approvedBy, string? reason, bool isManual = false) =>
+        ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, approvedBy, true);
+
+    private TicketingResult<Ticket> ChangeStatus(TicketId id, TicketStatus to, ActorId actor, string? reason,
+        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force)
+    {
+        lock (gate)
+        {
+            Ticket ticket;
+            TicketStatus from;
+            DateTimeOffset now;
+            try
+            {
+                _ = new ActorId(actor.Value);
+                ticket = repository.Get(id) ?? throw new ArgumentException("Ticket not found.");
+                from = ticket.Status;
+                now = clock.UtcNow;
+                if (force)
+                {
+                    ArgumentException.ThrowIfNullOrWhiteSpace(authorizationRef);
+                    ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+                    if (approvedBy is not { } approver) throw new ArgumentException("Approver is required.");
+                    ticket.ForceTransition(to, now, authorizationRef, approver, reason);
+                }
+                else
+                {
+                    if (from == TicketStatus.New && to == TicketStatus.Ready && ticket.Relations
+                        .Where(r => r.Kind == RelationKind.Blocks)
+                        .Any(r => repository.Get(r.To)?.Status != TicketStatus.Accepted))
+                        throw new InvalidOperationException("All blocking predecessors must be accepted.");
+                    ticket.Transition(to, now, reason, sessionRef);
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { return TicketingResult<Ticket>.Fail(ex.Message); }
+
+            repository.Save(ticket);
+            events.Append(new(Guid.NewGuid(), now, actor, id,
+                force ? TicketEventKind.ForceApplied : TicketEventKind.StatusChanged, from, to, reason,
+                isManual, force, authorizationRef, approvedBy, sessionRef));
+            if (force) forceOperations.Append(new(Guid.NewGuid(), id, from, to, authorizationRef!, actor, approvedBy!.Value, reason!, now));
+            var payload = new TicketTransitionedPayload(id.Value, from.ToWireName(), to.ToWireName(), actor.Value, reason);
+            var correlation = CorrelationId.New();
+            foreach (var destination in TransitionDestinations)
+                publisher.PublishStamped(stamper, MvMessageFactory.TicketTransitioned(Source, destination, payload, correlation));
+            return TicketingResult<Ticket>.Ok(ticket.Snapshot());
+        }
+    }
+
+    private static bool HasBlocksCycle(IEnumerable<Ticket> tickets)
+    {
+        var graph = tickets.ToDictionary(t => t.Id, t => t.Relations.Where(r => r.Kind == RelationKind.Blocks).Select(r => r.To).ToArray());
+        var degrees = graph.Keys.ToDictionary(id => id, _ => 0);
+        foreach (var target in graph.Values.SelectMany(edges => edges)) degrees[target]++;
+        var queue = new Queue<TicketId>(degrees.Where(p => p.Value == 0).Select(p => p.Key));
+        var visited = 0;
+        while (queue.TryDequeue(out var id))
+        {
+            visited++;
+            foreach (var target in graph[id]) if (--degrees[target] == 0) queue.Enqueue(target);
+        }
+        return visited != graph.Count;
+    }
+}
+
+public sealed record TicketingOptions(string Prefix = "KKT-");
