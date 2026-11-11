@@ -155,3 +155,9 @@
 
 ---
 次工程: MV4 では本書の要件が要求する情報の置き場所を、ドメインモデル（集約・値オブジェクト）から設計し、DB スキーマとファイル形式へ落とす。
+
+---
+## 追記（2026-11-11、KKT-0208 監査者）: rejected → in_progress の resume 遷移
+- MV7 の kk resume 定義は「rejected / interrupted → in_progress」を明示しているが、本書の遷移表では rejected の遷移先は ready / cancelled のみで、表と MV7 が食い違っていた。
+- KKT-0208 の実装にあたり監査者が次のとおり確定した: **rejected → in_progress は resume 専用遷移として許可する**（記録済みセッションへの参照が必須で、参照なしでは許可されない。interrupted → in_progress の resume と同じ条件）。rejected → ready の通常遷移は従来どおり維持する。
+- 理由: 差し戻し後の再開は同一セッションで文脈（差し戻し理由を含む）を引き継ぐのが FR-S02 と T-E2E02 の要請であり、ready を経由するとセッション継続の意味が切れる。MV7 の明示定義を正とした。
