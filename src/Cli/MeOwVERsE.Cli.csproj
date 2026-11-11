@@ -6,4 +6,14 @@
   <ItemGroup>
     <PackageReference Include="ConsoleAppFramework" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
+    <ProjectReference Include="../KittenKitten/AgentDispatch/MeOwVERsE.KittenKitten.AgentDispatch.csproj" />
+    <ProjectReference Include="../KittenKitten/Verification/MeOwVERsE.KittenKitten.Verification.csproj" />
+    <ProjectReference Include="../KittenKitten/Judgment/MeOwVERsE.KittenKitten.Judgment.csproj" />
+    <ProjectReference Include="../KittenKitten/Archive/MeOwVERsE.KittenKitten.Archive.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../tools/fake-cli/fake-cli.sh" Link="fake-cli/fake-cli.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

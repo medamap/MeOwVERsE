@@ -10,7 +10,11 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/KittenKitten/Archive/MeOwVERsE.KittenKitten.Archive.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Judgment/MeOwVERsE.KittenKitten.Judgment.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Verification/MeOwVERsE.KittenKitten.Verification.csproj" />
     <ProjectReference Include="../../src/Common/MeOwVERsE.Common.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
     <ProjectReference Include="../../src/KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />
   </ItemGroup>
 </Project>

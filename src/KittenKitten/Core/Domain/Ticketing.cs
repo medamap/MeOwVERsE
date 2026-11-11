@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -47,7 +47,7 @@ public static class TicketTransitions
         (TicketStatus.Processed, TicketStatus.InReview) => TransitionPermission.Allowed,
         (TicketStatus.InReview, TicketStatus.Accepted or TicketStatus.Rejected or TicketStatus.Failed) => TransitionPermission.Allowed,
         (TicketStatus.Rejected, TicketStatus.Ready or TicketStatus.Cancelled) => TransitionPermission.Allowed,
-        (TicketStatus.Interrupted, TicketStatus.InProgress) => TransitionPermission.ResumeRequired,
+        (TicketStatus.Interrupted or TicketStatus.Rejected, TicketStatus.InProgress) => TransitionPermission.ResumeRequired,
         (TicketStatus.Interrupted, TicketStatus.Failed or TicketStatus.Cancelled) => TransitionPermission.Allowed,
         (TicketStatus.OnHold, TicketStatus.Cancelled) => TransitionPermission.Allowed,
         (TicketStatus.OnHold, _) when Enum.IsDefined(to) && to != TicketStatus.OnHold => TransitionPermission.PreviousStatusRequired,
@@ -77,20 +77,28 @@ public sealed class Ticket
     public TicketStatus? PreviousStatus { get; private set; }
     public ActorId? Assignee { get; }
     public string? InstructionRef { get; }
+    public string? Milestone { get; }
+    public string? BaselineJson { get; private set; }
+
+    internal void RecordBaseline(string json, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(json);
+        BaselineJson = json; UpdatedAt = now;
+    }
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset UpdatedAt { get; private set; }
     private readonly List<TicketRelation> relations = [];
     public IReadOnlyList<TicketRelation> Relations => relations.AsReadOnly();
 
     public Ticket(TicketId id, string title, TicketKind kind, DateTimeOffset now,
-        ActorId? assignee = null, string? instructionRef = null)
+        ActorId? assignee = null, string? instructionRef = null, string? milestone = null)
     {
         _ = new TicketId(id.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(title);
         if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (assignee is { } actor) _ = new ActorId(actor.Value);
         Id = id; Title = title; Kind = kind; Status = TicketStatus.New;
-        Assignee = assignee; InstructionRef = instructionRef; CreatedAt = UpdatedAt = now;
+        Assignee = assignee; InstructionRef = instructionRef; Milestone = milestone; CreatedAt = UpdatedAt = now;
     }
 
     public void Transition(TicketStatus to, DateTimeOffset now, string? reason = null, string? sessionRef = null)
@@ -138,18 +146,18 @@ public sealed class Ticket
     // Persistence reconstitution preserves state without performing new domain operations.
     internal static Ticket Restore(TicketId id, string title, TicketKind kind, DateTimeOffset createdAt,
         ActorId? assignee, string? instructionRef, TicketStatus status, TicketStatus? previousStatus,
-        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations)
+        DateTimeOffset updatedAt, IEnumerable<TicketRelation> relations, string? baselineJson = null, string? milestone = null)
     {
-        var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef)
-        { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt };
+        var ticket = new Ticket(id, title, kind, createdAt, assignee, instructionRef, milestone)
+        { Status = status, PreviousStatus = previousStatus, UpdatedAt = updatedAt, BaselineJson = baselineJson };
         ticket.relations.AddRange(relations);
         return ticket;
     }
 
     public Ticket Snapshot()
     {
-        var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef)
-        { Status = Status, PreviousStatus = PreviousStatus, UpdatedAt = UpdatedAt };
+        var copy = new Ticket(Id, Title, Kind, CreatedAt, Assignee, InstructionRef, Milestone)
+        { Status = Status, PreviousStatus = PreviousStatus, UpdatedAt = UpdatedAt, BaselineJson = BaselineJson };
         copy.relations.AddRange(relations);
         return copy;
     }
@@ -158,7 +166,8 @@ public sealed class Ticket
 public sealed record TicketEvent(Guid EventId, DateTimeOffset OccurredAt, ActorId ActorId, TicketId TicketId,
     TicketEventKind EventKind, TicketStatus? From = null, TicketStatus? To = null, string? Reason = null,
     bool IsManual = false, bool IsForce = false, string? AuthorizationRef = null,
-    ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null);
+    ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null, Guid? VerdictId = null, bool EscalationWarning = false,
+    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null);
 
 public sealed record ForceOperation(Guid OperationId, TicketId TicketId, TicketStatus FromStatus,
     TicketStatus ToStatus, string AuthorizationRef, ActorId ExecutedBy, ActorId ApprovedBy,
@@ -180,4 +189,11 @@ public interface IForceOperationStore
 {
     void Append(ForceOperation operation);
     IReadOnlyList<ForceOperation> GetAll();
+}
+
+public sealed record ForceAuthorization(string AuthorizationId, ActorId GrantedBy, string Reason, DateTimeOffset GrantedAt);
+public interface IForceAuthorizationStore
+{
+    void Add(ForceAuthorization authorization);
+    ForceAuthorization? GetAvailable(string id);
 }

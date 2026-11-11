@@ -1,0 +1,30 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
+using MeOwVERsE.KittenKitten.Core.Domain;
+
+namespace MeOwVERsE.KittenKitten.AgentDispatch.Domain;
+
+public sealed record ExecutionSession(Guid SessionId, string ExternalSessionId, TicketId TicketId,
+    ActorId WorkerActorId, CliKind CliKind, string Model, DateTimeOffset StartedAt,
+    string CaptureProvenance, DateTimeOffset? EndedAt = null, int? ExitCode = null, ErrorKind? ErrorKind = null);
+
+public interface ISessionRepository
+{
+    void Create(ExecutionSession session);
+    void End(Guid sessionId, DateTimeOffset endedAt, int? exitCode, ErrorKind? errorKind);
+    ExecutionSession? Get(Guid sessionId);
+    IReadOnlyList<ExecutionSession> GetByTicket(TicketId ticketId);
+    IReadOnlyList<ExecutionSession> GetUnfinishedByActor(ActorId actorId);
+}
+
+public interface IBaselineCapture
+{
+    Task<string?> CaptureAsync(string workingDirectory, CancellationToken cancellationToken = default);
+}
+
+public interface IWorkerAdapterResolver
+{
+    IWorkerAdapter? Resolve(CliKind cliKind);
+}
+
+public sealed record ExecutionResult(bool Succeeded, ExecutionSession? Session, AdapterError? Error,
+    Task? Completion = null);

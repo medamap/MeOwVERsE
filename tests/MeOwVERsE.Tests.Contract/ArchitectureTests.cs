@@ -62,6 +62,8 @@ public sealed class ArchitectureTests(ITestOutputHelper output)
         Assert.NotEmpty(Architecture.Types);
         output.WriteLine($"Loaded {ResponsibilityAssemblies.Length} responsibility assemblies, {Architecture.Types.Count()} types, {Dependencies.Length} dependency edges.");
         foreach (var assembly in ResponsibilityAssemblies) output.WriteLine(assembly.GetName().Name);
+        foreach (var target in Dependencies.Select(edge => edge.Target).Where(type => type.Namespace is null).Distinct())
+            output.WriteLine($"Dependency without namespace: {target.FullName}");
         var loadedNames = Architecture.Types.Select(type => type.FullName).ToHashSet(StringComparer.Ordinal);
         Type[] anchors = [typeof(MvMessage), typeof(CentralHub), typeof(ResponsibilityGateway),
             typeof(IServiceNode), typeof(IDeadLetterSink)];
@@ -76,14 +78,20 @@ public sealed class ArchitectureTests(ITestOutputHelper output)
                 type.Namespace.StartsWith("MeOwVERsE.", StringComparison.Ordinal) && !type.IsNested).ToArray();
             Assert.NotEmpty(declaredTypes);
             foreach (var type in declaredTypes)
+            {
                 Assert.True(loadedNames.Contains(type.FullName!), $"ARCH-05: missing type {type.FullName}");
+                Assert.Contains(Architecture.Types, loaded => loaded.FullName == type.FullName &&
+                    loaded.Namespace?.FullName == type.Namespace);
+            }
         }
     }
 
     private static void AssertNoDependencies(string rule, Func<string, string, bool> forbidden)
     {
         var violations = Dependencies
-            .Where(edge => forbidden(edge.Origin.Namespace.FullName, edge.Target.Namespace.FullName))
+            // ArchUnitNET represents generic parameters (e.g. !0) without a namespace.
+            // Actual responsibility types must retain their namespace (checked by ARCH-05).
+            .Where(edge => forbidden(edge.Origin.Namespace?.FullName ?? "", edge.Target.Namespace?.FullName ?? ""))
             .Select(edge => $"{edge.Origin.FullName} -> {edge.Target.FullName}")
             .Distinct().OrderBy(edge => edge, StringComparer.Ordinal).ToArray();
         Assert.True(violations.Length == 0, $"{rule} forbidden dependencies:{Environment.NewLine}" +

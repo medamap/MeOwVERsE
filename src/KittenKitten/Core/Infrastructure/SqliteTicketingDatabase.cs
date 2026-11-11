@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MeOwVERsE.KittenKitten.Core.Infrastructure;
 
-/// <summary>Shared synchronous connection and transaction boundary for the four ticketing ports.</summary>
+/// <summary>Shared project DB connection, migrations and transaction boundary for Ticketing and Registry.</summary>
 public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
 {
     private readonly object gate = new();
@@ -107,6 +107,105 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
             from_status TEXT NOT NULL, to_status TEXT NOT NULL, authorization_id TEXT NOT NULL,
             executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        """,
+        """
+        CREATE TABLE actors (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('gemini','Gemini CLI','cli','gemini','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+        INSERT INTO actors(actor_id,display_name,actor_kind,cli_kind,state,created_at,updated_at)
+            VALUES('claude-code','Claude Code','cli','claude_code','excluded',
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+
+        """,
+        """
+        CREATE TABLE actors_v3 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v3 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v3 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        CREATE TABLE sessions (
+            session_id TEXT PRIMARY KEY NOT NULL, external_session_id TEXT NOT NULL,
+            ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            worker_actor_id TEXT NOT NULL REFERENCES actors(actor_id), cli_kind TEXT NOT NULL,
+            model TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER,
+            error_kind TEXT, capture_provenance TEXT NOT NULL);
+        -- A resumed invocation reuses the external ID; only live invocations must be unique.
+        CREATE UNIQUE INDEX sessions_external_session_id ON sessions(external_session_id) WHERE ended_at IS NULL;
+        CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
+        CREATE INDEX sessions_actor ON sessions(worker_actor_id, ended_at);
+        """,
+        """
+        CREATE TABLE reports (
+            report_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            seq INTEGER NOT NULL CHECK(seq > 0), body_ref TEXT NOT NULL, claims_json TEXT NOT NULL,
+            submitted_by TEXT NOT NULL REFERENCES actors(actor_id), submitted_at TEXT NOT NULL,
+            UNIQUE(ticket_id,seq));
+        CREATE TABLE verifications (
+            verification_id TEXT PRIMARY KEY NOT NULL, report_id TEXT NOT NULL REFERENCES reports(report_id),
+            claim_index INTEGER NOT NULL CHECK(claim_index >= 0), result INTEGER NOT NULL CHECK(result IN (0,1)),
+            actual_value TEXT NOT NULL, verified_at TEXT NOT NULL, UNIQUE(report_id,claim_index));
+        """,
+        """
+        CREATE TABLE verdicts (
+            verdict_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            stage TEXT NOT NULL CHECK(stage IN ('stage1','final_audit')),
+            decision TEXT NOT NULL CHECK(decision IN ('accept','reject','reverse')),
+            reason_code TEXT, reason TEXT NOT NULL, reason_location TEXT,
+            judge_actor_id TEXT NOT NULL REFERENCES actors(actor_id), model TEXT NOT NULL,
+            session_ref TEXT NOT NULL, decided_at TEXT NOT NULL,
+            reverses_verdict_id TEXT REFERENCES verdicts(verdict_id), prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL);
+        CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
+        CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
+        """,
+        """
+        CREATE TABLE archives (
+            archive_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            seq INTEGER NOT NULL CHECK(seq > 0), action_kind TEXT NOT NULL,
+            zip_path TEXT NOT NULL UNIQUE, zip_hash TEXT NOT NULL, manifest_ref TEXT NOT NULL,
+            created_at TEXT NOT NULL, UNIQUE(ticket_id,seq));
+        """,
+        """
+        ALTER TABLE tickets ADD COLUMN milestone_id TEXT;
+        CREATE INDEX tickets_milestone ON tickets(milestone_id);
+        """,
+        """
+        CREATE TABLE verdicts_v8 (
+            verdict_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            stage TEXT NOT NULL CHECK(stage IN ('stage1','final_audit')),
+            decision TEXT NOT NULL CHECK(decision IN ('accept','reject','reverse','fail')),
+            reason_code TEXT, reason TEXT NOT NULL, reason_location TEXT,
+            judge_actor_id TEXT NOT NULL REFERENCES actors(actor_id), model TEXT NOT NULL,
+            session_ref TEXT NOT NULL, decided_at TEXT NOT NULL,
+            reverses_verdict_id TEXT REFERENCES verdicts_v8(verdict_id), prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL);
+        INSERT INTO verdicts_v8 SELECT * FROM verdicts ORDER BY rowid;
+        DROP TABLE verdicts;
+        ALTER TABLE verdicts_v8 RENAME TO verdicts;
+        CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
+        CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
