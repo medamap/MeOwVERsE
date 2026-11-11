@@ -27,9 +27,11 @@ public static class DependencyInjection
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
         services.TryAddSingleton<CodexWorkerAdapter>();
+        services.TryAddSingleton<OpenCodeWorkerAdapter>();
         services.TryAddSingleton<IWorkerAdapterResolver>(p => new WorkerAdapterResolver(
             new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>(),
-                [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>() }));
+                [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>(),
+                [CliKind.OpenCode] = p.GetRequiredService<OpenCodeWorkerAdapter>() }));
         return services;
     }
 }

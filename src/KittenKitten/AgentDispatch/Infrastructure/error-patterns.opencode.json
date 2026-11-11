@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "auth",
+      "patterns": [
+        "authentication failed",
+        "not logged in",
+        "unauthorized",
+        "invalid api key",
+        "invalid_api_key",
+        "AuthenticationError"
+      ]
+    },
+    {
+      "kind": "quota",
+      "patterns": [
+        "quota exceeded",
+        "rate limit",
+        "insufficient_quota",
+        "RateLimitError",
+        "usage limit",
+        "credits exhausted",
+        "insufficient balance"
+      ]
+    },
+    {
+      "kind": "context",
+      "patterns": [
+        "context_length_exceeded",
+        "context window",
+        "maximum context length",
+        "ContextOverflowError",
+        "too many tokens"
+      ]
+    },
+    {
+      "kind": "model_unavailable",
+      "patterns": [
+        "model not found",
+        "model unavailable",
+        "model_not_found",
+        "ProviderModelNotFoundError",
+        "ModelNotFoundError",
+        "Unknown model"
+      ]
+    },
+    {
+      "kind": "network",
+      "patterns": [
+        "network error",
+        "connection refused",
+        "connection timed out",
+        "fetch failed",
+        "ECONNREFUSED",
+        "ETIMEDOUT",
+        "ENOTFOUND"
+      ]
+    },
+    {
+      "kind": "sandbox",
+      "patterns": [
+        "sandbox denied",
+        "sandbox violation",
+        "permission denied",
+        "PermissionDeniedError",
+        "Operation not permitted",
+        "Read-only file system"
+      ]
+    }
+  ],
+  "evidence": {
+    "basis": "Versioned, deterministic fixtures cover representative provider failure messages and all MV5 kinds; auth/quota/context exhaustion is not induced live. OpenCode 1.19.5 live missing-model output is UnknownError (exit 1), so the adapter checks the runtime model catalog before run. Unmatched failures retain unknown and evidence."
+  }
+}
