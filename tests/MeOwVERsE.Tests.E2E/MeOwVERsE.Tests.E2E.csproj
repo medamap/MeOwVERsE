@@ -10,6 +10,7 @@
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../tools/fake-cli/codex-cli.py" Link="fake-cli/codex-cli.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Cli/MeOwVERsE.Cli.csproj" />
   </ItemGroup>
 </Project>

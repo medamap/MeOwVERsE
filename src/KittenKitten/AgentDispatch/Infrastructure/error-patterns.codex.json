@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "auth",
+      "patterns": [
+        "authentication failed",
+        "not logged in",
+        "unauthorized",
+        "refresh token has already been used",
+        "refresh token has expired",
+        "401 Unauthorized",
+        "refresh token was already used",
+        "refresh token was revoked"
+      ]
+    },
+    {
+      "kind": "quota",
+      "patterns": [
+        "You\u2019ve hit your usage limit",
+        "You've hit your usage limit",
+        "usage_limit_reached",
+        "quota exceeded",
+        "rate limit exceeded",
+        "insufficient_quota",
+        "usage_limit_exceeded",
+        "rate_limit_exceeded"
+      ]
+    },
+    {
+      "kind": "context",
+      "patterns": [
+        "exceeds the context window",
+        "context window exceeded",
+        "context_length_exceeded",
+        "context window is full",
+        "Context window exceeded"
+      ]
+    },
+    {
+      "kind": "model_unavailable",
+      "patterns": [
+        "model unavailable",
+        "model not found",
+        "model_not_found",
+        "is not supported when using Codex with a ChatGPT account",
+        "does not exist or you do not have access"
+      ]
+    },
+    {
+      "kind": "network",
+      "patterns": [
+        "network error",
+        "connection refused",
+        "connection timed out",
+        "error sending request",
+        "stream disconnected before completion",
+        "failed to lookup address"
+      ]
+    },
+    {
+      "kind": "sandbox",
+      "patterns": [
+        "sandbox denied",
+        "sandbox violation",
+        "SandboxDenied",
+        "Operation not permitted",
+        "Read-only file system"
+      ]
+    }
+  ],
+  "evidence": {
+    "auth": "codex-cli 0.167.0 login status with an empty temporary CODEX_HOME: Not logged in (stderr, exit 1). Refresh-token messages are also present in the installed CLI binary.",
+    "quota": "usage_limit_reached, usage_limit_exceeded and rate_limit_exceeded are present in the installed codex-cli 0.167.0 binary. Quota exhaustion was not induced against the account; covered by deterministic fixtures.",
+    "context": "Context window exceeded is present in the installed codex-cli 0.167.0 binary; exhaustion was not induced. Additional protocol spellings are defensive fixture coverage.",
+    "model_unavailable": "Live codex-cli 0.167.0 exec with kkt-0301-nonexistent-model: model is not supported when using Codex with a ChatGPT account (turn.failed, exit 1).",
+    "network": "stream disconnected before completion is present in the installed codex-cli 0.167.0 binary; covered by deterministic fixtures.",
+    "sandbox": "Live codex-cli 0.167.0 initialization under restricted original CODEX_HOME: Operation not permitted (os error 1), exit 1."
+  }
+}
