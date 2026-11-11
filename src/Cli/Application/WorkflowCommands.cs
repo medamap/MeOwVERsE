@@ -1,0 +1,119 @@
+using System.Text.Json;
+using MeOwVERsE.Cli.Infrastructure;
+using MeOwVERsE.Common.Domain;
+using MeOwVERsE.KittenKitten.AgentDispatch.Application;
+using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
+using MeOwVERsE.KittenKitten.Archive.Application;
+using MeOwVERsE.KittenKitten.Archive.Domain;
+using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Judgment.Application;
+using MeOwVERsE.KittenKitten.Judgment.Domain;
+using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Verification.Application;
+using MeOwVERsE.KittenKitten.Verification.Domain;
+
+namespace MeOwVERsE.Cli.Application;
+
+public sealed record WorkflowPaths(string Workspace, string MewMew, string ExecutionScope);
+
+/// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
+public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
+    JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock)
+{
+    public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt)
+    {
+        var ticket = Required(id);
+        model ??= registry.GetActor(actor)?.AllowedModels.FirstOrDefault()
+            ?? throw new ArgumentException("Actor has no probed model; specify --model.");
+        var result = await execution.StartExecution(id, actor, new(id.Value,
+            ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
+            paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));
+        return await Complete(id, result);
+    }
+
+    public async Task<ExecutionSession> Resume(TicketId id, ActorId actor)
+    {
+        Required(id);
+        // Persist the exact rejection and report references passed to the recorded session.
+        var context = new
+        {
+            ticket = id.Value,
+            instruction_ref = Required(id).InstructionRef,
+            reports = reports.GetByTicket(id).Select(r => new { r.ReportId, r.BodyRef }),
+            rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
+                .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation })
+        };
+        var directory = Path.Combine(paths.MewMew, "Context", id.Value);
+        Directory.CreateDirectory(directory);
+        var reference = Path.Combine(directory, $"resume-{Guid.NewGuid():N}.json");
+        File.WriteAllText(reference, JsonSerializer.Serialize(context));
+        return await Complete(id, await execution.ResumeExecution(id, actor, promptReference: reference));
+    }
+
+    public Task<ExecutionSession> Interrupt(TicketId id) => ExecutionCommandChannel.Interrupt(paths.ExecutionScope, id);
+
+    private async Task<ExecutionSession> Complete(TicketId id, ExecutionResult result)
+    {
+        if (!result.Succeeded) throw new InvalidOperationException($"{result.Error?.Code}: {result.Error?.Message}");
+        // Own the worker until completion; a second CLI can request interruption through this channel.
+        using var finished = new CancellationTokenSource();
+        var channel = ExecutionCommandChannel.Serve(paths.ExecutionScope, id, () => execution.InterruptExecution(id), finished.Token);
+        try { if (result.Completion is not null) await result.Completion; }
+        finally { finished.Cancel(); await channel; }
+        return result.Session!;
+    }
+
+    public async Task<object> Report(TicketId id, ActorId actor, string file, string? claims)
+    {
+        Required(id);
+        var body = File.ReadAllText(file);
+        var parsed = claims is null ? Array.Empty<Claim>() : ClaimsJson.Deserialize(File.ReadAllText(claims));
+        var relative = $"Reports/{id.Value}/{Guid.NewGuid():N}.md";
+        var target = Path.Combine(paths.MewMew, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, body);
+        try
+        {
+            var report = await verification.RegisterReport(id, actor, relative, parsed, paths.Workspace, markProcessed: true);
+            return new { report, verifications = reports.GetResults(report.ReportId), verified = verification.IsVerified(report.ReportId) };
+        }
+        catch { File.Delete(target); throw; }
+    }
+
+    public RecordedVerdict Review(TicketId id, ActorId actor, string model, string session, string reason)
+    {
+        var report = reports.GetByTicket(id).LastOrDefault() ?? throw new InvalidOperationException("Review requires a report.");
+        if (!verification.HasCompletedVerification(report.ReportId))
+            throw new InvalidOperationException("Review requires completed verification.");
+        return judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.Stage1, VerdictDecision.Accept,
+            null, reason, actor, model, session, clock.UtcNow));
+    }
+
+    public RecordedVerdict Verdict(TicketId id, ActorId actor, VerdictDecision result, string reason,
+        string model, string session, string? code, string? location, Guid? reverses) =>
+        judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, result, code, reason,
+            actor, model, session, clock.UtcNow, reverses, location));
+
+    public RecordedVerdict Accept(TicketId id, ActorId actor, string reason, string session)
+    {
+        registry.RequireBoss(actor);
+        if (verdicts.GetByTicket(id).LastOrDefault() is not { Stage: VerdictStage.FinalAudit, Decision: VerdictDecision.Accept })
+            throw new InvalidOperationException("Boss acceptance requires a final audit acceptance.");
+        return judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, VerdictDecision.Accept,
+            null, reason, actor, "human", session, clock.UtcNow), finalizeAcceptance: true);
+    }
+
+    public ArchiveRecord Archive(TicketId id, string action, string[] files)
+    {
+        if (files.Length == 0) throw new ArgumentException("Archive requires files.");
+        var sources = files.SelectMany(input =>
+        {
+            var path = Path.GetFullPath(input, paths.Workspace);
+            return Directory.Exists(path) ? Directory.GetFiles(path, "*", SearchOption.AllDirectories) : new[] { path };
+        }).Select(path => new ArchiveSourceFile(Path.GetRelativePath(paths.Workspace, path).Replace('\\', '/'), path)).ToArray();
+        return archives.BuildArchive(id, action, sources);
+    }
+
+    private Ticket Required(TicketId id) => tickets.Get(id) ?? throw new ArgumentException("Ticket not found.");
+}

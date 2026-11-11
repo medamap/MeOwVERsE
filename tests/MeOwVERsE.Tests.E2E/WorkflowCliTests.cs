@@ -1,0 +1,363 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Text.Json;
+using MeOwVERsE.Cli;
+using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
+using MeOwVERsE.KittenKitten.Archive.Application;
+using MeOwVERsE.KittenKitten.Archive.Domain;
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
+using MeOwVERsE.KittenKitten.Judgment.Application;
+using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
+using MeOwVERsE.KittenKitten.Verification.Application;
+using MeOwVERsE.KittenKitten.Verification.Domain;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace MeOwVERsE.Tests.E2E;
+
+public sealed class WorkflowCliTests : IDisposable
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "kkt0208-" + Guid.NewGuid().ToString("N"));
+    private string Db => Path.Combine(root, "project.db");
+    private string MewMew => Path.Combine(root, ".mewmew");
+    private string Connection => new SqliteConnectionStringBuilder { DataSource = Db }.ToString();
+
+    public WorkflowCliTests()
+    {
+        Directory.CreateDirectory(root);
+        Git("init");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "baseline");
+        using var p = Provider();
+        var registry = p.GetRequiredService<RegistryService>();
+        var now = DateTimeOffset.UtcNow;
+        registry.RegisterActor(new(new("boss"), "Boss", ActorKind.Human, now, state: ActorState.Active, isBoss: true));
+        registry.RegisterActor(new(new("operator"), "Operator", ActorKind.Manual, now, state: ActorState.Active));
+        registry.RegisterActor(new(new("disabled"), "Disabled", ActorKind.Manual, now));
+        var probe = ProbeFake().GetAwaiter().GetResult();
+        registry.RegisterActor(new(new("worker"), "Worker", ActorKind.Cli, now, CliKind.Fake,
+            Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh"), "probe", probe, state: ActorState.Active));
+        File.WriteAllText(Path.Combine(root, "instruction.md"), "Implement the ticket.");
+        File.WriteAllText(Path.Combine(root, "report.md"), "Work completed.\n");
+        File.WriteAllText(Path.Combine(root, "result.txt"), "first\nsecond\n");
+        File.WriteAllText(Path.Combine(root, "claims.json"), """[{"kind":"line_count","path":"result.txt","expected":2}]""");
+    }
+
+    private static async Task<ProbeResult> ProbeFake()
+    {
+        await using var adapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh")));
+        var probe = await adapter.ProbeAsync();
+        Assert.True(probe.IsAuthenticated);
+        Assert.Null(probe.Error);
+        return probe;
+    }
+
+    private ServiceProvider Provider()
+    {
+        var services = new ServiceCollection();
+        services.AddTicketingSqlite(Connection).AddRegistrySqlite(Connection).AddVerificationSqlite(Connection).AddJudgmentSqlite(Connection).AddArchiveSqlite(Connection, MewMew);
+        return services.BuildServiceProvider();
+    }
+
+    private void Git(params string[] args)
+    {
+        var info = new ProcessStartInfo("git") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var process = Process.Start(info)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, stderr.GetAwaiter().GetResult());
+        stdout.GetAwaiter().GetResult();
+    }
+
+    private (int Code, JsonElement Json) Call(string actor, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = Program.Run(["--db", Db, "--workspace", root, "--actor", actor, "--json", .. args], output, error);
+        Assert.Equal("", error.ToString());
+        using var document = JsonDocument.Parse(output.ToString());
+        return (code, document.RootElement.Clone());
+    }
+
+    private JsonElement Ok(string actor, params string[] args)
+    {
+        var result = Call(actor, args);
+        Assert.True(result.Code == 0, result.Json.ToString());
+        return result.Json;
+    }
+
+    private JsonElement Fails(string actor, params string[] args)
+    {
+        var result = Call(actor, args);
+        Assert.Equal(1, result.Code);
+        Assert.False(string.IsNullOrWhiteSpace(result.Json.GetProperty("error").GetString()));
+        return result.Json;
+    }
+
+    private string New(string kind = "implement")
+    {
+        var batch = Path.Combine(root, "batch.json");
+        File.WriteAllText(batch, $$"""{"tickets":[{"key":"work","title":"work","kind":"{{kind}}","assignee":"worker","instruction_ref":"instruction.md"}]}""");
+        var id = Ok("operator", "register-batch", batch)[0].GetProperty("id").GetString()!;
+        Ok("operator", "ready", id);
+        return id;
+    }
+
+    private JsonElement Show(string id) => Ok("operator", "show", id);
+    private void Status(string id, string status) => Assert.Equal(status, Show(id).GetProperty("ticket").GetProperty("status").GetString());
+    private JsonElement Report(string id, bool claims = true) => Ok("worker", ["report", id, "--file", Path.Combine(root, "report.md"),
+        .. (claims ? new[] { "--claims", Path.Combine(root, "claims.json") } : Array.Empty<string>())]);
+    private JsonElement Verdict(string id, string result, params string[] extra) => Ok("operator", ["verdict", id,
+        "--result", result, "--reason", "Audited result", "--model", "auditor-model", "--session", "audit-session", .. extra]);
+
+    [Theory]
+    [InlineData("implement")]
+    [InlineData("survey")]
+    public void T_E2E01_FullLoopRecordsAndVerifiesArchive(string kind)
+    {
+        var id = New(kind);
+        var session = Ok("worker", "spawn", id);
+        Status(id, "in_progress");
+        Assert.False(string.IsNullOrWhiteSpace(Show(id).GetProperty("ticket").GetProperty("baseline_json").GetString()));
+        Assert.True(Report(id, kind == "implement").GetProperty("verified").GetBoolean());
+        Status(id, "processed");
+        Ok("operator", "review", id);
+        Status(id, "in_review");
+        Verdict(id, "accept");
+        Status(id, "in_review");
+        Fails("operator", "accept", id);
+        Fails("disabled", "accept", id);
+        Ok("boss", "accept", id);
+        Status(id, "accepted");
+        Directory.CreateDirectory(Path.Combine(root, "deliverables"));
+        File.Copy(Path.Combine(root, "result.txt"), Path.Combine(root, "deliverables/result.txt"));
+        var archive = Ok("operator", "archive", id, "--action", "accept", "--files", "deliverables", "report.md");
+        var archiveId = archive.GetProperty("archive_id").GetGuid();
+        using var p = Provider();
+        Assert.True(p.GetRequiredService<ZipDeKure>().VerifyArchive(archiveId).IsMatch);
+        Assert.Equal(3, p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).CheckedCount);
+        Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
+        using var zip = ZipFile.OpenRead(Path.Combine(MewMew, archive.GetProperty("zip_path").GetString()!));
+        using var reader = new StreamReader(zip.GetEntry("manifest.json")!.Open());
+        var manifest = JsonSerializer.Deserialize<ArchiveManifest>(reader.ReadToEnd())!;
+        Assert.Equal(new[] { "deliverables/result.txt", "report.md" }, manifest.Files.Select(f => f.Path));
+        Assert.Equal("first\nsecond\n", Read(zip.GetEntry("deliverables/result.txt")!));
+        var show = Show(id);
+        Assert.Single(show.GetProperty("sessions").EnumerateArray());
+        Assert.Single(show.GetProperty("reports").EnumerateArray());
+        Assert.Equal(3, show.GetProperty("verdicts").GetArrayLength());
+        var events = show.GetProperty("events").EnumerateArray().ToArray();
+        Assert.Contains(events, e => e.GetProperty("event_kind").GetString() == "verification_completed");
+        Assert.Contains(events, e => e.GetProperty("event_kind").GetString() == "archive_built");
+        Assert.Equal(new[] { "new", "ready", "in_progress", "processed", "in_review", "accepted" },
+            events.Where(e => e.GetProperty("to").ValueKind != JsonValueKind.Null).Select(e => e.GetProperty("to").GetString()));
+        Assert.Equal(session.GetProperty("external_session_id").GetString(), show.GetProperty("sessions")[0].GetProperty("external_session_id").GetString());
+    }
+
+    private static string Read(ZipArchiveEntry entry) { using var reader = new StreamReader(entry.Open()); return reader.ReadToEnd(); }
+
+    [Fact]
+    public void T_E2E02_RejectionResumesRecordedSessionWithReportAndReasonContext()
+    {
+        var id = New();
+        var original = Ok("worker", "spawn", id).GetProperty("external_session_id").GetString();
+        File.WriteAllText(Path.Combine(root, "claims.json"), """[{"kind":"file_exists","path":"ghost.txt"}]""");
+        var report = Report(id);
+        Assert.False(report.GetProperty("verified").GetBoolean());
+        Assert.False(report.GetProperty("verifications")[0].GetProperty("matches").GetBoolean());
+        Status(id, "processed");
+        Ok("operator", "review", id);
+        Verdict(id, "reject", "--reason-code", "missing_file", "--reason-location", "ghost.txt");
+        Status(id, "rejected");
+        var resumed = Ok("worker", "resume", id);
+        Assert.Equal(original, resumed.GetProperty("external_session_id").GetString());
+        Status(id, "in_progress");
+        using var provenance = JsonDocument.Parse(resumed.GetProperty("capture_provenance").GetString()!);
+        var reference = provenance.RootElement.GetProperty("Request").GetProperty("PromptReference").GetString()!;
+        using var context = JsonDocument.Parse(File.ReadAllText(reference));
+        Assert.Equal("missing_file", context.RootElement.GetProperty("rejections")[0].GetProperty("ReasonCode").GetString());
+        Assert.Equal("ghost.txt", context.RootElement.GetProperty("rejections")[0].GetProperty("ReasonLocation").GetString());
+        Assert.Equal(report.GetProperty("report").GetProperty("report_id").GetGuid(), context.RootElement.GetProperty("reports")[0].GetProperty("ReportId").GetGuid());
+        File.WriteAllText(Path.Combine(root, "ghost.txt"), "fixed");
+        Assert.True(Report(id).GetProperty("verified").GetBoolean());
+        Ok("operator", "review", id);
+        Verdict(id, "accept");
+        Ok("boss", "accept", id);
+        Status(id, "accepted");
+        var show = Show(id);
+        Assert.Equal(2, show.GetProperty("sessions").GetArrayLength());
+        Assert.Equal(2, show.GetProperty("reports").GetArrayLength());
+        using var p = Provider();
+        Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
+    }
+
+    [Theory]
+    [InlineData("no-session-id")]
+    [InlineData("garbled-session-id")]
+    public void SessionCaptureFailureNeverEntersInProgress(string scenario)
+    {
+        var id = New();
+        Fails("worker", "spawn", id, "--fake-scenario", scenario);
+        Status(id, "ready");
+        var show = Show(id);
+        Assert.Empty(show.GetProperty("sessions").EnumerateArray());
+        Assert.DoesNotContain(show.GetProperty("events").EnumerateArray(), e => e.GetProperty("to").GetString() == "in_progress");
+    }
+
+    [Fact]
+    public void InvalidReportsAndUnsignedVerdictsDoNotMutateHistoryAndFailIsRecorded()
+    {
+        var id = New();
+        Fails("operator", "review", id);
+        Ok("worker", "spawn", id);
+        Fails("worker", "report", id, "--file", Path.Combine(root, "report.md"));
+        Status(id, "in_progress");
+        Assert.Empty(Show(id).GetProperty("reports").EnumerateArray());
+        Report(id);
+        Ok("operator", "review", id);
+        Fails("operator", "verdict", id, "--result", "accept", "--reason", "unsigned");
+        Fails("operator", "verdict", id, "--result", "reject", "--reason", "vague", "--model", "m", "--session", "s");
+        Fails("boss", "accept", id); // Requires final audit first.
+        Assert.Single(Show(id).GetProperty("verdicts").EnumerateArray());
+        Verdict(id, "fail");
+        Status(id, "failed");
+        Assert.Equal("fail", Show(id).GetProperty("verdicts")[1].GetProperty("decision").GetString());
+        using var p = Provider();
+        Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
+    }
+
+    [Fact]
+    public void ChangedAuditRequiresExplicitReversalAndPreservesChain()
+    {
+        var id = New();
+        Ok("worker", "spawn", id);
+        Report(id);
+        Ok("operator", "review", id);
+        var audit = Verdict(id, "accept").GetProperty("verdict").GetProperty("verdict_id").GetString()!;
+        Fails("operator", "verdict", id, "--result", "reject", "--reason", "correction", "--model", "m", "--session", "s",
+            "--reason-code", "incorrect", "--reason-location", "result.txt:1");
+        Status(id, "in_review");
+        Verdict(id, "reject", "--reason-code", "incorrect", "--reason-location", "result.txt:1", "--reverses", audit);
+        Status(id, "rejected");
+        using var p = Provider();
+        Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
+        Assert.Contains(Show(id).GetProperty("events").EnumerateArray(), e => e.GetProperty("event_kind").GetString() == "verdict_reversed");
+    }
+
+    [Fact]
+    public async Task InterruptFromAnotherCliStopsRunningSessionWithoutInventingAnErrorAndCanResume()
+    {
+        var id = New();
+        var info = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { typeof(Program).Assembly.Location, "--db", Db, "--workspace", root,
+            "--actor", "worker", "--json", "spawn", id, "--fake-scenario", "interruptible" }) info.ArgumentList.Add(arg);
+        using var process = Process.Start(info)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (Show(id).GetProperty("ticket").GetProperty("status").GetString() != "in_progress")
+            {
+                Assert.True(DateTime.UtcNow < deadline, "Spawn did not enter in_progress.");
+                await Task.Delay(25);
+            }
+            var session = Ok("operator", "interrupt", id);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(0, process.ExitCode);
+            Assert.Equal("", await stderr);
+            using var started = JsonDocument.Parse(await stdout);
+            Assert.Equal(started.RootElement.GetProperty("external_session_id").GetString(), session.GetProperty("external_session_id").GetString());
+            Status(id, "interrupted");
+            var show = Show(id);
+            Assert.NotEqual(JsonValueKind.Null, show.GetProperty("sessions")[0].GetProperty("ended_at").ValueKind);
+            Assert.Equal(JsonValueKind.Null, show.GetProperty("sessions")[0].GetProperty("error_kind").ValueKind);
+            Assert.Contains(show.GetProperty("events").EnumerateArray(), e => e.GetProperty("reason").GetString() == "interrupt_requested");
+            var resumed = Ok("worker", "resume", id);
+            Assert.Equal(session.GetProperty("external_session_id").GetString(), resumed.GetProperty("external_session_id").GetString());
+            Status(id, "in_progress");
+        }
+        finally
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+        }
+    }
+
+    [Fact]
+    public void QuestionAllowsClaimlessReportAndStoredBodyIsAnImmutableCopy()
+    {
+        var id = New("question");
+        Ok("worker", "spawn", id);
+        var report = Report(id, false).GetProperty("report");
+        var stored = Path.Combine(MewMew, report.GetProperty("body_ref").GetString()!);
+        File.WriteAllText(Path.Combine(root, "report.md"), "overwritten source");
+        Assert.Equal("Work completed.\n", File.ReadAllText(stored));
+        Status(id, "processed");
+        Ok("operator", "review", id);
+        Status(id, "in_review");
+    }
+
+    [Fact]
+    public void StatusEventFailureRollsBackReportAndVerdictTogetherWithTransitions()
+    {
+        void Sql(string text)
+        {
+            using var connection = new SqliteConnection(Connection);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = text;
+            command.ExecuteNonQuery();
+        }
+        const string failStatus = "CREATE TRIGGER fail_status BEFORE INSERT ON events WHEN NEW.event_kind='status_changed' BEGIN SELECT RAISE(ABORT,'injected status failure'); END";
+        var id = New();
+        Ok("worker", "spawn", id);
+        var count = Show(id).GetProperty("events").GetArrayLength();
+        Sql(failStatus);
+        Fails("worker", "report", id, "--file", Path.Combine(root, "report.md"), "--claims", Path.Combine(root, "claims.json"));
+        Status(id, "in_progress");
+        Assert.Empty(Show(id).GetProperty("reports").EnumerateArray());
+        Assert.Equal(count, Show(id).GetProperty("events").GetArrayLength());
+        Assert.Empty(Directory.GetFiles(Path.Combine(MewMew, "Reports"), "*.md", SearchOption.AllDirectories));
+        Sql("DROP TRIGGER fail_status");
+        Report(id);
+        Ok("operator", "review", id);
+        count = Show(id).GetProperty("events").GetArrayLength();
+        Sql(failStatus);
+        Fails("operator", "verdict", id, "--result", "reject", "--reason", "wrong", "--model", "m", "--session", "s",
+            "--reason-code", "wrong", "--reason-location", "result.txt:1");
+        Status(id, "in_review");
+        Assert.Single(Show(id).GetProperty("verdicts").EnumerateArray());
+        Assert.Equal(count, Show(id).GetProperty("events").GetArrayLength());
+        Sql("DROP TRIGGER fail_status");
+        Verdict(id, "reject", "--reason-code", "wrong", "--reason-location", "result.txt:1");
+        Status(id, "rejected");
+        using var p = Provider();
+        Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
+    }
+
+    [Fact]
+    public void ClaimlessReportWithoutVerificationCompletionCannotEnterReview()
+    {
+        var id = New("survey");
+        using (var p = Provider())
+        {
+            var ticketing = p.GetRequiredService<TicketingService>();
+            Assert.True(ticketing.Transition(new(id), TicketStatus.InProgress, new("worker")).Success);
+            p.GetRequiredService<IReportRepository>().Save(new(Guid.NewGuid(), new(id), 1, "unverified.md", [], new("worker"), DateTimeOffset.UtcNow), []);
+            Assert.True(ticketing.Transition(new(id), TicketStatus.Processed, new("worker")).Success);
+        }
+        Fails("operator", "review", id);
+        Status(id, "processed");
+        Assert.Empty(Show(id).GetProperty("verdicts").EnumerateArray());
+    }
+
+    public void Dispose() => Directory.Delete(root, true);
+}

@@ -6,7 +6,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 namespace MeOwVERsE.KittenKitten.Judgment.Domain;
 
 public enum VerdictStage { Stage1, FinalAudit }
-public enum VerdictDecision { Accept, Reject, Reverse }
+public enum VerdictDecision { Accept, Reject, Reverse, Fail }
 
 /// <summary>Immutable signed judgment. Signature means required attribution, not a cryptographic actor signature.</summary>
 public sealed class Verdict

@@ -5,13 +5,20 @@ using MeOwVERsE.KittenKitten.Judgment.Domain;
 namespace MeOwVERsE.KittenKitten.Judgment.Application;
 
 public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tickets,
-    ITicketEventStore events, ITicketingTransaction transactions)
+    ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing)
 {
     // FinalAudit records an audit opinion. This operation never accepts or transitions a ticket.
     public RecordedVerdict RecordVerdict(Verdict verdict)
     {
         ArgumentNullException.ThrowIfNull(verdict);
         using var transaction = transactions.Begin();
+        var result = Append(verdict);
+        transaction.Commit();
+        return result;
+    }
+
+    private RecordedVerdict Append(Verdict verdict)
+    {
         if (tickets.Get(verdict.TicketId) is null) throw new InvalidOperationException("Ticket does not exist.");
         if (verdict.ReversesVerdictId is { } target &&
             (ledger.Get(target) is not { } original || original.TicketId != verdict.TicketId))
@@ -24,8 +31,43 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
         events.Append(recorded);
         if (result.EscalationWarning)
             events.Append(recorded with { EventId = Guid.NewGuid(), EventKind = TicketEventKind.VerdictEscalationWarning });
-        transaction.Commit();
         return result;
+    }
+
+    /// <summary>Writes the signed verdict and its status change in one transaction.</summary>
+    public RecordedVerdict Submit(Verdict verdict, bool finalizeAcceptance = false)
+    {
+        void Validate()
+        {
+            var current = tickets.Get(verdict.TicketId) ?? throw new InvalidOperationException("Ticket does not exist.");
+            var expected = verdict.Stage == VerdictStage.Stage1 ? TicketStatus.Processed : TicketStatus.InReview;
+            if (current.Status != expected) throw new InvalidOperationException($"Verdict requires {expected}.");
+            var previous = ledger.GetByTicket(verdict.TicketId).LastOrDefault();
+            if (verdict.Stage == VerdictStage.FinalAudit && previous is { Stage: VerdictStage.FinalAudit } &&
+                previous.Decision != verdict.Decision && verdict.ReversesVerdictId is null)
+                throw new ArgumentException("Changing a verdict requires --reverses and a reason.");
+        }
+        // An audit acceptance is an opinion until the boss performs final acceptance.
+        if (verdict.Stage == VerdictStage.FinalAudit && verdict.Decision == VerdictDecision.Accept && !finalizeAcceptance)
+        {
+            using var transaction = transactions.Begin();
+            Validate();
+            var result = Append(verdict);
+            transaction.Commit();
+            return result;
+        }
+        var target = verdict.Stage == VerdictStage.Stage1 ? TicketStatus.InReview : verdict.Decision switch
+        {
+            VerdictDecision.Accept => TicketStatus.Accepted,
+            VerdictDecision.Reject => TicketStatus.Rejected,
+            VerdictDecision.Fail => TicketStatus.Failed,
+            _ => throw new ArgumentException("A reversal must specify its replacement result.")
+        };
+        RecordedVerdict? recorded = null;
+        var changed = ticketing.TransitionWithPersistence(verdict.TicketId, target, verdict.JudgeActorId,
+            () => { Validate(); recorded = Append(verdict); }, verdict.Reason, verdict.SessionRef);
+        if (!changed.Success) throw new InvalidOperationException(changed.Error);
+        return recorded!;
     }
 
     public ChainVerificationResult VerifyChain(TicketId? ticketId = null)

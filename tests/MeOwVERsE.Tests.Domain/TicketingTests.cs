@@ -304,6 +304,16 @@ public abstract class TicketingTestsBase(bool sqlite)
         Assert.Equal("TEST_1-0001", provider.GetRequiredService<TicketingService>().RegisterTicket("title", Actor).Value!.Id.Value);
     }
 
+    [Fact]
+    public void RejectedTicketCanResumeOnlyWithExplicitRecordedSessionReference()
+    {
+        var ticket = At(TicketStatus.Rejected);
+        Assert.Equal(TransitionPermission.ResumeRequired, TicketTransitions.GetPermission(TicketStatus.Rejected, TicketStatus.InProgress));
+        Assert.Throws<InvalidOperationException>(() => ticket.Transition(TicketStatus.InProgress, Now));
+        ticket.Transition(TicketStatus.InProgress, Now, sessionRef: "recorded-session");
+        Assert.Equal(TicketStatus.InProgress, ticket.Status);
+    }
+
     private static Ticket At(TicketStatus status)
     {
         var ticket = new Ticket(new("KKT-9999"), "test", TicketKind.Implement, Now);

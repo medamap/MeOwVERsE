@@ -237,7 +237,7 @@ public sealed class VerificationTests : IDisposable
         var connection = p.GetRequiredService<SqliteTicketingDatabase>();
         // Fault injected through a second event store, after the report insert.
         var service = new VerificationService(p.GetRequiredService<ITicketRepository>(), p.GetRequiredService<IReportRepository>(),
-            new FailingEvents(), p.GetServices<IClaimVerifier>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), connection);
+            new FailingEvents(), p.GetServices<IClaimVerifier>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), connection, p.GetRequiredService<TicketingService>());
         await Assert.ThrowsAsync<IOException>(() => service.RegisterReport(id, Actor, "r.md", [new FileExistsClaim("lines.txt")], root));
         Assert.Empty(p.GetRequiredService<IReportRepository>().GetByTicket(id));
         Assert.Equal(1, (await Register(p, id, new FileExistsClaim("lines.txt"))).Seq);
@@ -254,7 +254,7 @@ public sealed class VerificationTests : IDisposable
         void Execute(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; c.ExecuteNonQuery(); }
         string Scalar(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; return Convert.ToString(c.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture)!; }
         // Strip v4/v5/v6 artifacts to reproduce the immediate predecessor schema with live data.
-        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key='migration:0007'; DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
+        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
         var ticket = Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -267,7 +267,7 @@ public sealed class VerificationTests : IDisposable
             Execute("DROP TABLE verifications");
         }
         using (var db = new SqliteTicketingDatabase(connection)) { }
-        Assert.Equal("7", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("8", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0004'"));
         Assert.Equal(ticket, Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
@@ -293,7 +293,7 @@ public sealed class VerificationTests : IDisposable
         var id = Ticket(p);
         var service = new VerificationService(p.GetRequiredService<ITicketRepository>(), p.GetRequiredService<IReportRepository>(),
             p.GetRequiredService<ITicketEventStore>(), [new StatusChangingVerifier(p.GetRequiredService<TicketingService>(), id)],
-            p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), p.GetRequiredService<SqliteTicketingDatabase>());
+            p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), p.GetRequiredService<SqliteTicketingDatabase>(), p.GetRequiredService<TicketingService>());
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterReport(id, Actor, "r.md", [new FileExistsClaim("lines.txt")], root));
         Assert.Empty(p.GetRequiredService<IReportRepository>().GetByTicket(id));
     }
