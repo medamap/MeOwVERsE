@@ -47,7 +47,7 @@ public static class TicketTransitions
         (TicketStatus.Processed, TicketStatus.InReview) => TransitionPermission.Allowed,
         (TicketStatus.InReview, TicketStatus.Accepted or TicketStatus.Rejected or TicketStatus.Failed) => TransitionPermission.Allowed,
         (TicketStatus.Rejected, TicketStatus.Ready or TicketStatus.Cancelled) => TransitionPermission.Allowed,
-        (TicketStatus.Interrupted, TicketStatus.InProgress) => TransitionPermission.ResumeRequired,
+        (TicketStatus.Interrupted or TicketStatus.Rejected, TicketStatus.InProgress) => TransitionPermission.ResumeRequired,
         (TicketStatus.Interrupted, TicketStatus.Failed or TicketStatus.Cancelled) => TransitionPermission.Allowed,
         (TicketStatus.OnHold, TicketStatus.Cancelled) => TransitionPermission.Allowed,
         (TicketStatus.OnHold, _) when Enum.IsDefined(to) && to != TicketStatus.OnHold => TransitionPermission.PreviousStatusRequired,

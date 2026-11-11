@@ -203,7 +203,7 @@ public sealed class JudgmentTests : IDisposable
     public void V4UpgradePreservesDataAndMigrationFailureRollsBackAndRetries(bool fail)
     {
         using (var p = Provider()) { _ = Ticket(p); }
-        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key='migration:0007'; DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
+        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
         var tickets = Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -220,11 +220,52 @@ public sealed class JudgmentTests : IDisposable
             _ = p.GetRequiredService<IVerdictLedger>().GetAll();
             Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         }
-        Assert.Equal("7", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("8", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(tickets, Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
         Assert.Equal("3", Scalar("SELECT count(*) FROM pragma_foreign_key_list('verdicts')"));
         Assert.Equal("1", Scalar("SELECT count(*) FROM pragma_index_list('verdicts') WHERE name='verdicts_entry_hash' AND [unique]=1"));
+    }
+
+    [Fact]
+    public void V7UpgradePreservesReversalChainAndAddsFailDecision()
+    {
+        TicketId id;
+        string[] hashes;
+        using (var p = Provider())
+        {
+            id = Ticket(p);
+            var original = Record(p, Create(id)).Verdict;
+            Record(p, Create(id, VerdictDecision.Reverse, reverses: original.VerdictId));
+            hashes = p.GetRequiredService<IVerdictLedger>().GetByTicket(id).Select(v => v.EntryHash).ToArray();
+        }
+        // Rebuild the actual v7 CHECK constraint, preserving populated self-references.
+        Execute("""
+            PRAGMA foreign_keys=OFF;
+            BEGIN;
+            ALTER TABLE verdicts RENAME TO verdicts_source;
+            CREATE TABLE verdicts (
+                verdict_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+                stage TEXT NOT NULL CHECK(stage IN ('stage1','final_audit')),
+                decision TEXT NOT NULL CHECK(decision IN ('accept','reject','reverse')),
+                reason_code TEXT, reason TEXT NOT NULL, reason_location TEXT,
+                judge_actor_id TEXT NOT NULL REFERENCES actors(actor_id), model TEXT NOT NULL,
+                session_ref TEXT NOT NULL, decided_at TEXT NOT NULL,
+                reverses_verdict_id TEXT REFERENCES verdicts(verdict_id), prev_hash TEXT NOT NULL, entry_hash TEXT NOT NULL);
+            INSERT INTO verdicts SELECT * FROM verdicts_source ORDER BY rowid;
+            DROP TABLE verdicts_source;
+            CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
+            CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
+            DELETE FROM meta WHERE key='migration:0008';
+            UPDATE meta SET value='7' WHERE key='schema_version';
+            COMMIT;
+            """);
+        using var upgraded = Provider();
+        var ledger = upgraded.GetRequiredService<IVerdictLedger>();
+        Assert.Equal(hashes, ledger.GetByTicket(id).Select(v => v.EntryHash));
+        Record(upgraded, Create(id, VerdictDecision.Fail));
+        Assert.True(upgraded.GetRequiredService<JudgmentService>().VerifyChain(id).IsValid);
+        Assert.Equal("8", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
     }
 
     [Fact]

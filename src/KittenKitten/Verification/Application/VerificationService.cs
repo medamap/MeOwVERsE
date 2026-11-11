@@ -7,12 +7,12 @@ namespace MeOwVERsE.KittenKitten.Verification.Application;
 
 public sealed class VerificationService(ITicketRepository tickets, IReportRepository reports,
     ITicketEventStore events, IEnumerable<IClaimVerifier> verifiers, IClock clock,
-    ITicketingTransaction transactions)
+    ITicketingTransaction transactions, TicketingService ticketing)
 {
     private readonly IReadOnlyDictionary<ClaimKind, IClaimVerifier> verifiers = verifiers.ToDictionary(v => v.Kind);
 
     public async Task<Report> RegisterReport(TicketId ticketId, ActorId submittedBy, string bodyRef,
-        IReadOnlyList<Claim> claims, string workspaceRoot, CancellationToken cancellationToken = default)
+        IReadOnlyList<Claim> claims, string workspaceRoot, CancellationToken cancellationToken = default, bool markProcessed = false)
     {
         _ = new ActorId(submittedBy.Value);
         ArgumentException.ThrowIfNullOrWhiteSpace(bodyRef);
@@ -35,24 +35,40 @@ public sealed class VerificationService(ITicketRepository tickets, IReportReposi
         }
         cancellationToken.ThrowIfCancellationRequested();
         // No await inside the shared synchronous SQLite transaction. Recheck status after command execution.
-        using var transaction = transactions.Begin();
-        ValidateTicket(ticketId, frozen.Count);
-        var now = clock.UtcNow;
-        var report = reports.Save(new(Guid.NewGuid(), ticketId, 0, bodyRef, frozen, submittedBy, now), results);
-        events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.ReportRegistered, ReportId: report.ReportId));
-        events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.VerificationCompleted, ReportId: report.ReportId));
-        transaction.Commit();
-        return report;
+        Report? report = null;
+        void Save()
+        {
+            ValidateTicket(ticketId, frozen.Count);
+            var now = clock.UtcNow;
+            report = reports.Save(new(Guid.NewGuid(), ticketId, 0, bodyRef, frozen, submittedBy, now), results);
+            events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.ReportRegistered, ReportId: report.ReportId));
+            events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.VerificationCompleted, ReportId: report.ReportId));
+        }
+        if (markProcessed)
+        {
+            var changed = ticketing.TransitionWithPersistence(ticketId, TicketStatus.Processed, submittedBy, Save);
+            if (!changed.Success) throw new InvalidOperationException(changed.Error);
+        }
+        else
+        {
+            using var transaction = transactions.Begin();
+            Save();
+            transaction.Commit();
+        }
+        return report!;
     }
 
-    public bool IsVerified(Guid reportId)
+    /// <summary>Completion and agreement are separate: mismatches are reviewable; unverified reports are not.</summary>
+    public bool HasCompletedVerification(Guid reportId)
     {
         var report = reports.Get(reportId);
         if (report is null) return false;
         var results = reports.GetResults(reportId);
         return results.Count == report.Claims.Count && results.Select(r => r.ClaimIndex).Order().SequenceEqual(Enumerable.Range(0, report.Claims.Count))
-            && results.All(r => r.Matches);
+            && events.GetAll().Any(e => e.ReportId == reportId && e.EventKind == TicketEventKind.VerificationCompleted);
     }
+
+    public bool IsVerified(Guid reportId) => HasCompletedVerification(reportId) && reports.GetResults(reportId).All(r => r.Matches);
 
     private void ValidateTicket(TicketId id, int count)
     {

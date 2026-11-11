@@ -1,4 +1,7 @@
 using System.Text.Json;
+using MeOwVERsE.Cli.Application;
+using MeOwVERsE.KittenKitten.AgentDispatch.Application;
+using MeOwVERsE.KittenKitten.Archive.Application;
 using System.Text.Json.Serialization;
 using ConsoleAppFramework;
 using MeOwVERsE.KittenKitten.Core.Application;
@@ -32,10 +35,10 @@ public static class Program
     private static readonly object Gate = new();
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
-        lock (Gate) return RunCore(args, output, error);
+        lock (Gate) return RunCore(args, output, error).GetAwaiter().GetResult();
     }
 
-    private static int RunCore(string[] args, TextWriter output, TextWriter error)
+    private static async Task<int> RunCore(string[] args, TextWriter output, TextWriter error)
     {
         var json = args.Contains("--json");
         var oldExitCode = Environment.ExitCode;
@@ -46,19 +49,29 @@ public static class Program
             Environment.ExitCode = 0;
             var remaining = new List<string>();
             string? db = Environment.GetEnvironmentVariable("MEOWVERSE_DB"), actorName = null;
+            string workspace = Environment.CurrentDirectory, mewMew = ".mewmew";
+            string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--db" or "--actor")
+                if (args[i] is "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
-                    if (option == "--db") db = args[i]; else actorName = args[i];
+                    switch (option)
+                    {
+                        case "--db": db = args[i]; break;
+                        case "--actor": actorName = args[i]; break;
+                        case "--workspace": workspace = args[i]; break;
+                        case "--mew-mew": mewMew = args[i]; break;
+                        case "--fake-script": fakeScript = args[i]; break;
+                        case "--fake-scenario": fakeScenario = args[i]; break;
+                    }
                 }
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "version", "--help", "-h"];
+            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -82,9 +95,14 @@ public static class Program
             var services = new ServiceCollection();
             services.AddTicketingSqlite(connection).AddRegistrySqlite(connection)
                 .AddVerificationSqlite(connection).AddJudgmentSqlite(connection);
-            services.AddSingleton<ISessionRepository, SqliteSessionRepository>();
+            workspace = Path.GetFullPath(workspace);
+            mewMew = Path.GetFullPath(mewMew, workspace);
+            services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
+                .AddArchiveSqlite(connection, mewMew);
+            services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
+            services.AddSingleton<WorkflowCommands>();
             services.AddSingleton<TicketCommandService>();
-            using var provider = services.BuildServiceProvider();
+            await using var provider = services.BuildServiceProvider();
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
             var ticketing = provider.GetRequiredService<TicketingService>();
@@ -153,12 +171,43 @@ public static class Program
             app.Add("force-grant", (string reason) => Emit(commands.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
                 EmitTicket(Value(ticketing.ForceWithAuthorization(new(id), Parse<TicketStatus>(to), actor, auth, reason))));
-            app.Run(remaining.ToArray());
+            var workflow = provider.GetRequiredService<WorkflowCommands>();
+            app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null) =>
+                Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));
+            app.Add("resume", async ([Argument] string id) => Emit(await workflow.Resume(new(id), actor)));
+            app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Interrupt(new(id))));
+            app.Add("report", async ([Argument] string id, string file, string? claims = null) =>
+                Emit(await workflow.Report(new(id), actor, file, claims)));
+            app.Add("review", ([Argument] string id, string model = "human", string? session = null, string reason = "Stage 1 reviewed") =>
+                Emit(workflow.Review(new(id), actor, model, session ?? Guid.NewGuid().ToString("D"), reason)));
+            app.Add("verdict", ([Argument] string id, string result, string reason, string model, string session,
+                string? reasonCode = null, string? reasonLocation = null, string? reverses = null) =>
+            {
+                if (result is not ("accept" or "reject" or "fail")) throw new ArgumentException("Result must be accept, reject or fail.");
+                Emit(workflow.Verdict(new(id), actor, Parse<VerdictDecision>(result), reason, model, session,
+                    reasonCode, reasonLocation, reverses is null ? null : Guid.Parse(reverses)));
+            });
+            app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null) =>
+                Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"))));
+            app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Archive(new(id), action, files)));
+            // ConsoleAppFramework arrays use JSON/comma syntax; archive additionally accepts space-separated files.
+            if (remaining.FirstOrDefault() == "archive" && remaining.IndexOf("--files") is var filesIndex && filesIndex >= 0)
+            {
+                var end = filesIndex + 1;
+                while (end < remaining.Count && !remaining[end].StartsWith("--")) end++;
+                if (end - filesIndex > 2)
+                {
+                    var values = remaining.GetRange(filesIndex + 1, end - filesIndex - 1);
+                    remaining.RemoveRange(filesIndex + 1, values.Count);
+                    remaining.Insert(filesIndex + 1, JsonSerializer.Serialize(values));
+                }
+            }
+            await app.RunAsync(remaining.ToArray());
             if (failure is not null) throw new ArgumentException(failure);
             if (helpMessages.Count > 0)
             {
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
-                    "Global options: --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json";
+                    "Global options: --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             return Environment.ExitCode;

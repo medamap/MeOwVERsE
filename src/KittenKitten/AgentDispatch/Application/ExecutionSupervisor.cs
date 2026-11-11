@@ -36,7 +36,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     public async Task<ExecutionResult> ResumeExecution(TicketId ticketId, ActorId actorId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? promptReference = null)
     {
         await gate.WaitAsync(cancellationToken);
         try
@@ -51,7 +51,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             try { provenance = JsonSerializer.Deserialize<Provenance>(previous.CaptureProvenance); }
             catch (JsonException) { return Failure("resume_context_missing", "Recorded invocation context is invalid."); }
             if (provenance is null) return Failure("resume_context_missing", "Recorded invocation context is missing.");
-            var request = provenance.Request;
+            var request = promptReference is null ? provenance.Request : provenance.Request with { PromptReference = promptReference };
             // No writes, including baseline or events, precede adapter existence verification.
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
                 request.Sandbox, previous.Model, request.PromptReference), cancellationToken);
@@ -108,7 +108,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         if (actor.ProbeSnapshot is not { IsAuthenticated: true, Error: null })
             return Failure("probe_required", "An authenticated probe snapshot is required.");
         if (adapter is null) return Failure("adapter_missing", "No adapter is registered for this CLI.");
-        if (tickets.Get(ticketId)?.Status != expected) return Failure("invalid_status", $"Ticket must be {expected}.");
+        var status = tickets.Get(ticketId)?.Status;
+        if (status != expected && !(expected == TicketStatus.Interrupted && status == TicketStatus.Rejected)) return Failure("invalid_status", $"Ticket must be {expected}.");
         if (sessions.GetByTicket(ticketId).Any(s => s.EndedAt is null))
             return Failure("ticket_already_running", "Ticket already has an unfinished session.");
         if (sessions.GetUnfinishedByActor(actorId).Count >= actor.MaxConcurrency)
