@@ -250,6 +250,59 @@ public sealed class WorkflowCliTests : IDisposable
     }
 
     [Fact]
+    public async Task CodexActorSpawnUsesRealAdapterThroughCliComposition()
+    {
+        var bin = Path.Combine(root, "bin");
+        Directory.CreateDirectory(bin);
+        var executable = Path.Combine(bin, "codex");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "codex-cli.py");
+        File.WriteAllText(executable, $"#!/bin/sh\nexec python3 '{fixture}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await using (var adapter = new CodexWorkerAdapter(executable))
+        {
+            var probe = await adapter.ProbeAsync();
+            Assert.Null(probe.Error);
+            using var provider = Provider();
+            provider.GetRequiredService<RegistryService>().RegisterActor(new(new("codex-worker"), "Codex",
+                ActorKind.Cli, DateTimeOffset.UtcNow, CliKind.Codex, executable, "probe", probe,
+                state: ActorState.Active));
+        }
+        var id = Ok("operator", "register", "--title", "Codex dispatch", "--instruction", "instruction.md",
+            "--assignee", "codex-worker").GetProperty("id").GetString()!;
+        Ok("operator", "ready", id);
+        var info = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        info.Environment["PATH"] = bin + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
+        foreach (var arg in new[] { typeof(Program).Assembly.Location, "--db", Db, "--workspace", root,
+            "--actor", "codex-worker", "--json", "spawn", id, "--prompt", "verbatim smoke prompt" })
+            info.ArgumentList.Add(arg);
+        using var process = Process.Start(info)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal("", await stderr);
+            Assert.Equal(0, process.ExitCode);
+            using var result = JsonDocument.Parse(await stdout);
+            Assert.Equal("codex", result.RootElement.GetProperty("cli_kind").GetString());
+            Assert.Equal("fake-model", result.RootElement.GetProperty("model").GetString());
+            Status(id, "in_progress");
+            var session = Show(id).GetProperty("sessions")[0];
+            Assert.Equal("11111111-2222-4333-8444-555555555555", session.GetProperty("external_session_id").GetString());
+            Assert.Equal(0, session.GetProperty("exit_code").GetInt32());
+            Assert.Equal(JsonValueKind.Null, session.GetProperty("error_kind").ValueKind);
+        }
+        finally
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+        }
+    }
+
+    [Fact]
     public async Task InterruptFromAnotherCliStopsRunningSessionWithoutInventingAnErrorAndCanResume()
     {
         var id = New();

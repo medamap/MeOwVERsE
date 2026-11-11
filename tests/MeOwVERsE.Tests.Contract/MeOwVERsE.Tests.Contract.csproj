@@ -19,6 +19,7 @@
                       Exclude="../../src/Host/**/*.csproj;../../src/Cli/**/*.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../tools/fake-cli/codex-cli.py" Link="fake-cli/codex-cli.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/fake-cli/fake-cli.sh" Link="fake-cli/fake-cli.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
