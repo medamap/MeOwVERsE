@@ -7,7 +7,7 @@ using MeOwVERsE.KittenKitten.Doctor.Domain;
 namespace MeOwVERsE.KittenKitten.Doctor.Infrastructure;
 
 // Read-only SQLite snapshot and filesystem inspection. Never repairs or regenerates context.
-public sealed class SqliteDoctorSource(string connectionString, string workspace, string mewMew) : IDoctorSource
+public sealed partial class SqliteDoctorSource(string connectionString, string workspace, string mewMew) : IDoctorSource
 {
     private static readonly string[] Names = ["00_purpose.md", "10_status.md", "20_decisions.md", "30_open_items.md", "40_next.md", "50_memory.md"];
     private SqliteConnection Open()
@@ -65,10 +65,13 @@ public sealed class SqliteDoctorSource(string connectionString, string workspace
                 if (!root.TryGetProperty("version", out var version) || string.IsNullOrWhiteSpace(version.GetString()) ||
                     version.GetString()!.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
                     !root.TryGetProperty("probedAt", out var at) || !at.TryGetDateTimeOffset(out var probedAt) || now - probedAt > TimeSpan.FromDays(30))
-                    findings.Add(new("cli-version-warning", actor[0], "CLI version is unknown or its probe is older than 30 days; re-probe before use."));
+                    findings.Add(new("cli-version-warning", actor[0], "CLI version is unknown or its probe is older than 30 days; re-probe before use.", DiagnosticSeverity.Warning));
             }
-            catch (JsonException) { findings.Add(new("cli-version-warning", actor[0], "CLI probe is absent or invalid.")); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { findings.Add(new("cli-version-warning", actor[0], "CLI probe is absent or invalid.", DiagnosticSeverity.Warning)); }
         }
+        InspectArchives(connection, transaction, findings);
+        InspectVerdicts(connection, transaction, findings);
+        InspectProjectFiles(findings);
         transaction.Commit(); return findings;
     }
     public IReadOnlyList<StalledTicket> ListStalled(DateTimeOffset before)

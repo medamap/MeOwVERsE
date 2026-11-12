@@ -13,20 +13,23 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
     private readonly SqliteConnection connection;
     private SqliteTransaction? transaction;
     private bool disposed;
+    private readonly bool readOnly;
     private bool eventsChanged;
     private readonly IPublisher<ProjectEventsChanged>? changes;
 
     internal void MarkEventsChanged() => eventsChanged = true;
 
-    public SqliteTicketingDatabase(string connectionString, IPublisher<ProjectEventsChanged>? changes = null)
+    public SqliteTicketingDatabase(string connectionString, IPublisher<ProjectEventsChanged>? changes = null, bool readOnly = false)
     {
         this.changes = changes;
+        this.readOnly = readOnly;
         var builder = new SqliteConnectionStringBuilder(connectionString) { ForeignKeys = true };
+        if (readOnly) builder.Mode = SqliteOpenMode.ReadOnly;
         connection = new SqliteConnection(builder.ToString());
         try
         {
             connection.Open();
-            Migrate();
+            if (!readOnly) Migrate();
         }
         catch { connection.Dispose(); throw; }
     }
@@ -38,8 +41,8 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (transaction is not null) throw new InvalidOperationException("Nested ticketing transactions are not supported.");
-            // Acquire the writer lock before reading, including across service providers/processes.
-            transaction = connection.BeginTransaction(deferred: false);
+            // Writers acquire the lock before reading; diagnostic connections use deferred read transactions.
+            transaction = connection.BeginTransaction(deferred: readOnly);
             return new Scope(this);
         }
         catch { Monitor.Exit(gate); throw; }

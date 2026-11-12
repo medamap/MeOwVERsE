@@ -87,7 +87,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -138,6 +138,12 @@ public static class Program
                 ArgumentException.ThrowIfNullOrWhiteSpace(actorName, "--actor");
             }
             var connection = new SqliteConnectionStringBuilder { DataSource = help ? ":memory:" : db! }.ToString();
+            if (!help && remaining.FirstOrDefault() == "doctor")
+            {
+                if (remaining.Count != 1) throw new ArgumentException("doctor accepts only global options.");
+                Emit(DiagnoseProject(connection, workspace, mewMew, actorName!));
+                return 0;
+            }
             var services = new ServiceCollection();
             services.AddTicketingSqlite(connection, prefix).AddRegistrySqlite(connection)
                 .AddVerificationSqlite(connection).AddJudgmentSqlite(connection)
@@ -297,6 +303,7 @@ public static class Program
                     force_operations = provider.GetRequiredService<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
                 });
             });
+            app.Add("doctor", () => Emit(DiagnoseProject(connection, workspace, mewMew, actorName!)));
             app.Add("ready", ([Argument] string id) =>
             {
                 EmitTicket(Value(ticketing.Ready(new(id), actor)));
@@ -362,6 +369,28 @@ public static class Program
             ConsoleApp.LogError = oldError;
             Environment.ExitCode = oldExitCode;
         }
+    }
+
+    private static IReadOnlyList<MeOwVERsE.KittenKitten.Doctor.Domain.Diagnostic> DiagnoseProject(
+        string connection, string? workspace, string? mewMew, string actorName)
+    {
+        // No migrations, hub initialization, context generation or delegation reconciliation.
+        using var database = new SqliteTicketingDatabase(connection, readOnly: true);
+        using (var check = new SqliteConnection(new SqliteConnectionStringBuilder(connection) { Mode = SqliteOpenMode.ReadOnly }.ToString()))
+        {
+            check.Open();
+            using var command = check.CreateCommand();
+            command.CommandText = "SELECT 1 FROM actors WHERE actor_id=$actor AND state='active'";
+            command.Parameters.AddWithValue("$actor", actorName!);
+            if (command.ExecuteScalar() is null) throw new UnauthorizedAccessException("An active registered actor is required.");
+        }
+        var doctorWorkspace = Path.GetFullPath(workspace ?? Environment.CurrentDirectory);
+        var doctorMewMew = Path.GetFullPath(mewMew ?? ".mewmew", doctorWorkspace);
+        var eventStore = new SqliteTicketEventStore(database);
+        var doctor = new MeOwVERsE.KittenKitten.Doctor.Application.DoctorService(
+            new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(connection, doctorWorkspace, doctorMewMew),
+            new SqliteManualOperationStore(database, eventStore), eventStore, new MeOwVERsE.Common.Infrastructure.SystemClock());
+        return doctor.Diagnose();
     }
 
     private static string? FindProjectRoot(string currentDirectory)
