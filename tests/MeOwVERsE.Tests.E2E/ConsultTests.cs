@@ -165,7 +165,7 @@ public sealed class ConsultTests : IDisposable
         var service = p.GetRequiredService<InstructionProposalService>();
         service.Resolve(Boss, proposal.ProposalId, true);
         Assert.Contains("research evidence", (await service.GeneratePromptAsync(Worker, proposal.ProposalId)).Text);
-        Assert.Equal("0", Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='manual_operation_notes'"));
+        Assert.Equal("1", Scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='manual_operation_notes'"));
     }
     [Fact]
     public async Task FailedApprovalLeavesProposalAndTicketUnchangedAndCanBeRetried()

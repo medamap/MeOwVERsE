@@ -21,7 +21,7 @@ public sealed record BoardPaths(string Workspace, string MewMew);
 public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore events,
     IReportRepository reports, IVerdictLedger verdicts, ISessionRepository sessions, IArchiveRepository archives,
     IForceAuthorizationStore authorizations, RegistryService registry, TicketCommandService commands,
-    BossAcceptanceService acceptance, BoardPaths paths) : IBoardApi
+    BossAcceptanceService acceptance, BoardPaths paths, IManualOperationStore manualOperations, MeOwVERsE.KittenKitten.Doctor.Application.DoctorService doctor) : IBoardApi
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter() } };
@@ -35,8 +35,9 @@ public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore 
     public BoardSnapshot List()
     {
         var all = tickets.GetAll();
-        // Same predicate as ContextFiles/30_open_items before manual_operation_notes (0405).
-        return new(all.Select(t => Card(t, all)).ToArray(), events.GetAll().Where(e => e.IsManual)
+        var pending = manualOperations.ListUnacknowledged();
+        var stalled = doctor.ListStalled().Select(t => t.TicketId).ToHashSet(StringComparer.Ordinal);
+        return new(all.Select(t => Card(t, all) with { Stalled = stalled.Contains(t.Id.Value) }).ToArray(), events.GetAll().Where(e => pending.Contains(e.EventId))
             .Select(e => new ManualOperation(e.EventId.ToString(), e.TicketId.Value, e.ActorId.Value, e.EventKind.ToString())).ToArray());
     }
 

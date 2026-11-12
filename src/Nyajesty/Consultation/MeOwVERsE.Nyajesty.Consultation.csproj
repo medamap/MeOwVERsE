@@ -8,6 +8,7 @@
     <PackageReference Include="MessagePipe" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../KittenKitten/Doctor/MeOwVERsE.KittenKitten.Doctor.csproj" />
     <ProjectReference Include="../Common/MeOwVERsE.Nyajesty.Common.csproj" />
     <ProjectReference Include="../../Common/MeOwVERsE.Common.csproj" />
     <ProjectReference Include="../../KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />

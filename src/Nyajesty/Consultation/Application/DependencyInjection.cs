@@ -10,6 +10,15 @@ namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 public static class DependencyInjection
 {
+    public static IServiceCollection AddNyajestyPanels(this IServiceCollection services, string connection, string workspace, string mewMew)
+    {
+        services.AddConsultSqlite(connection, workspace, mewMew);
+        MeOwVERsE.KittenKitten.Doctor.Application.DependencyInjection.AddDoctorSqlite(services, connection, workspace, mewMew);
+        services.AddSingleton(new PanelPaths(Path.GetFullPath(mewMew, Path.GetFullPath(workspace))));
+        services.AddSingleton<MeOwVERsE.Nyajesty.Common.Domain.INyajestyPanelApi, NyajestyPanelApi>();
+        return services;
+    }
+
     public static IServiceCollection AddConsultation(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -26,6 +35,7 @@ public static class DependencyInjection
             p.GetRequiredService<MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase>(),
             p.GetRequiredService<MeOwVERsE.KittenKitten.Core.Domain.ITicketEventStore>(), Path.GetFullPath(mewMew, Path.GetFullPath(workspace))));
         services.AddSingleton<ConsultService>();
+        services.AddSingleton<MemoryService>();
         services.AddSingleton<InstructionProposalService>();
         return services;
     }

@@ -1,7 +1,7 @@
 namespace MeOwVERsE.Nyajesty.Board.Domain;
 
 public sealed record BoardCard(string Id, string Title, string Status, string? Assignee, string Kind,
-    int RejectCount, string[] WaitingFor);
+    int RejectCount, string[] WaitingFor, bool Stalled = false);
 public sealed record BoardFilter(string? Status = null, string? Assignee = null, string? Kind = null, string? Keyword = null)
 {
     public bool Matches(BoardCard card) =>

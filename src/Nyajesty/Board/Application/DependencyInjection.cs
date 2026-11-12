@@ -27,6 +27,7 @@ public static class DependencyInjection
     {
         services.AddTicketingSqlite(connection).AddRegistrySqlite(connection).AddVerificationSqlite(connection)
             .AddJudgmentSqlite(connection).AddArchiveSqlite(connection, mewMew);
+        MeOwVERsE.KittenKitten.Doctor.Application.DependencyInjection.AddDoctorSqlite(services, connection, workspace, mewMew);
         services.AddSingleton<ISessionRepository, SqliteSessionRepository>();
         services.AddSingleton<TicketCommandService>();
         services.AddSingleton<BossAcceptanceService>();

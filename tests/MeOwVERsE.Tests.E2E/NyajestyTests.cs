@@ -151,7 +151,7 @@ public sealed class NyajestyTests : IAsyncLifetime
         Assert.False(Api.Get(ticket.Id.Value).CanCancel);
     }
 
-    [Fact(DisplayName = "T-E2E06 (0404): HTTP manual transition → context regeneration → unconfirmed banner")]
+    [Fact(DisplayName = "T-E2E06: HTTP manual transition → context/banner/Doctor → acknowledge clears all three")]
     public async Task HttpManualOperationPropagatesToContextAndBannerWithLocalhostEnforced()
     {
         var ticket = Tickets.RegisterTicket("<script>unsafe</script>", boss).Value!;
@@ -196,6 +196,45 @@ public sealed class NyajestyTests : IAsyncLifetime
             board = await client.GetStringAsync("/");
             Assert.Contains("未確認の手動操作: 1件", board);
             Assert.Contains(changed.EventId.ToString(), await client.GetStringAsync("/tickets/" + ticket.Id.Value));
+            var doctor = await client.GetStringAsync("/doctor");
+            Assert.Contains(changed.EventId.ToString(), doctor);
+            var doctorToken = WebUtility.HtmlDecode(Regex.Match(doctor, "name='__RequestVerificationToken' value='([^']+)'").Groups[1].Value);
+            using var forgedAck = await client.PostAsync("/doctor", new FormUrlEncodedContent(new Dictionary<string, string> {
+                ["action"] = "acknowledge", ["actor"] = "boss", ["event"] = changed.EventId.ToString() }));
+            Assert.Equal(HttpStatusCode.BadRequest, forgedAck.StatusCode);
+            using var ack = await client.PostAsync("/doctor", new FormUrlEncodedContent(new Dictionary<string, string> {
+                ["__RequestVerificationToken"] = doctorToken, ["action"] = "acknowledge", ["actor"] = "boss", ["event"] = changed.EventId.ToString() }));
+            Assert.Equal(HttpStatusCode.OK, ack.StatusCode);
+            await Until(async () =>
+            {
+                using var snapshot = JsonDocument.Parse(await client.GetStringAsync("/api/board"));
+                return snapshot.RootElement.GetProperty("manualOperations").GetArrayLength() == 0;
+            });
+            Assert.Contains("未確認の手動操作の有無: なし", File.ReadAllText(Path.Combine(root, "ContextFiles", "30_open_items.md")));
+            Assert.Contains("id=manual role=alert hidden", await client.GetStringAsync("/"));
+            Assert.DoesNotContain("name=event", await client.GetStringAsync("/doctor"));
+            var preview = await client.GetStringAsync("/consultation");
+            Assert.Contains("generated_at:", preview); Assert.Contains("last_event_id:", preview);
+            Assert.Contains("30_open_items.md", preview);
+            var previewToken = WebUtility.HtmlDecode(Regex.Match(preview, "name='__RequestVerificationToken' value='([^']+)'").Groups[1].Value);
+            var previousContext = File.ReadAllText(Path.Combine(root, "ContextFiles", "00_purpose.md"));
+            using var regenerate = await client.PostAsync("/consultation", new FormUrlEncodedContent(new Dictionary<string, string> {
+                ["__RequestVerificationToken"] = previewToken, ["action"] = "regenerate" }));
+            Assert.Equal(HttpStatusCode.OK, regenerate.StatusCode);
+            Assert.NotEqual(previousContext, File.ReadAllText(Path.Combine(root, "ContextFiles", "00_purpose.md")));
+            foreach (var importance in new[] { "Low", "Critical" })
+            {
+                using var note = await client.PostAsync("/consultation", new FormUrlEncodedContent(new Dictionary<string, string> {
+                    ["__RequestVerificationToken"] = previewToken, ["action"] = "append_note", ["actor"] = "boss",
+                    ["body"] = importance + " <script>note</script>", ["importance"] = importance }));
+                Assert.Equal(HttpStatusCode.OK, note.StatusCode);
+            }
+            var notes = await client.GetStringAsync("/consultation");
+            Assert.Contains("Critical &lt;script&gt;note&lt;/script&gt;", notes);
+            Assert.DoesNotContain("<script>note</script>", notes);
+            var memorySection = notes[notes.IndexOf("MemoryItem（重要度順）", StringComparison.Ordinal)..];
+            Assert.True(memorySection.IndexOf("Critical &lt;script&gt;", StringComparison.Ordinal) < memorySection.IndexOf("Low &lt;script&gt;", StringComparison.Ordinal));
+            Assert.Contains("目的", await client.GetStringAsync("/handoff"));
             using var badHost = new HttpRequestMessage(HttpMethod.Get, "/"); badHost.Headers.Host = "external.example";
             Assert.Equal(HttpStatusCode.BadRequest, (await client.SendAsync(badHost)).StatusCode);
             // Another process's commit is reconciled by the read model's fallback poller.

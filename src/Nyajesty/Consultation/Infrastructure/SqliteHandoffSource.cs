@@ -1,6 +1,7 @@
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.Nyajesty.Consultation.Domain;
 using Microsoft.Data.Sqlite;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 
 namespace MeOwVERsE.Nyajesty.Consultation.Infrastructure;
 
@@ -27,8 +28,9 @@ internal sealed class SqliteHandoffSource(string connectionString, string mewMew
         {
             reader.Read(); id = reader.IsDBNull(0) ? null : reader.GetString(0); sequence = reader.GetInt64(1);
         }
-        // Current schema has no manual_operation_notes: retain every manual operation as unconfirmed.
-        command.CommandText = "SELECT event_id FROM events WHERE is_manual=1 ORDER BY rowid";
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='manual_operation_notes'";
+        var hasNotes = (long)command.ExecuteScalar()! > 0;
+        command.CommandText = "SELECT e.event_id FROM events e WHERE " + ManualOperationQuery.Predicate(hasNotes) + " ORDER BY e.rowid";
         var manual = new List<string>();
         using (var reader = command.ExecuteReader()) while (reader.Read()) manual.Add(reader.GetString(0));
         transaction.Commit();
