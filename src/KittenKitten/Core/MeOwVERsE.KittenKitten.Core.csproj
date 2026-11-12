@@ -14,6 +14,7 @@
   <ItemGroup>
     <!-- Registry shares the project DB connection/transaction; migrations remain owned here. -->
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Registry" />
+    <InternalsVisibleTo Include="MeOwVERsE.Nyajesty.Consultation" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Archive" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Judgment" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Verification" />

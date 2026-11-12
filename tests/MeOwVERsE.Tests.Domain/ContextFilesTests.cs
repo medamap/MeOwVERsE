@@ -153,7 +153,6 @@ public sealed class ContextFilesTests : IDisposable
             INSERT INTO actors(actor_id,actor_kind,state,created_at,updated_at) VALUES('judge','human','active','2026-11-13','2026-11-13');
             INSERT INTO verdicts VALUES('older','KKT-0001','stage1','accept',NULL,'old',NULL,'judge','model','session-old','2026-11-12T00:00:00Z',NULL,'','hash-old');
             INSERT INTO verdicts VALUES('newer','KKT-0001','final_audit','accept',NULL,'new',NULL,'judge','model','session-new','2026-11-13T00:00:00Z',NULL,'hash-old','hash-new');
-            CREATE TABLE memory_items(item_id TEXT,importance TEXT,kind TEXT,body TEXT,source_ref TEXT,created_at TEXT,superseded_by TEXT);
             INSERT INTO memory_items VALUES('critical','critical','fact','critical-body','source','2026-11-01T00:00:00Z',NULL);
             INSERT INTO memory_items VALUES('high','high','fact','high-body','source','2026-11-01T00:00:00Z',NULL);
             INSERT INTO memory_items VALUES('low','low','fact','low-body','source','2026-11-13T00:00:00Z',NULL);

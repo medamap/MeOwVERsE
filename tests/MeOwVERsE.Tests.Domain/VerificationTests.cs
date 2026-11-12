@@ -254,7 +254,7 @@ public sealed class VerificationTests : IDisposable
         void Execute(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; c.ExecuteNonQuery(); }
         string Scalar(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; return Convert.ToString(c.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture)!; }
         // Strip v4/v5/v6 artifacts to reproduce the immediate predecessor schema with live data.
-        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
+        Execute("DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
         var ticket = Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -267,7 +267,7 @@ public sealed class VerificationTests : IDisposable
             Execute("DROP TABLE verifications");
         }
         using (var db = new SqliteTicketingDatabase(connection)) { }
-        Assert.Equal("9", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("10", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0004'"));
         Assert.Equal(ticket, Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));

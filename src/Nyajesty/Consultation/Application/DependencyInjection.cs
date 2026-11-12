@@ -16,6 +16,20 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddConsultSqlite(this IServiceCollection services, string connectionString,
+        string workspace, string mewMew)
+    {
+        MeOwVERsE.KittenKitten.Judgment.Application.DependencyInjection.AddJudgmentSqlite(services, connectionString);
+        MeOwVERsE.KittenKitten.Registry.Application.DependencyInjection.AddRegistrySqlite(services, connectionString);
+        services.AddContextFiles(connectionString, workspace, mewMew);
+        services.AddSingleton<IConsultStore>(p => new SqliteConsultStore(
+            p.GetRequiredService<MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase>(),
+            p.GetRequiredService<MeOwVERsE.KittenKitten.Core.Domain.ITicketEventStore>(), Path.GetFullPath(mewMew, Path.GetFullPath(workspace))));
+        services.AddSingleton<ConsultService>();
+        services.AddSingleton<InstructionProposalService>();
+        return services;
+    }
+
     public static IServiceCollection AddContextFiles(this IServiceCollection services, string connectionString,
         string workspace, string mewMew)
     {

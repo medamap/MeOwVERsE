@@ -36,7 +36,7 @@ public sealed class SqliteTicketEventStore(SqliteTicketingDatabase database) : I
         {
             var payload = JsonSerializer.Deserialize<Payload>(reader.GetString(5)) ?? throw new InvalidDataException("Missing ticket event payload.");
             result.Add(new(Guid.Parse(reader.GetString(0)), Time(reader.GetString(1)), new(reader.GetString(2)),
-                new(reader.GetString(3)), EnumValue<TicketEventKind>(reader.GetString(4)), payload.From, payload.To, payload.Reason,
+                reader.IsDBNull(3) ? default : new(reader.GetString(3)), EnumValue<TicketEventKind>(reader.GetString(4)), payload.From, payload.To, payload.Reason,
                 reader.GetBoolean(6), reader.GetBoolean(7), payload.AuthorizationRef,
                 payload.ApprovedBy is null ? null : new ActorId(payload.ApprovedBy), payload.SessionRef,
                 payload.RelationFrom is null ? null : new TicketRelation(new(payload.RelationFrom), new(payload.RelationTo!), payload.RelationKind!.Value), payload.ReportId,
