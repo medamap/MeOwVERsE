@@ -46,7 +46,8 @@ public static class DependencyInjection
             .EquivalentTo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(canonical)))
             throw new InvalidOperationException("Ticketing and Registry must share the same project database connection string.");
         services.TryAddSingleton(new ProjectDatabaseConfiguration(canonical));
-        services.TryAddSingleton(_ => new SqliteTicketingDatabase(canonical));
+        services.AddMessagePipe();
+        services.TryAddSingleton(p => new SqliteTicketingDatabase(canonical, p.GetRequiredService<IPublisher<ProjectEventsChanged>>()));
         return services;
     }
 

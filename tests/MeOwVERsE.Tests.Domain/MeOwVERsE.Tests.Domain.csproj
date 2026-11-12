@@ -17,4 +17,7 @@
     <ProjectReference Include="../../src/KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
     <ProjectReference Include="../../src/KittenKitten/Core/MeOwVERsE.KittenKitten.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
+  </ItemGroup>
 </Project>

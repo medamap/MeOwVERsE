@@ -23,6 +23,7 @@ public sealed class SqliteTicketEventStore(SqliteTicketingDatabase database) : I
             """, ("$id", ticketEvent.EventId.ToString("D")), ("$time", Utc(ticketEvent.OccurredAt)),
             ("$actor", ticketEvent.ActorId.Value), ("$ticket", ticketEvent.TicketId.Value), ("$kind", Name(ticketEvent.EventKind)),
             ("$payload", JsonSerializer.Serialize(payload)), ("$manual", ticketEvent.IsManual), ("$force", ticketEvent.IsForce));
+        database.MarkEventsChanged();
         return true;
     });
 

@@ -46,6 +46,20 @@ public sealed class WorkflowCliTests : IDisposable
         File.WriteAllText(Path.Combine(root, "claims.json"), """[{"kind":"line_count","path":"result.txt","expected":2}]""");
     }
 
+    [Fact]
+    public void ContextCommandUsesWorkspaceAndMewMewAndAutomaticEventsRefresh()
+    {
+        Ok("operator", "register", "--title", "context-cli", "--instruction", "Instructions/context.md");
+        var contextDirectory = Path.Combine(root, "ContextFiles");
+        Assert.Contains("context-cli", File.ReadAllText(Path.Combine(contextDirectory, "10_status.md")));
+        File.WriteAllText(Path.Combine(contextDirectory, "00_purpose.md"), "manual edit");
+        var context = Ok("operator", "context");
+        Assert.Equal(6, context.GetProperty("files").EnumerateObject().Count());
+        Assert.Contains("MV1", File.ReadAllText(Path.Combine(contextDirectory, "00_purpose.md")));
+        Assert.Contains(Path.Combine(MewMew, "Instructions", "context.md"),
+            File.ReadAllText(Path.Combine(contextDirectory, "30_open_items.md")));
+    }
+
     private static async Task<ProbeResult> ProbeFake()
     {
         await using var adapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh")));

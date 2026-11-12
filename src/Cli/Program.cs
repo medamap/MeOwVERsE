@@ -1,4 +1,7 @@
 using System.Text.Json;
+using MeOwVERsE.Nyajesty.Consultation.Application;
+using MeOwVERsE.Common.Application;
+using MeOwVERsE.Common.Domain;
 using MeOwVERsE.Cli.Application;
 using MeOwVERsE.KittenKitten.AgentDispatch.Application;
 using MeOwVERsE.KittenKitten.Archive.Application;
@@ -71,7 +74,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "version", "--help", "-h"];
+            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -100,12 +103,19 @@ public static class Program
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
+            services.AddContextFiles(connection, workspace, mewMew);
             services.AddSingleton<WorkflowCommands>();
             services.AddSingleton<TicketCommandService>();
             await using var provider = services.BuildServiceProvider();
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
             var ticketing = provider.GetRequiredService<TicketingService>();
+            if (!help && remaining.FirstOrDefault() != "context")
+            {
+                var hub = new CentralHub();
+                foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
+                await hub.InitializeAsync();
+            }
             var repository = provider.GetRequiredService<ITicketRepository>();
             Ticket Required(string id) => repository.Get(new(id)) ?? throw new ArgumentException("Ticket not found.");
             void EmitTicket(Ticket ticket)
@@ -114,6 +124,7 @@ public static class Program
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
             var app = ConsoleApp.Create();
+            app.Add("context", async () => Emit(await provider.GetRequiredService<ContextService>().RegenerateAsync()));
             app.Add("register", (string title, string kind = "implement", string? instruction = null,
                 string? assignee = null, string? milestone = null, string[]? blocks = null,
                 string[]? requiresInfo = null, string[]? relates = null) =>
