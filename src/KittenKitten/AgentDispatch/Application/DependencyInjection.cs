@@ -26,8 +26,14 @@ public static class DependencyInjection
         services.TryAddSingleton<ISessionRepository, SqliteSessionRepository>();
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
+        services.TryAddSingleton<CodexWorkerAdapter>();
+        services.TryAddSingleton<OpenCodeWorkerAdapter>();
+        services.TryAddSingleton<OpenAiCompatibleWorkerAdapter>();
         services.TryAddSingleton<IWorkerAdapterResolver>(p => new WorkerAdapterResolver(
-            new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>() }));
+            new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>(),
+                [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>(),
+                [CliKind.OpenCode] = p.GetRequiredService<OpenCodeWorkerAdapter>(),
+                [CliKind.OpenAiCompatible] = p.GetRequiredService<OpenAiCompatibleWorkerAdapter>() }));
         return services;
     }
 }
