@@ -100,7 +100,7 @@ public sealed class ContextFilesTests : IDisposable
         other.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, new("boss"),
             ticket.Id, TicketEventKind.ForceApplied, IsManual: true));
         await Until(() => File.ReadAllText(FileAt("30_open_items.md")).Contains("未確認の手動操作の有無: あり"));
-        Sql("CREATE TABLE manual_operation_notes(event_id TEXT, acknowledged_by TEXT, acknowledged_at TEXT); INSERT INTO manual_operation_notes SELECT event_id,'auditor','2026-11-13T00:00:00Z' FROM events WHERE is_manual=1;");
+        Sql("UPDATE manual_operation_notes SET acknowledged_by='gemini',acknowledged_at='2026-11-13T00:00:00Z';");
         var result = await p.GetRequiredService<ContextService>().RegenerateAsync();
         Assert.False(result.HasUnacknowledgedManualOperations);
     }

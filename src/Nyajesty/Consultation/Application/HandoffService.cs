@@ -8,7 +8,7 @@ using MeOwVERsE.Nyajesty.Consultation.Domain;
 namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 /// <summary>Context.generate_handoff and append-only, session-specific comprehension evidence.</summary>
-public sealed class HandoffService(ContextService context, IHandoffSource source, ITicketEventStore events, IClock clock)
+public sealed class HandoffService(ContextService context, IHandoffSource source, ITicketEventStore events, IClock clock, IManualOperationStore? manualOperations = null)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true };
     private static readonly string[] ContextNames = ["00_purpose.md", "10_status.md", "20_decisions.md", "30_open_items.md", "40_next.md", "50_memory.md"];
@@ -116,7 +116,11 @@ public sealed class HandoffService(ContextService context, IHandoffSource source
         var missing = all.Select((e, index) => (e, index)).Where(x =>
             x.e.EventKind == TicketEventKind.VerdictRegistered && x.e.ActorId == actor && x.e.SessionRef == session &&
             x.e.TicketId.Value == manifest.TicketId && !all.Take(x.index).Any(Matches)).Select(x => x.e.EventId).ToArray();
-        var newManual = all.Where(e => e.IsManual && !evidence.UnconfirmedManualEventIds.Contains(e.EventId.ToString("D")))
+        // Use the captured DB row sequence, including events committed while the package was being written.
+        // Acknowledged events before this snapshot must not be mistaken for new operations.
+        var since = manualOperations?.ListManualAfter(evidence.LastEventSequence);
+        var newManual = all.Where(e => e.IsManual && (since?.Contains(e.EventId) ??
+                !evidence.UnconfirmedManualEventIds.Contains(e.EventId.ToString("D"))))
             .Select(e => e.EventId.ToString("D")).ToArray();
         return new(confirmation is not null, confirmation is not null && newManual.Length == 0, confirmation?.EventId,
             evidence.UnconfirmedManualEventIds, newManual, missing);

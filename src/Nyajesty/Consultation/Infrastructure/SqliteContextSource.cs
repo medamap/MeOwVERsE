@@ -1,4 +1,5 @@
 using System.Globalization;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 using Microsoft.Data.Sqlite;
 using MeOwVERsE.Nyajesty.Consultation.Domain;
 
@@ -45,9 +46,8 @@ internal sealed class SqliteContextSource(string connectionString, string worksp
         var stamp = Rows("SELECT MAX(event_id),COALESCE(MAX(rowid),0) FROM events")[0];
         var tickets = Rows("SELECT ticket_id,title,status,previous_status,instruction_ref FROM tickets ORDER BY ticket_id");
         var open = tickets.Where(t => t[2] is not ("accepted" or "cancelled")).ToArray();
-        var manual = Rows(Has("manual_operation_notes")
-            ? "SELECT e.event_id,e.ticket_id,e.payload_json FROM events e WHERE e.is_manual=1 AND NOT EXISTS (SELECT 1 FROM manual_operation_notes n WHERE n.event_id=e.event_id AND n.acknowledged_by IS NOT NULL AND n.acknowledged_at IS NOT NULL) ORDER BY e.rowid"
-            : "SELECT event_id,ticket_id,payload_json FROM events WHERE is_manual=1 ORDER BY rowid");
+        var manual = Rows("SELECT e.event_id,e.ticket_id,e.payload_json FROM events e WHERE " +
+            ManualOperationQuery.Predicate(Has("manual_operation_notes")) + " ORDER BY e.rowid");
         var decisions = Rows("SELECT ticket_id,stage,decision,reason,judge_actor_id,model,session_ref,decided_at,entry_hash,verdict_id,prev_hash,reason_code,reason_location,reverses_verdict_id FROM verdicts ORDER BY decided_at DESC,rowid DESC")
             .Select(v => $"- {v[7]} {v[0]} {v[1]}/{v[2]}: {v[3]} (judge={v[4]}; model={v[5]}; session={v[6]}; entry_hash={v[8]}; verdict={v[9]}; prev_hash={v[10]}; reason_code={v[11]}; location={v[12]}; reverses={v[13]})").ToArray();
         var memoryAvailable = Has("memory_items");

@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddProjectDatabaseSqlite(connectionString);
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
+        services.Replace(ServiceDescriptor.Singleton<IManualOperationStore, SqliteManualOperationStore>());
         services.Replace(ServiceDescriptor.Singleton<ITicketNumberIssuer, SqliteTicketNumberIssuer>());
         services.Replace(ServiceDescriptor.Singleton<IForceOperationStore, SqliteForceOperationStore>());
         services.Replace(ServiceDescriptor.Singleton<IForceAuthorizationStore, SqliteForceAuthorizationStore>());
