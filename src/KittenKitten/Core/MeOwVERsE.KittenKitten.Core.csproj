@@ -21,4 +21,5 @@
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Verification" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.AgentDispatch" />
   </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Templates/guidance-v1.json" /></ItemGroup>
 </Project>

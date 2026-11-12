@@ -81,7 +81,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["milestone", "wizard", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -133,6 +133,22 @@ public static class Program
             }
             var app = ConsoleApp.Create();
             var vcs = provider.GetRequiredService<VcsService>();
+            var guidance = provider.GetRequiredService<GuidanceService>();
+            app.Add("milestone strategy", (string main = "main", string develop = "develop", string milestonePattern = "milestone/<id>", string ticketPattern = "ticket/<ticket-id>") =>
+                Emit(guidance.DefineStrategy(new(main, develop, milestonePattern, ticketPattern), actor)));
+            app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Create(id, name, workspace, actor)));
+            app.Add("milestone list", () => Emit(guidance.Milestones()));
+            app.Add("milestone close", ([Argument] string id) => Emit(guidance.Close(id, actor)));
+            app.Add("milestone assign", ([Argument] string id, string ticket) => EmitTicket(guidance.Assign(id, Required(ticket).Id, actor)));
+            app.Add("milestone tickets", ([Argument] string id) => Emit(guidance.Members(id).Select(TicketView)));
+            app.Add("wizard list", (bool missing = false) => Emit(guidance.Detect(missing)));
+            app.Add("wizard show", ([Argument] string id) => Emit(guidance.Present(id, actor)));
+            app.Add("wizard complete", ([Argument] string presentation, string result, string decision) => Emit(guidance.Complete(Guid.Parse(presentation), actor, result, decision)));
+            app.Add("wizard prepare-delivery", (string reason) => Emit(guidance.PrepareDelivery(actor, reason)));
+            app.Add("wizard template", (string kind) => Emit(guidance.Template(Parse<JunctureKind>(kind))));
+            app.Add("wizard set-template", (string kind, string id, string version, string file) =>
+                Emit(guidance.SetTemplate(new(id, Parse<JunctureKind>(kind), version, File.ReadAllText(file)), actor)));
+
             app.Add("vcs branch", async ([Argument] string id, string host, string branch, string baseBranch) =>
                 Emit(await vcs.BranchAsync(Required(id).Id, Parse<VcsHost>(host), branch, baseBranch, actor, workspace)));
             app.Add("vcs list", ([Argument] string id) => Emit(vcs.List(Required(id).Id)));

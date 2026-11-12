@@ -1,0 +1,23 @@
+namespace MeOwVERsE.KittenKitten.Core.Domain;
+
+public enum JunctureKind { ProjectStart, MilestoneStart, MilestoneEnd, TicketStart, TicketComplete, BeforeMerge, BeforeDelivery }
+public sealed record DevelopmentMilestone(string Id, string Name, string Repository, string Branch,
+    string State, DateTimeOffset CreatedAt, DateTimeOffset? ClosedAt = null);
+public sealed record BranchStrategy(string Main = "main", string Develop = "develop",
+    string MilestonePattern = "milestone/<id>", string TicketPattern = "ticket/<ticket-id>");
+public sealed record PromptTemplate(string Id, JunctureKind Kind, string Version, string Body);
+public sealed record GuidanceEvidence(string? MilestoneId = null, string? JunctureId = null,
+    JunctureKind? Kind = null, string? TemplateId = null, string? TemplateVersion = null,
+    string? Body = null, string? Result = null, string? BossDecision = null, Guid? PresentationId = null);
+public sealed record Juncture(string Id, JunctureKind Kind, Guid SourceEventId, TicketId TicketId,
+    string? MilestoneId, bool Passed, bool Presented, bool Completed);
+public interface IGuidanceStore
+{
+    void RequireActor(ActorId actor, bool boss = false);
+    BranchStrategy? GetStrategy();
+    void SaveStrategy(BranchStrategy strategy);
+    IReadOnlyList<DevelopmentMilestone> Milestones();
+    void SaveMilestone(DevelopmentMilestone milestone);
+    PromptTemplate? GetTemplate(JunctureKind kind);
+    void SaveTemplate(PromptTemplate template, DateTimeOffset now);
+}
