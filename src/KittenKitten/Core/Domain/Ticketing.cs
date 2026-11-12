@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed, ProjectStarted, MilestoneStarted, MilestoneClosed, MilestoneAssigned, BranchStrategyDefined, DeliveryPrepared, WizardPresented, WizardCompleted }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -77,7 +77,8 @@ public sealed class Ticket
     public TicketStatus? PreviousStatus { get; private set; }
     public ActorId? Assignee { get; }
     public string? InstructionRef { get; }
-    public string? Milestone { get; }
+    public string? Milestone { get; private set; }
+    internal void AssignMilestone(string milestone, DateTimeOffset now) { Milestone = milestone; UpdatedAt = now; }
     public string? BaselineJson { get; private set; }
 
     internal void RecordBaseline(string json, DateTimeOffset now)
@@ -167,7 +168,7 @@ public sealed record TicketEvent(Guid EventId, DateTimeOffset OccurredAt, ActorI
     TicketEventKind EventKind, TicketStatus? From = null, TicketStatus? To = null, string? Reason = null,
     bool IsManual = false, bool IsForce = false, string? AuthorizationRef = null,
     ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null, Guid? VerdictId = null, bool EscalationWarning = false,
-    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null, VcsEvidence? Vcs = null);
+    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null, VcsEvidence? Vcs = null, GuidanceEvidence? Guidance = null);
 
 public sealed record ForceOperation(Guid OperationId, TicketId TicketId, TicketStatus FromStatus,
     TicketStatus ToStatus, string AuthorizationRef, ActorId ExecutedBy, ActorId ApprovedBy,

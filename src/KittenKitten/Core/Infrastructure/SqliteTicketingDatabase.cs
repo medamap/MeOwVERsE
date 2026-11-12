@@ -289,6 +289,21 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             operation TEXT NOT NULL CHECK(operation IN ('push','merge')),
             granted_by TEXT NOT NULL REFERENCES actors(actor_id), granted_at TEXT NOT NULL, reason TEXT NOT NULL,
             repository_path TEXT NOT NULL, consumed_at TEXT, revoked_at TEXT, expires_at TEXT);
+        """,
+        """
+        CREATE TABLE dev_milestones (
+            milestone_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, repo_ref TEXT NOT NULL,
+            branch_name TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','closed')),
+            created_at TEXT NOT NULL, closed_at TEXT);
+        CREATE TABLE branch_strategy (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), main_branch TEXT NOT NULL,
+            develop_branch TEXT NOT NULL, milestone_pattern TEXT NOT NULL, ticket_pattern TEXT NOT NULL);
+        CREATE TABLE prompt_templates (
+            template_id TEXT NOT NULL, juncture_kind TEXT NOT NULL, version TEXT NOT NULL,
+            body TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(template_id,version));
+        CREATE TABLE active_prompt_templates (
+            juncture_kind TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL,
+            FOREIGN KEY(template_id,version) REFERENCES prompt_templates(template_id,version));
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

@@ -24,6 +24,8 @@ public static class DependencyInjection
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         TicketId.ValidatePrefix(prefix);
         services.AddProjectDatabaseSqlite(connectionString);
+        services.TryAddSingleton<IGuidanceStore, SqliteGuidanceStore>();
+        services.TryAddSingleton<GuidanceService>();
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
         services.Replace(ServiceDescriptor.Singleton<IManualOperationStore, SqliteManualOperationStore>());

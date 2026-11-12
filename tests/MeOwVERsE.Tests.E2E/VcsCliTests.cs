@@ -81,6 +81,8 @@ public sealed class VcsCliTests : IDisposable
             else: raise AssertionError(a)
             """);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hostCli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Ok("milestone", "strategy");
+        Ok("milestone", "create", "DM5", "--name", "Development 5");
     }
     private string Git(params string[] args)
     {
@@ -109,10 +111,10 @@ public sealed class VcsCliTests : IDisposable
         Assert.True(result.Code == 0, result.Json.ToString());
         return result.Json;
     }
-    private string Branch(string host = "github", string name = "ticket/KKT-0501")
+    private string Branch(string host = "github")
     {
         var ticket = Ok("register", "--title", "VCS", "--milestone", "DM5").GetProperty("id").GetString()!;
-        return Ok("vcs", "branch", ticket, "--host", host, "--branch", name, "--base-branch", "milestone/DM5").GetProperty("link_id").GetString()!;
+        return Ok("vcs", "branch", ticket, "--host", host, "--branch", "ticket/" + ticket, "--base-branch", "milestone/DM5").GetProperty("link_id").GetString()!;
     }
     private string Grant(string link, string operation) => Ok("vcs", "approve", link, "--operation", operation, "--reason", "Boss milestone approval").GetProperty("authorization_id").GetString()!;
     private JsonElement Create(string link) => Ok("vcs", "create", link, "--title", "A title; $(touch INJECTION)", "--body", "body\nsecond line");
@@ -131,11 +133,11 @@ public sealed class VcsCliTests : IDisposable
     public void FullWorkflow(string host, string term, string hostTerm)
     {
         var link = Branch(host);
-        Git("checkout", "ticket/KKT-0501");
+        Git("checkout", "ticket/KKT-0001");
         Git("commit", "--allow-empty", "-m", "ticket work");
         var head = Git("rev-parse", "HEAD");
         Ok("vcs", "push", link, "--auth", Grant(link, "push"));
-        Assert.Equal(head, Git("--git-dir=origin.git", "rev-parse", "refs/heads/ticket/KKT-0501"));
+        Assert.Equal(head, Git("--git-dir=origin.git", "rev-parse", "refs/heads/ticket/KKT-0001"));
         var created = Create(link);
         Assert.Equal(term, created.GetProperty("review_term").GetString());
         Assert.Equal("open", created.GetProperty("pr_state").GetString());
@@ -163,10 +165,35 @@ public sealed class VcsCliTests : IDisposable
     }
 
     [Fact]
+    public void StrategyIsRequiredBeforeGitAndWizardRetainsVersionAndBossDecision()
+    {
+        var ticket = Ok("register", "--title", "guard", "--milestone", "DM5").GetProperty("id").GetString()!;
+        Sql("DELETE FROM branch_strategy");
+        var denied = Call("boss", "vcs", "branch", ticket, "--host", "github", "--branch", "ticket/" + ticket, "--base-branch", "milestone/DM5");
+        Assert.Equal(1, denied.Code);
+        Assert.Contains("strategy", denied.Json.GetProperty("error").GetString());
+        Assert.Equal("", Git("branch", "--list", "ticket/" + ticket));
+        Ok("milestone", "strategy");
+        Ok("milestone", "assign", "DM5", "--ticket", ticket);
+        Assert.Single(Ok("milestone", "tickets", "DM5").EnumerateArray());
+        var pending = Ok("wizard", "list", "--missing");
+        var id = pending.EnumerateArray().First().GetProperty("id").GetString()!;
+        var shown = Ok("wizard", "show", id);
+        var presentation = shown.GetProperty("event_id").GetString()!;
+        Assert.Equal("1", shown.GetProperty("guidance").GetProperty("template_version").GetString());
+        Assert.Equal(1, Call("worker", "wizard", "complete", presentation, "--result", "checked", "--decision", "approved").Code);
+        var completed = Ok("wizard", "complete", presentation, "--result", "checked", "--decision", "approved");
+        Assert.Equal("approved", completed.GetProperty("guidance").GetProperty("boss_decision").GetString());
+        Assert.DoesNotContain(Ok("wizard", "list", "--missing").EnumerateArray(), j => j.GetProperty("id").GetString() == id);
+        Ok("milestone", "close", "DM5");
+        Assert.Contains(Ok("wizard", "list", "--missing").EnumerateArray(), j => j.GetProperty("kind").GetString() == "milestone_end");
+    }
+
+    [Fact]
     public void ApprovalScopeAndBossAreEnforcedBeforeSideEffects()
     {
         var link = Branch();
-        var other = Branch(name: "ticket/other");
+        var other = Branch();
         Assert.Equal(1, Call("worker", "vcs", "approve", link, "--operation", "push", "--reason", "forged").Code);
         Assert.Equal(1, Call("boss", "vcs", "push", link).Code);
         Assert.Equal(1, Call("boss", "vcs", "push", link, "--auth", "forged").Code);

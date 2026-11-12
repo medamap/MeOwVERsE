@@ -6,7 +6,7 @@ using MeOwVERsE.KittenKitten.Vcs.Domain;
 namespace MeOwVERsE.KittenKitten.Vcs.Application;
 
 public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepository tickets,
-    ITicketEventStore events, ITicketingTransaction transactions, IClock clock)
+    ITicketEventStore events, ITicketingTransaction transactions, IClock clock, GuidanceService guidance)
 {
     private static string Repository(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     public IReadOnlyList<VcsLink> List(TicketId ticket) => store.GetByTicket(ticket);
@@ -51,6 +51,7 @@ public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepo
         {
             store.RequireActor(actor);
             if (tickets.Get(link.TicketId) is null) throw new ArgumentException("Ticket not found.");
+            if (operation == VcsOperation.Branch) guidance.ValidateBranch(link.TicketId, repository, link.BranchName, link.BaseBranch);
             if (operation != VcsOperation.Branch) link = Required(link.LinkId);
             var allEvents = events.GetAll();
             var history = allEvents.Where(e => e.Vcs?.LinkId == link.LinkId).ToArray();
