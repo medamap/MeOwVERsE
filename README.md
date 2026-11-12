@@ -49,6 +49,22 @@ kk --help
 
 生成処理はローカルまでです。署名・OS パッケージ・公開は行いません。[初回公開手順](docs/releasing.md)の手動 publish・tar 作成部分は、この zip と checksum の生成で代替できます。GitHub 認証・タグ・draft Release の確認・公開は同手順に従って別途行います。
 
+### dotnet tool（ローカルフィード・副チャネル）
+
+ADD-02 のビルド済みバイナリを主な配布方法とし、kk CLI 単体は NuGet の dotnet tool としても生成できます。この方法には .NET 10 SDK と .NET 10 runtime が必要です。nuget.org には未公開です。リポジトリのルートで実行します。
+
+```sh
+dotnet pack src/Cli/MeOwVERsE.Cli.csproj --configuration Release
+dotnet tool install MeOwVERsE.Cli --version 0.1.0 \
+  --source "$PWD/artifacts/nuget" --tool-path "$PWD/artifacts/kk-tool"
+./artifacts/kk-tool/kk version
+./artifacts/kk-tool/kk --help
+```
+
+生成先は `artifacts/nuget/MeOwVERsE.Cli.0.1.0.nupkg`、コマンド名は `kk` です。`--source` でローカルフィードのみを指定し、`--tool-path` でグローバル導入や既存の `kk` と分離します。再導入時は `dotnet tool uninstall MeOwVERsE.Cli --tool-path "$PWD/artifacts/kk-tool"` を実行してから上記を再実行します。任意の cwd から使うには導入先の絶対パスを PATH に追加します。Host・SkillPack・配布文書は ADD-02 の zip を使用してください。ここで行うのはローカル生成・導入までで、nuget.org への公開は boss の判断と別途の手続きが必要です。
+
+Homebrew など標準外の場所に .NET を導入していて `kk` が runtime を検出できない場合は、`dotnet --info` で実際の導入先を確認し、`dotnet` 実体と `shared/` のあるディレクトリを `DOTNET_ROOT` に設定します。Homebrew の例は `export DOTNET_ROOT="$(brew --prefix dotnet)/libexec"` です。
+
 ## 最小の使い方
 
 1. **初期化**: [空環境の Actor 登録](distribution/skill-pack-v1/README.md) と [プロジェクト初期化の全手順・plan.json](distribution/skill-pack-v1/skills/meowverse-initialize/references/start.md) に従います。`project init --plan` は提示までで、各段の boss 判断と `project approve` → `project init --resume` が必要です。完了後は `<project-root>/<datastore>/project.db` を使います。installation DB と混同しないでください。
