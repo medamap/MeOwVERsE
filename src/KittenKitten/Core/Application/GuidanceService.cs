@@ -6,7 +6,7 @@ namespace MeOwVERsE.KittenKitten.Core.Application;
 
 /// <summary>Project-scoped milestone management and replayable juncture reconciliation.</summary>
 public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tickets, ITicketEventStore events,
-    ITicketingTransaction transactions, IClock clock)
+    ITicketingTransaction transactions, IClock clock, DelegationService? delegations = null)
 {
     public BranchStrategy? Strategy => store.GetStrategy();
     public IReadOnlyList<DevelopmentMilestone> Milestones() => store.Milestones();
@@ -45,7 +45,7 @@ public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tick
         using var tx = transactions.Begin(); store.RequireActor(actor);
         var milestone = Active(id) with { State = "closed", ClosedAt = clock.UtcNow };
         store.SaveMilestone(milestone); Record(actor, TicketEventKind.MilestoneClosed, new(MilestoneId: id));
-        tx.Commit(); return milestone;
+        tx.Commit(); delegations?.Reconcile(); return milestone;
     }
     public Ticket Assign(string id, TicketId ticketId, ActorId actor)
     {

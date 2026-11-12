@@ -6,7 +6,7 @@ using MeOwVERsE.KittenKitten.Vcs.Domain;
 namespace MeOwVERsE.KittenKitten.Vcs.Application;
 
 public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepository tickets,
-    ITicketEventStore events, ITicketingTransaction transactions, IClock clock, GuidanceService guidance)
+    ITicketEventStore events, ITicketingTransaction transactions, IClock clock, GuidanceService guidance, DelegationService? delegations = null)
 {
     private static string Repository(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
     public IReadOnlyList<VcsLink> List(TicketId ticket) => store.GetByTicket(ticket);
@@ -36,8 +36,24 @@ public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepo
     public Task<VcsLink> ExecuteAsync(Guid link, VcsOperation operation, ActorId actor, string repository,
         string? authorization = null, string? title = null, string? body = null, CancellationToken cancellationToken = default)
     {
-        if (!Enum.IsDefined(operation) || operation == VcsOperation.Branch) throw new ArgumentException("Use branch to create a new link.");
+        if (!Enum.IsDefined(operation) || operation is VcsOperation.Branch or VcsOperation.Rollback) throw new ArgumentException("Use branch to create a new link.");
         return ExecuteCoreAsync(Required(link), operation, actor, repository, authorization, title, body, cancellationToken);
+    }
+    public async Task RollbackAsync(string milestone, string target, ActorId actor, string authorization,
+        string what, string why, string avoidance, CancellationToken cancellationToken = default)
+    {
+        var service = delegations ?? throw new InvalidOperationException("Delegation service unavailable.");
+        service.Reconcile();
+        var m = guidance.Milestones().SingleOrDefault(m => m.Id == milestone) ?? throw new ArgumentException("Milestone not found.");
+        var started = service.PrepareRollback(authorization, actor, milestone, target, what, why, avoidance);
+        VcsResult result;
+        try
+        {
+            result = await adapter.ExecuteAsync(VcsOperation.Rollback, new(Guid.NewGuid(), default, VcsHost.Github, m.Branch, target), m.Repository,
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) { service.FinishRollback(started, ex.Message); throw; }
+        service.FinishRollback(started, commit: result.CommitRef);
     }
     private VcsLink Required(Guid id) => store.Get(id) ?? throw new ArgumentException("VCS link not found.");
 
@@ -45,6 +61,7 @@ public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepo
         string repository, string? authorization, string? title, string? body, CancellationToken cancellationToken)
     {
         repository = Repository(repository);
+        delegations?.Reconcile();
         var operationId = Guid.NewGuid();
         ActorId? approver = null;
         using (var transaction = transactions.Begin())
@@ -71,22 +88,31 @@ public sealed class VcsService(IVcsStore store, IVcsAdapter adapter, ITicketRepo
             if (operation is VcsOperation.Status or VcsOperation.Merge && link.PrUrl is null) throw new InvalidOperationException("Create the PR/MR first.");
             if (operation is VcsOperation.Push or VcsOperation.Merge)
             {
-                var approval = authorization is null ? null : store.GetApproval(authorization);
-                try
+                if (authorization is not null && delegations?.IsDelegation(authorization) == true)
                 {
-                    if (approval is null || approval.LinkId != link.LinkId || approval.Operation != operation || approval.RepositoryPath != repository)
-                        throw new InvalidOperationException("A matching unused boss approval is required for push/merge.");
-                    store.RequireActor(approval.GrantedBy, boss: true);
+                    approver = delegations.Validate(authorization, actor, repository, tickets.Get(link.TicketId)!.Milestone,
+                        operation == VcsOperation.Push ? DelegatedOperation.Push : DelegatedOperation.Merge).GrantedBy;
+                    Record(link, actor, TicketEventKind.VcsApprovalValidated, operationId, operation, repository, authorization, approver, "delegation");
                 }
-                catch (InvalidOperationException ex)
+                else
                 {
-                    Record(link, actor, TicketEventKind.VcsOperationDenied, operationId, operation, repository, authorization, null, ex.Message);
-                    transaction.Commit();
-                    throw;
+                    var approval = authorization is null ? null : store.GetApproval(authorization);
+                    try
+                    {
+                        if (approval is null || approval.LinkId != link.LinkId || approval.Operation != operation || approval.RepositoryPath != repository)
+                            throw new InvalidOperationException("A matching unused boss approval is required for push/merge.");
+                        store.RequireActor(approval.GrantedBy, boss: true);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        Record(link, actor, TicketEventKind.VcsOperationDenied, operationId, operation, repository, authorization, null, ex.Message);
+                        transaction.Commit();
+                        throw;
+                    }
+                    approver = approval.GrantedBy;
+                    store.ConsumeApproval(approval.AuthorizationId, clock.UtcNow);
+                    Record(link, actor, TicketEventKind.VcsApprovalValidated, operationId, operation, repository, authorization, approver, approval.Reason);
                 }
-                approver = approval.GrantedBy;
-                store.ConsumeApproval(approval.AuthorizationId, clock.UtcNow);
-                Record(link, actor, TicketEventKind.VcsApprovalValidated, operationId, operation, repository, authorization, approver, approval.Reason);
             }
             store.Save(link);
             Record(link, actor, TicketEventKind.VcsOperationStarted, operationId, operation, repository, authorization, approver);

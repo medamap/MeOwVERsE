@@ -48,7 +48,8 @@ public static class DependencyInjection
         mewMew = Path.GetFullPath(mewMew, workspace);
         services.AddMessagePipe();
         services.TryAddSingleton<IClock, SystemClock>();
-        services.AddSingleton<IContextSource>(new SqliteContextSource(connectionString, workspace, mewMew));
+        services.AddSingleton<IContextSource>(p => new SqliteContextSource(connectionString, workspace, mewMew,
+            p.GetService<MeOwVERsE.KittenKitten.Core.Application.DelegationService>()));
         services.AddSingleton<IContextStorage>(new ContextFileStorage(workspace));
         services.AddSingleton<ContextService>();
         services.AddSingleton<IHandoffSource>(new SqliteHandoffSource(connectionString, mewMew));
