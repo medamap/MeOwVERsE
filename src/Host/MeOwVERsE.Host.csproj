@@ -10,4 +10,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
+  </ItemGroup>
 </Project>

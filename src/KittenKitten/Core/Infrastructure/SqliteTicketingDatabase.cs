@@ -1,4 +1,6 @@
 using System.Globalization;
+using MessagePipe;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
 using Microsoft.Data.Sqlite;
 
@@ -11,9 +13,14 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
     private readonly SqliteConnection connection;
     private SqliteTransaction? transaction;
     private bool disposed;
+    private bool eventsChanged;
+    private readonly IPublisher<ProjectEventsChanged>? changes;
 
-    public SqliteTicketingDatabase(string connectionString)
+    internal void MarkEventsChanged() => eventsChanged = true;
+
+    public SqliteTicketingDatabase(string connectionString, IPublisher<ProjectEventsChanged>? changes = null)
     {
+        this.changes = changes;
         var builder = new SqliteConnectionStringBuilder(connectionString) { ForeignKeys = true };
         connection = new SqliteConnection(builder.ToString());
         try
@@ -254,20 +261,27 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         private void Finish(bool commit)
         {
             if (finished) return;
+            var notify = false;
             try
             {
-                if (commit) database.transaction!.Commit();
+                if (commit)
+                {
+                    database.transaction!.Commit();
+                    notify = database.eventsChanged;
+                }
             }
             finally
             {
                 try { database.transaction!.Dispose(); }
                 finally
                 {
+                    database.eventsChanged = false;
                     database.transaction = null;
                     finished = true;
                     Monitor.Exit(database.gate);
                 }
             }
+            if (notify) database.changes?.Publish(new ProjectEventsChanged());
         }
     }
 
