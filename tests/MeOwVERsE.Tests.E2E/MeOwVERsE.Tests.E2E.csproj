@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/fake-cli/codex-cli.py" Link="fake-cli/codex-cli.py" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../distribution/skill-pack-v1/host/MeOwVERsE.SkillPack.csproj" />
     <ProjectReference Include="../../src/Host/MeOwVERsE.Host.csproj" />
     <ProjectReference Include="../../src/Cli/MeOwVERsE.Cli.csproj" />
   </ItemGroup>
