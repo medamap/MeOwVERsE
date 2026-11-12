@@ -277,6 +277,18 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         BEGIN
             INSERT INTO manual_operation_notes(note_id,event_id) VALUES(NEW.event_id,NEW.event_id);
         END;
+        """,
+        """
+        CREATE TABLE vcs_links (
+            link_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            host_kind TEXT NOT NULL CHECK(host_kind IN ('github','gitlab')),
+            branch_name TEXT NOT NULL, base_branch TEXT NOT NULL, pr_url TEXT, pr_state TEXT, merged_at TEXT);
+        CREATE INDEX vcs_links_ticket ON vcs_links(ticket_id);
+        CREATE TABLE vcs_authorizations (
+            authorization_id TEXT PRIMARY KEY NOT NULL, link_id TEXT NOT NULL REFERENCES vcs_links(link_id),
+            operation TEXT NOT NULL CHECK(operation IN ('push','merge')),
+            granted_by TEXT NOT NULL REFERENCES actors(actor_id), granted_at TEXT NOT NULL, reason TEXT NOT NULL,
+            repository_path TEXT NOT NULL, consumed_at TEXT, revoked_at TEXT, expires_at TEXT);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

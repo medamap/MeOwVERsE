@@ -1,4 +1,7 @@
 using System.Text.Json;
+using MeOwVERsE.KittenKitten.Vcs.Application;
+using MeOwVERsE.KittenKitten.Vcs.Domain;
+using MeOwVERsE.KittenKitten.Vcs.Infrastructure;
 using MeOwVERsE.Nyajesty.Consultation.Application;
 using MeOwVERsE.Common.Application;
 using MeOwVERsE.Common.Domain;
@@ -53,16 +56,20 @@ public static class Program
             var remaining = new List<string>();
             string? db = Environment.GetEnvironmentVariable("MEOWVERSE_DB"), actorName = null;
             string workspace = Environment.CurrentDirectory, mewMew = ".mewmew";
+            string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
             string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario")
+                if (args[i] is "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
                     switch (option)
                     {
+                        case "--git-cli": gitCli = args[i]; break;
+                        case "--github-cli": githubCli = args[i]; break;
+                        case "--gitlab-cli": gitlabCli = args[i]; break;
                         case "--db": db = args[i]; break;
                         case "--actor": actorName = args[i]; break;
                         case "--workspace": workspace = args[i]; break;
@@ -74,7 +81,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -97,7 +104,8 @@ public static class Program
             var connection = new SqliteConnectionStringBuilder { DataSource = help ? ":memory:" : db! }.ToString();
             var services = new ServiceCollection();
             services.AddTicketingSqlite(connection).AddRegistrySqlite(connection)
-                .AddVerificationSqlite(connection).AddJudgmentSqlite(connection);
+                .AddVerificationSqlite(connection).AddJudgmentSqlite(connection)
+                .AddVcsSqlite(connection, new(gitCli, githubCli, gitlabCli));
             workspace = Path.GetFullPath(workspace);
             mewMew = Path.GetFullPath(mewMew, workspace);
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
@@ -124,6 +132,20 @@ public static class Program
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
             var app = ConsoleApp.Create();
+            var vcs = provider.GetRequiredService<VcsService>();
+            app.Add("vcs branch", async ([Argument] string id, string host, string branch, string baseBranch) =>
+                Emit(await vcs.BranchAsync(Required(id).Id, Parse<VcsHost>(host), branch, baseBranch, actor, workspace)));
+            app.Add("vcs list", ([Argument] string id) => Emit(vcs.List(Required(id).Id)));
+            app.Add("vcs approve", ([Argument] string link, string operation, string reason) =>
+                Emit(vcs.Grant(Guid.Parse(link), Parse<VcsOperation>(operation), actor, workspace, reason)));
+            app.Add("vcs push", async ([Argument] string link, string? auth = null) =>
+                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Push, actor, workspace, auth)));
+            app.Add("vcs create", async ([Argument] string link, string title, string body = "") =>
+                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Create, actor, workspace, title: title, body: body)));
+            app.Add("vcs status", async ([Argument] string link) =>
+                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Status, actor, workspace)));
+            app.Add("vcs merge", async ([Argument] string link, string? auth = null) =>
+                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Merge, actor, workspace, auth)));
             app.Add("context", async () => Emit(await provider.GetRequiredService<ContextService>().RegenerateAsync()));
             app.Add("handoff", async ([Argument] string id, string output) =>
                 Emit(await provider.GetRequiredService<HandoffService>().GenerateAsync(Required(id).Id, actor,
@@ -176,6 +198,7 @@ public static class Program
                     { report = r, verifications = provider.GetRequiredService<IReportRepository>().GetResults(r.ReportId) }),
                     verdicts = provider.GetRequiredService<IVerdictLedger>().GetByTicket(ticket.Id),
                     events = provider.GetRequiredService<ITicketEventStore>().GetAll().Where(e => e.TicketId == ticket.Id),
+                    vcs_links = provider.GetRequiredService<VcsService>().List(ticket.Id),
                     force_operations = provider.GetRequiredService<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
                 });
             });
@@ -227,7 +250,7 @@ public static class Program
             if (helpMessages.Count > 0)
             {
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
-                    "Global options: --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>";
+                    "Global options: --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             return Environment.ExitCode;
