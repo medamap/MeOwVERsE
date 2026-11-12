@@ -14,10 +14,12 @@
   <ItemGroup>
     <!-- Registry shares the project DB connection/transaction; migrations remain owned here. -->
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Registry" />
+    <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Vcs" />
     <InternalsVisibleTo Include="MeOwVERsE.Nyajesty.Consultation" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Archive" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Judgment" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Verification" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.AgentDispatch" />
   </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Templates/guidance-v1.json" /></ItemGroup>
 </Project>

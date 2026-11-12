@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ConsoleAppFramework" />
+    <ProjectReference Include="../KittenKitten/Vcs/MeOwVERsE.KittenKitten.Vcs.csproj" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />

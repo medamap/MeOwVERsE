@@ -23,3 +23,5 @@ boss（人間）→ 監査者（トップレベル AI）→ オペレータ → 
 
 正本は GitLab（poppo-farm/MeOwVERsE、private）。GitHub へは一方向ミラーの予定。
 ブランチ戦略（既定）: `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。
+
+監査者・オペレータ向けの導入手順と開始プロンプトは [スキルパック v1](distribution/skill-pack-v1/README.md) を参照。

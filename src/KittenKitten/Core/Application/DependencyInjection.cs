@@ -24,6 +24,10 @@ public static class DependencyInjection
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         TicketId.ValidatePrefix(prefix);
         services.AddProjectDatabaseSqlite(connectionString);
+        services.TryAddSingleton<IGuidanceStore, SqliteGuidanceStore>();
+        services.TryAddSingleton<GuidanceService>();
+        services.TryAddSingleton<IDelegationStore, SqliteDelegationStore>();
+        services.TryAddSingleton<DelegationService>();
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
         services.Replace(ServiceDescriptor.Singleton<IManualOperationStore, SqliteManualOperationStore>());
@@ -49,6 +53,15 @@ public static class DependencyInjection
         services.TryAddSingleton(new ProjectDatabaseConfiguration(canonical));
         services.AddMessagePipe();
         services.TryAddSingleton(p => new SqliteTicketingDatabase(canonical, p.GetRequiredService<IPublisher<ProjectEventsChanged>>()));
+        return services;
+    }
+
+    /// <summary>Call only for the installed application's database, never for project databases.</summary>
+    public static IServiceCollection AddProjectRegistrySqlite(this IServiceCollection services, string connectionString)
+    {
+        services.AddTicketingSqlite(connectionString);
+        services.TryAddSingleton<IProjectStore, SqliteProjectStore>();
+        services.TryAddSingleton<ProjectService>();
         return services;
     }
 

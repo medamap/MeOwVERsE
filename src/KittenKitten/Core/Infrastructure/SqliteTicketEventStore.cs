@@ -9,14 +9,14 @@ public sealed class SqliteTicketEventStore(SqliteTicketingDatabase database) : I
     // Primitive payload fields preserve the complete 0104 event without serializing aggregate internals.
     private sealed record Payload(TicketStatus? From, TicketStatus? To, string? Reason, string? AuthorizationRef,
         string? ApprovedBy, string? SessionRef, string? RelationFrom, string? RelationTo, RelationKind? RelationKind, Guid? ReportId = null, Guid? VerdictId = null,
-        bool EscalationWarning = false, string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null);
+        bool EscalationWarning = false, string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null, VcsEvidence? Vcs = null, GuidanceEvidence? Guidance = null, DelegationEvidence? Delegation = null);
 
     public void Append(TicketEvent ticketEvent) => database.Run(() =>
     {
         var payload = new Payload(ticketEvent.From, ticketEvent.To, ticketEvent.Reason, ticketEvent.AuthorizationRef,
             ticketEvent.ApprovedBy?.Value, ticketEvent.SessionRef, ticketEvent.Relation?.From.Value,
             ticketEvent.Relation?.To.Value, ticketEvent.Relation?.Kind, ticketEvent.ReportId, ticketEvent.VerdictId,
-            ticketEvent.EscalationWarning, ticketEvent.ReasonCode, ticketEvent.RejectCount, ticketEvent.ArchiveId, ticketEvent.Handoff);
+            ticketEvent.EscalationWarning, ticketEvent.ReasonCode, ticketEvent.RejectCount, ticketEvent.ArchiveId, ticketEvent.Handoff, ticketEvent.Vcs, ticketEvent.Guidance, ticketEvent.Delegation);
         database.Execute("""
             INSERT INTO events(event_id,occurred_at,actor_id,ticket_id,event_kind,payload_json,is_manual,is_force)
             VALUES($id,$time,$actor,$ticket,$kind,$payload,$manual,$force)
@@ -40,7 +40,7 @@ public sealed class SqliteTicketEventStore(SqliteTicketingDatabase database) : I
                 reader.GetBoolean(6), reader.GetBoolean(7), payload.AuthorizationRef,
                 payload.ApprovedBy is null ? null : new ActorId(payload.ApprovedBy), payload.SessionRef,
                 payload.RelationFrom is null ? null : new TicketRelation(new(payload.RelationFrom), new(payload.RelationTo!), payload.RelationKind!.Value), payload.ReportId,
-                payload.VerdictId, payload.EscalationWarning, payload.ReasonCode, payload.RejectCount, payload.ArchiveId, payload.Handoff));
+                payload.VerdictId, payload.EscalationWarning, payload.ReasonCode, payload.RejectCount, payload.ArchiveId, payload.Handoff, payload.Vcs, payload.Guidance, payload.Delegation));
         }
         return (IReadOnlyList<TicketEvent>)result.AsReadOnly();
     });

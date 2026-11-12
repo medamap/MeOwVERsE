@@ -155,6 +155,8 @@ public sealed class NyajestyTests : IAsyncLifetime
     public async Task HttpManualOperationPropagatesToContextAndBannerWithLocalhostEnforced()
     {
         var ticket = Tickets.RegisterTicket("<script>unsafe</script>", boss).Value!;
+        var delegation = provider.GetRequiredService<DelegationService>().Grant(boss, root, null,
+            [DelegatedOperation.Force], DateTimeOffset.UtcNow.AddHours(1), "HTTP banner test");
         using var socket = new TcpListener(IPAddress.Loopback, 0);
         socket.Start(); var port = ((IPEndPoint)socket.LocalEndpoint).Port; socket.Stop();
         var source = new DirectoryInfo(AppContext.BaseDirectory);
@@ -173,6 +175,15 @@ public sealed class NyajestyTests : IAsyncLifetime
             await Until(async () => { try { return (await client.GetAsync("/api/board")).IsSuccessStatusCode; } catch (HttpRequestException) { return false; } });
             var board = await client.GetStringAsync("/");
             Assert.Contains("&lt;script&gt;unsafe&lt;/script&gt;", board);
+            Assert.Contains("id=delegations role=status", board);
+            Assert.Contains("包括委任中", board); Assert.Contains(delegation.Id, board);
+            provider.GetRequiredService<DelegationService>().Revoke(delegation.Id, boss);
+            await Until(async () =>
+            {
+                using var delegationSnapshot = JsonDocument.Parse(await client.GetStringAsync("/api/board"));
+                return delegationSnapshot.RootElement.GetProperty("delegations").GetArrayLength() == 0;
+            });
+            Assert.DoesNotContain(delegation.Id, await client.GetStringAsync("/"));
             Assert.DoesNotContain("<script>unsafe</script>", board);
             var detail = await client.GetStringAsync("/tickets/" + ticket.Id.Value);
             var token = WebUtility.HtmlDecode(Regex.Match(detail, "name='__RequestVerificationToken' value='([^']+)'").Groups[1].Value);

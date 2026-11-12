@@ -277,6 +277,49 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         BEGIN
             INSERT INTO manual_operation_notes(note_id,event_id) VALUES(NEW.event_id,NEW.event_id);
         END;
+        """,
+        """
+        CREATE TABLE vcs_links (
+            link_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            host_kind TEXT NOT NULL CHECK(host_kind IN ('github','gitlab')),
+            branch_name TEXT NOT NULL, base_branch TEXT NOT NULL, pr_url TEXT, pr_state TEXT, merged_at TEXT);
+        CREATE INDEX vcs_links_ticket ON vcs_links(ticket_id);
+        CREATE TABLE vcs_authorizations (
+            authorization_id TEXT PRIMARY KEY NOT NULL, link_id TEXT NOT NULL REFERENCES vcs_links(link_id),
+            operation TEXT NOT NULL CHECK(operation IN ('push','merge')),
+            granted_by TEXT NOT NULL REFERENCES actors(actor_id), granted_at TEXT NOT NULL, reason TEXT NOT NULL,
+            repository_path TEXT NOT NULL, consumed_at TEXT, revoked_at TEXT, expires_at TEXT);
+        """,
+        """
+        CREATE TABLE dev_milestones (
+            milestone_id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, repo_ref TEXT NOT NULL,
+            branch_name TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','closed')),
+            created_at TEXT NOT NULL, closed_at TEXT);
+        CREATE TABLE branch_strategy (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), main_branch TEXT NOT NULL,
+            develop_branch TEXT NOT NULL, milestone_pattern TEXT NOT NULL, ticket_pattern TEXT NOT NULL);
+        CREATE TABLE prompt_templates (
+            template_id TEXT NOT NULL, juncture_kind TEXT NOT NULL, version TEXT NOT NULL,
+            body TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(template_id,version));
+        CREATE TABLE active_prompt_templates (
+            juncture_kind TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL,
+            FOREIGN KEY(template_id,version) REFERENCES prompt_templates(template_id,version));
+        """,
+        """
+        -- Historical force evidence predates the authorization FK. Preserve it explicitly.
+        INSERT INTO force_authorizations(authorization_id,kind,scope_json,granted_by,granted_at,note)
+            SELECT o.authorization_id,'force','{"legacy":true}',o.approved_by,o.executed_at,o.reason
+            FROM force_operations o WHERE NOT EXISTS
+                (SELECT 1 FROM force_authorizations a WHERE a.authorization_id=o.authorization_id)
+            GROUP BY o.authorization_id;
+        CREATE TABLE force_operations_v14 (
+            operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+            authorization_id TEXT NOT NULL REFERENCES force_authorizations(authorization_id),
+            executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        INSERT INTO force_operations_v14 SELECT * FROM force_operations ORDER BY rowid;
+        DROP TABLE force_operations;
+        ALTER TABLE force_operations_v14 RENAME TO force_operations;
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

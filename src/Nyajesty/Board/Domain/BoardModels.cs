@@ -11,7 +11,7 @@ public sealed record BoardFilter(string? Status = null, string? Assignee = null,
         (string.IsNullOrEmpty(Keyword) || (card.Id + " " + card.Title).Contains(Keyword, StringComparison.OrdinalIgnoreCase));
 }
 public sealed record ManualOperation(string EventId, string TicketId, string Actor, string Kind);
-public sealed record BoardSnapshot(BoardCard[] Cards, ManualOperation[] ManualOperations);
+public sealed record BoardSnapshot(BoardCard[] Cards, ManualOperation[] ManualOperations, string[]? Delegations = null);
 public sealed record OperationOption(string Target, bool Enabled, string? Reason);
 public sealed record AuthorizationOption(string Id, string Actor, string Reason);
 public sealed record DetailSection(string Title, string Content);
