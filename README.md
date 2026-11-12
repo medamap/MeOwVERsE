@@ -14,16 +14,20 @@ boss（人間）→ auditor（最終監査）→ operator（実行管理）→ w
 
 GitHub public ミラーと初回 Releases は準備段階です。現時点の配布 URL／公開済みバイナリはありません。公開後はミラーの Releases から OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。
 
-[初回手動パッケージ](docs/releasing.md)の構成は `cli/`、`host/`、`skill-pack/`。macOS/Linux の展開例:
+配布 zip は `cli/`、`host/`、`skill-pack/` と文書、`install.sh` / `install.ps1` を含みます。macOS/Linux では checksum を照合して展開したディレクトリで実行します（例は Apple Silicon）:
 
 ```sh
-export MEOWVERSE_BIN=/absolute/path/to/extracted-release
-kk() { "$MEOWVERSE_BIN/cli/MeOwVERsE.Cli" "$@"; }
+shasum -a 256 -c MeOwVERsE-osx-arm64.zip.sha256
+unzip MeOwVERsE-osx-arm64.zip
+sh MeOwVERsE-osx-arm64/install.sh
+export PATH="$HOME/.local/bin:$PATH"
 kk version
 kk --help
 ```
 
-Windows では各実行ファイルの `.exe` を使います。
+Windows x64 では `Get-FileHash -Algorithm SHA256` の結果を `.zip.sha256` と照合し、`Expand-Archive` で展開後、同梱の `install.ps1` を PowerShell で実行します。`$HOME\.local\bin` を PATH に追加すると `kk`（`kk.cmd`）を使えます。
+
+導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/bin/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `meowverse/host/MeOwVERsE.Host`、JSON アダプターは `meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。
 
 ### ソースから（build.sh）
 
@@ -32,14 +36,18 @@ Windows では各実行ファイルの `.exe` を使います。
 ```sh
 export MEOWVERSE_SOURCE=/absolute/path/to/MeOwVERsE
 cd "$MEOWVERSE_SOURCE"
-./build.sh
+./build.sh --build-only
 dotnet test
 kk() { dotnet "$MEOWVERSE_SOURCE/src/Cli/bin/Release/net10.0/MeOwVERsE.Cli.dll" "$@"; }
 kk version
 kk --help
 ```
 
-`build.sh` はソリューションの Release ビルドです。追加引数を `dotnet build` に渡します。配布物の作成や公開は行いません。
+`./build.sh --build-only` は従来の Release ビルドです。追加引数を `dotnet build` に渡します。
+
+配布物は `./build.sh` 一本で生成します。.NET 10 SDK、Git、`tar`、`zip`、`shasum`、NuGet 接続が必要です。任意の cwd から実行でき、`artifacts/releases/` に `MeOwVERsE-<RID>.zip`、各 `.zip.sha256`、`SHA256SUMS` を出力します。対象 RID は `osx-arm64` / `osx-x64` / `win-x64` / `linux-x64` / `linux-arm64` です。CLI・Host・SkillPack を各 RID で self-contained publish し、文書は HEAD の追跡済み `docs/`・`distribution/`、README・LICENSE は作業ツリーから収録します。生成成功時に前回の `artifacts/releases/` を置き換えます。公開用には承認済みの clean な checkout を使ってください。全 RID の生成成功と各 OS での動作確認は別です。
+
+生成処理はローカルまでです。署名・OS パッケージ・公開は行いません。[初回公開手順](docs/releasing.md)の手動 publish・tar 作成部分は、この zip と checksum の生成で代替できます。GitHub 認証・タグ・draft Release の確認・公開は同手順に従って別途行います。
 
 ## 最小の使い方
 
