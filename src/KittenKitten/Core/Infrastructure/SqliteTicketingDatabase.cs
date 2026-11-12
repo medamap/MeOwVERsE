@@ -244,6 +244,25 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         DROP TABLE actors;
         ALTER TABLE actors_v9 RENAME TO actors;
         CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        CREATE TABLE memory_items (
+            item_id TEXT PRIMARY KEY NOT NULL,
+            importance TEXT NOT NULL CHECK(importance IN ('critical','high','normal','low')),
+            kind TEXT NOT NULL CHECK(kind IN ('decision','fact','summary','note')),
+            body TEXT NOT NULL CHECK(length(trim(body)) > 0), source_ref TEXT, created_at TEXT NOT NULL,
+            superseded_by TEXT REFERENCES memory_items(item_id), CHECK(superseded_by IS NULL OR superseded_by <> item_id));
+        CREATE TABLE instruction_proposals (
+            proposal_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            draft TEXT NOT NULL CHECK(length(trim(draft)) > 0), proposed_by TEXT NOT NULL REFERENCES actors(actor_id),
+            proposed_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','registered','rejected')),
+            confirmed_at TEXT, resolved_by TEXT REFERENCES actors(actor_id), instruction_ref TEXT,
+            CHECK((state='registered' AND confirmed_at IS NOT NULL AND instruction_ref IS NOT NULL AND resolved_by IS NOT NULL)
+                OR (state <> 'registered' AND confirmed_at IS NULL AND instruction_ref IS NULL)));
+        CREATE TABLE generated_prompts (
+            prompt_id TEXT PRIMARY KEY NOT NULL, proposal_id TEXT NOT NULL REFERENCES instruction_proposals(proposal_id),
+            generated_by TEXT NOT NULL REFERENCES actors(actor_id), generated_at TEXT NOT NULL,
+            confirmed_at TEXT NOT NULL, instruction_ref TEXT NOT NULL, context_stamp_json TEXT NOT NULL, body TEXT NOT NULL);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
