@@ -90,7 +90,10 @@ public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tick
     }
     public IReadOnlyList<Juncture> Detect(bool missingOnly = false)
     {
-        var history = events.GetAll();
+        return Detect(events.GetAll(), missingOnly);
+    }
+    public static IReadOnlyList<Juncture> Detect(IReadOnlyList<TicketEvent> history, bool missingOnly = false)
+    {
         var projectStart = history.FirstOrDefault(e => e.EventKind is TicketEventKind.Registered or TicketEventKind.ProjectStarted);
         List<Juncture> result = [];
         foreach (var source in history)

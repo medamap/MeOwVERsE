@@ -1,0 +1,198 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using MeOwVERsE.KittenKitten.Archive.Domain;
+using MeOwVERsE.KittenKitten.Archive.Infrastructure;
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Doctor.Application;
+using MeOwVERsE.KittenKitten.Doctor.Domain;
+using MeOwVERsE.KittenKitten.Judgment.Domain;
+using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
+using MeOwVERsE.Nyajesty.Common.Domain;
+using MeOwVERsE.Nyajesty.Consultation.Application;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace MeOwVERsE.Tests.Domain;
+
+public sealed class DoctorCompletenessTests : IAsyncLifetime
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "kkt0601-" + Guid.NewGuid().ToString("N"));
+    private string Mew => Path.Combine(root, "MewMew");
+    private string Connection => "Data Source=" + Path.Combine(root, "project.db");
+    private ServiceProvider provider = null!;
+    private readonly ActorId actor = new("operator");
+    private DoctorService Doctor => provider.GetRequiredService<DoctorService>();
+    private ITicketEventStore Events => provider.GetRequiredService<ITicketEventStore>();
+    public async Task InitializeAsync()
+    {
+        Directory.CreateDirectory(Mew);
+        var services = new ServiceCollection();
+        services.AddNyajestyPanels(Connection, root, "MewMew");
+        provider = services.BuildServiceProvider();
+        provider.GetRequiredService<RegistryService>().RegisterActor(new(actor, "Operator", ActorKind.Human, DateTimeOffset.UtcNow, state: ActorState.Active, isBoss: true));
+        await provider.GetRequiredService<ContextService>().RegenerateAsync();
+    }
+    public async Task DisposeAsync() { await provider.DisposeAsync(); Directory.Delete(root, true); }
+    private void Sql(string sql)
+    {
+        using var c = new SqliteConnection(Connection); c.Open();
+        using var command = c.CreateCommand(); command.CommandText = sql; command.ExecuteNonQuery();
+    }
+    private Ticket Ticket() => provider.GetRequiredService<TicketingService>().RegisterTicket("fixture", actor).Value!;
+    private IReadOnlyList<Diagnostic> Findings() => Doctor.Diagnose();
+    [Fact]
+    public async Task EmptyHealthyProjectHasNoFindingsAndPanelsExposeTheSameResults()
+    {
+        Assert.Empty(Findings());
+        File.WriteAllText(Path.Combine(Mew, "untracked.md"), "orphan");
+        var before = File.ReadAllBytes(Path.Combine(root, "project.db"));
+        var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(p => p, File.ReadAllBytes);
+        var result = Findings();
+        var panel = provider.GetRequiredService<INyajestyPanelApi>().Read("doctor");
+        Assert.Contains(panel.Sections, s => s.Content.Contains(JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })));
+        Assert.All(result, d => Assert.False(string.IsNullOrWhiteSpace(d.Evidence)));
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(root, "project.db")));
+        foreach (var file in files) Assert.Equal(file.Value, File.ReadAllBytes(file.Key));
+        Assert.Equal(files.Keys.Order(), Directory.GetFiles(root, "*", SearchOption.AllDirectories).Order());
+        await Task.CompletedTask;
+    }
+    [Fact(DisplayName = "T-REG07: doctor checks zip ledger, manifest and content without repair")]
+    public void ArchivesAreCheckedAndOrphansAndMissingRecordsDetected()
+    {
+        var ticket = Ticket();
+        var source = Path.Combine(root, "source.txt"); File.WriteAllText(source, "original");
+        var storage = new ZipDeKureFileStorage(Mew);
+        var time = DateTimeOffset.UtcNow;
+        using var stage = storage.Stage(ticket.Id, 1, "completed", time, [new("data.txt", source)]);
+        stage.Publish(); stage.Accept();
+        var id = Guid.NewGuid();
+        Sql($"INSERT INTO archives VALUES('{id}','{ticket.Id.Value}',1,'completed','{stage.ZipPath}','{stage.ZipHash}','{stage.ManifestRef}','{time:O}')");
+        Assert.DoesNotContain(Findings(), d => d.Code.StartsWith("archive-") || d.Code == "orphan-zip");
+        var zipPath = Path.Combine(Mew, stage.ZipPath);
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Update))
+        {
+            zip.GetEntry("data.txt")!.Delete();
+            using var writer = new StreamWriter(zip.CreateEntry("data.txt").Open()); writer.Write("modified");
+        }
+        Assert.Contains(Findings(), d => d.Code == "archive-hash");
+        Assert.Contains(Findings(), d => d.Code == "archive-content");
+        // Even when the ledger hash is changed to match, the manifest detects altered content.
+        using (var stream = File.OpenRead(zipPath)) Sql($"UPDATE archives SET zip_hash='{Convert.ToHexStringLower(SHA256.HashData(stream))}'");
+        Assert.DoesNotContain(Findings(), d => d.Code == "archive-hash");
+        Assert.Contains(Findings(), d => d.Code == "archive-content");
+        File.Copy(zipPath, Path.Combine(Mew, "orphan.zip"));
+        Assert.Contains(Findings(), d => d.Code == "orphan-zip");
+        File.Delete(zipPath);
+        Assert.Contains(Findings(), d => d.Code == "archive-missing" && d.Subject == id.ToString());
+        Assert.Contains(Findings(), d => d.Code == "artifact-missing");
+    }
+    [Fact]
+    public void VerdictChainDetectsTamperingAndInvalidReversalAndAcceptsValidLedger()
+    {
+        var ticket = Ticket();
+        var ledger = provider.GetRequiredService<IVerdictLedger>();
+        var first = ledger.Append(new(Guid.NewGuid(), ticket.Id, VerdictStage.Stage1, VerdictDecision.Accept, "", "ok", actor, "human", "session", DateTimeOffset.UtcNow, reasonLocation: "")).Verdict;
+        var second = ledger.Append(new(Guid.NewGuid(), ticket.Id, VerdictStage.FinalAudit, VerdictDecision.Reverse, null, "reverse", actor, "human", "session", DateTimeOffset.UtcNow, first.VerdictId)).Verdict;
+        Assert.DoesNotContain(Findings(), d => d.Code == "verdict-chain");
+        Sql($"UPDATE verdicts SET reason='tampered' WHERE verdict_id='{first.VerdictId}'");
+        Assert.Contains(Findings(), d => d.Code == "verdict-chain" && d.Subject == first.VerdictId.ToString());
+        Sql($"UPDATE verdicts SET prev_hash='broken',reverses_verdict_id=NULL WHERE verdict_id='{second.VerdictId}'");
+        Assert.Contains(Findings(), d => d.Code == "verdict-chain" && d.Subject == second.VerdictId.ToString());
+    }
+    [Theory]
+    [InlineData(TicketEventKind.ProjectStarted, JunctureKind.ProjectStart)]
+    [InlineData(TicketEventKind.MilestoneStarted, JunctureKind.MilestoneStart)]
+    [InlineData(TicketEventKind.MilestoneClosed, JunctureKind.MilestoneEnd)]
+    [InlineData(TicketEventKind.StatusChanged, JunctureKind.TicketStart)]
+    [InlineData(TicketEventKind.ForceApplied, JunctureKind.TicketComplete)]
+    [InlineData(TicketEventKind.VcsOperationStarted, JunctureKind.BeforeMerge)]
+    [InlineData(TicketEventKind.ArchiveBuilt, JunctureKind.BeforeDelivery)]
+    public void AllPassedJuncturesRequirePresentation(TicketEventKind kind, JunctureKind juncture)
+    {
+        var entry = new TicketEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, kind,
+            To: juncture == JunctureKind.TicketStart ? TicketStatus.InProgress : TicketStatus.Accepted,
+            Vcs: new(Guid.NewGuid(), Guid.NewGuid(), "merge", root, "github", "branch", "main", null, null, null));
+        Events.Append(entry);
+        var id = GuidanceService.Detect(Events.GetAll()).Single().Id;
+        Assert.Contains(Findings(), d => d.Code == "juncture-unpresented" && d.Subject == id);
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.WizardCompleted, Guidance: new(JunctureId: id)));
+        Assert.Contains(Findings(), d => d.Code == "juncture-unpresented");
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.WizardPresented, Guidance: new(JunctureId: id)));
+        Assert.DoesNotContain(Findings(), d => d.Code == "juncture-unpresented");
+    }
+    [Fact]
+    public void BeforeMergeAndDeliveryDoNotWarnBeforePassingAndUnrelatedPresentationDoesNotHideMissingOne()
+    {
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.DeliveryPrepared));
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.VcsOperationCompleted,
+            Vcs: new(Guid.NewGuid(), Guid.NewGuid(), "create", root, "github", "b", "main", null, null, null)));
+        Assert.DoesNotContain(Findings(), d => d.Code == "juncture-unpresented");
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.MilestoneClosed));
+        Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.WizardPresented, Guidance: new(JunctureId: "unrelated")));
+        Assert.Single(Findings(), d => d.Code == "juncture-unpresented");
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PendingIntentsRemainUntilMatchingSuccessOrFailure(bool failed)
+    {
+        var vcs = new VcsEvidence(Guid.NewGuid(), Guid.NewGuid(), "push", root, "github", "b", "main", null, null, null);
+        var delegation = new DelegationEvidence(new("grant", new(root, null, [DelegatedOperation.Rollback]), actor, DateTimeOffset.UtcNow, null, "reason"), RollbackId: "rollback");
+        var start = new TicketEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.VcsOperationStarted, Vcs: vcs);
+        Events.Append(start); Events.Append(start with { EventId = Guid.NewGuid(), EventKind = TicketEventKind.RollbackStarted, Delegation = delegation });
+        Events.Append(start with { EventId = Guid.NewGuid(), EventKind = TicketEventKind.VcsOperationCompleted, Vcs = vcs with { OperationId = Guid.NewGuid() } });
+        Assert.Contains(Findings(), d => d.Code == "vcs-intent-pending");
+        Assert.Contains(Findings(), d => d.Code == "rollback-intent-pending");
+        Events.Append(start with { EventId = Guid.NewGuid(), EventKind = failed ? TicketEventKind.VcsOperationFailed : TicketEventKind.VcsOperationCompleted });
+        Events.Append(start with { EventId = Guid.NewGuid(), EventKind = failed ? TicketEventKind.RollbackFailed : TicketEventKind.RollbackCompleted, Delegation = delegation });
+        Assert.DoesNotContain(Findings(), d => d.Code is "vcs-intent-pending" or "rollback-intent-pending");
+    }
+    [Fact(DisplayName = "T-DOM09: stalled and manual operations appear in common diagnostics")]
+    public void StalledAndUnacknowledgedManualOperationsAreListed()
+    {
+        var ticket = Ticket();
+        Assert.DoesNotContain(Findings(), d => d.Code is "ticket-stalled" or "manual-unacknowledged");
+        Sql($"UPDATE tickets SET status='in_progress' WHERE ticket_id='{ticket.Id.Value}'");
+        var manual = new TicketEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id, TicketEventKind.StatusChanged, IsManual: true);
+        Events.Append(manual);
+        Assert.Contains(Findings(), d => d.Code == "ticket-stalled");
+        Assert.Contains(Findings(), d => d.Code == "manual-unacknowledged");
+        Doctor.AcknowledgeManualOp(manual.EventId, actor);
+        Sql($"UPDATE tickets SET status='accepted' WHERE ticket_id='{ticket.Id.Value}'");
+        Assert.DoesNotContain(Findings(), d => d.Code is "ticket-stalled" or "manual-unacknowledged");
+    }
+    [Fact(DisplayName = "T-DOM10: project-owned names detect contamination in code and design documents")]
+    public async Task ProjectConfigurationAndGenerationRemnantsAreReadOnly()
+    {
+        Directory.CreateDirectory(Path.Combine(root, "src")); Directory.CreateDirectory(Path.Combine(root, "docs"));
+        Directory.CreateDirectory(Path.Combine(root, ".mewmew"));
+        File.WriteAllText(Path.Combine(root, ".mewmew", "doctor.json"), """{"forbiddenNames":["FixtureConcept"],"scanRoots":["src","docs"]}""");
+        var code = Path.Combine(root, "src", "code.cs"); var doc = Path.Combine(root, "docs", "design.md");
+        File.WriteAllText(code, "generic code"); File.WriteAllText(doc, "generic design");
+        Assert.DoesNotContain(Findings(), d => d.Code is "project-name-contamination" or "context-generation-remnant");
+        File.WriteAllText(code, "generic\nFixtureConcept"); File.WriteAllText(doc, "FixtureConcept");
+        Assert.Equal(2, Findings().Count(d => d.Code == "project-name-contamination"));
+        Assert.Contains(Findings(), d => d.Code == "project-name-contamination" && d.Evidence!.Contains("line=2"));
+        await provider.GetRequiredService<ContextService>().RegenerateAsync();
+        var count = Directory.GetDirectories(Path.Combine(root, ".context-generations")).Length;
+        Assert.Equal(count - 1, Findings().Count(d => d.Code == "context-generation-remnant"));
+        Assert.Equal(count, Directory.GetDirectories(Path.Combine(root, ".context-generations")).Length);
+        File.WriteAllText(Path.Combine(root, ".mewmew", "doctor.json"), "invalid json");
+        Assert.Contains(Findings(), d => d.Code == "project-inspection-invalid");
+    }
+    [Fact]
+    public void KnownCurrentCliVersionDoesNotWarnButOldOrMalformedProbesDo()
+    {
+        var probe = JsonSerializer.Serialize(new { version = "1.2.3", probedAt = DateTimeOffset.UtcNow });
+        Sql($"INSERT INTO actors(actor_id,actor_kind,cli_kind,state,probe_snapshot_json,created_at,updated_at) VALUES('cli','cli','codex','active','{probe}','2026-01-01','2026-01-01')");
+        Assert.DoesNotContain(Findings(), d => d.Code == "cli-version-warning");
+        Sql("UPDATE actors SET probe_snapshot_json='{\"version\":\"1.2.3\",\"probedAt\":\"2000-01-01T00:00:00Z\"}' WHERE actor_id='cli'");
+        Assert.Contains(Findings(), d => d.Code == "cli-version-warning" && d.Severity == DiagnosticSeverity.Warning);
+        Sql("UPDATE actors SET probe_snapshot_json='[]' WHERE actor_id='cli'");
+        Assert.Contains(Findings(), d => d.Code == "cli-version-warning");
+    }
+}
