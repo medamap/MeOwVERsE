@@ -54,6 +54,15 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>Call only for the installed application's database, never for project databases.</summary>
+    public static IServiceCollection AddProjectRegistrySqlite(this IServiceCollection services, string connectionString)
+    {
+        services.AddTicketingSqlite(connectionString);
+        services.TryAddSingleton<IProjectStore, SqliteProjectStore>();
+        services.TryAddSingleton<ProjectService>();
+        return services;
+    }
+
     private sealed record ProjectDatabaseConfiguration(string ConnectionString);
 
     public static IServiceCollection AddTicketing(this IServiceCollection services, string prefix = "KKT-")

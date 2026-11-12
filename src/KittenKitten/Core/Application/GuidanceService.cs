@@ -130,6 +130,15 @@ public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tick
             template.Id, template.Version, template.Body), juncture.TicketId);
         tx.Commit(); return result;
     }
+    internal TicketEvent PresentProjectInitialization(string junctureId, string body, ActorId actor)
+    {
+        using var tx = transactions.Begin(); store.RequireActor(actor);
+        var template = Template(JunctureKind.ProjectStart);
+        var result = Record(actor, TicketEventKind.WizardPresented,
+            new(JunctureId: junctureId, Kind: JunctureKind.ProjectStart, TemplateId: template.Id,
+                TemplateVersion: template.Version, Body: template.Body + "\n" + body));
+        tx.Commit(); return result;
+    }
     public TicketEvent Complete(Guid presentationId, ActorId boss, string result, string decision)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(result); ArgumentException.ThrowIfNullOrWhiteSpace(decision);
