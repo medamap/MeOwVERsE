@@ -67,9 +67,9 @@ public sealed class SqlitePersistenceTests
         var before = file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key");
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, file.Scalar("SELECT group_concat(key || '=' || value,'|') FROM meta ORDER BY key"));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
-        Assert.Equal("actors,archives,events,force_authorizations,force_operations,generated_prompts,instruction_proposals,manual_operation_notes,memory_items,meta,reports,sessions,ticket_relations,tickets,verdicts,verifications",
+        Assert.Equal("actors,archives,events,force_authorizations,force_operations,generated_prompts,instruction_proposals,manual_operation_notes,memory_items,meta,reports,sessions,ticket_relations,tickets,vcs_authorizations,vcs_links,verdicts,verifications",
             file.Scalar("SELECT group_concat(name,',') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)"));
     }
 
@@ -258,7 +258,7 @@ public sealed class SqlitePersistenceTests
         var before = tables.Select(file.Dump).ToArray();
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, tables.Select(file.Dump));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2026-11-10T00:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0001'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
         Assert.Equal("50", file.Scalar("SELECT value FROM meta WHERE key='ticket_number:KKT-'"));
@@ -289,7 +289,7 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(schema, file.Dump("sqlite_master"));
         file.Execute("DROP TABLE actors");
         using var db = new SqliteTicketingDatabase(file.ConnectionString);
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2", file.Scalar("SELECT count(*) FROM actors"));
     }
 
@@ -312,7 +312,7 @@ public sealed class SqlitePersistenceTests
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(actors, file.Dump("actors"));
         Assert.Equal(tickets, file.Dump("tickets"));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("2026-11-10T01:00:00Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0002'"));
         Assert.EndsWith("Z", file.Scalar("SELECT value FROM meta WHERE key='migration:0003'"));
         Assert.Equal("1", file.Scalar("SELECT count(*) FROM sqlite_master WHERE name='sessions_external_session_id' AND sql LIKE '%UNIQUE%WHERE ended_at IS NULL%'"));
@@ -340,7 +340,7 @@ public sealed class SqlitePersistenceTests
         Assert.Equal(schema, file.Dump("sqlite_master"));
         file.Execute("DROP TABLE sessions");
         using var db = new SqliteTicketingDatabase(file.ConnectionString);
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(actors, file.Dump("actors"));
     }
 
@@ -368,7 +368,7 @@ public sealed class SqlitePersistenceTests
             DROP TABLE actors;
             ALTER TABLE actors_v8 RENAME TO actors;
             CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
-            DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; UPDATE meta SET value='8' WHERE key='schema_version';
+            DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; UPDATE meta SET value='8' WHERE key='schema_version';
             DELETE FROM meta WHERE key='migration:0009';
             UPDATE actors SET display_name='preserve me', cost_tier='local', max_concurrency=3 WHERE actor_id='gemini';
             INSERT INTO tickets(ticket_id,title,kind,status,created_at,updated_at)
@@ -394,7 +394,7 @@ public sealed class SqlitePersistenceTests
         }
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, tables.Select(file.Dump));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("0", file.Scalar("SELECT count(*) FROM pragma_foreign_key_check"));
         Assert.Equal("1", file.Scalar("SELECT count(*) FROM sqlite_master WHERE name='actors_single_boss'"));
         var migratedMetadata = file.Dump("meta");
@@ -411,7 +411,7 @@ public sealed class SqlitePersistenceTests
         using var file = new DatabaseFile();
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         file.Execute("""
-            DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items;
+            DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items;
             DELETE FROM meta WHERE key='migration:0010'; UPDATE meta SET value='9' WHERE key='schema_version';
             INSERT INTO tickets(ticket_id,title,kind,status,created_at,updated_at)
                 VALUES('KKT-0403','existing','implement','new','2026-11-13T00:00:00Z','2026-11-13T00:00:00Z');
@@ -431,7 +431,7 @@ public sealed class SqlitePersistenceTests
         }
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(before, tables.Select(file.Dump));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("0", file.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check"));
         // Exercise the MV4 vocabulary and the self FK that represents supersession.
         file.Execute("""
@@ -455,7 +455,7 @@ public sealed class SqlitePersistenceTests
         using var file = new DatabaseFile();
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         file.Execute("""
-            DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes;
+            DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes;
             DELETE FROM meta WHERE key='migration:0011'; UPDATE meta SET value='10' WHERE key='schema_version';
             INSERT INTO tickets(ticket_id,title,kind,status,created_at,updated_at)
                 VALUES('KKT-0405','existing','implement','new','2026-11-13','2026-11-13');
@@ -473,7 +473,7 @@ public sealed class SqlitePersistenceTests
         }
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(events, file.Dump("events")); Assert.Equal(actors, file.Dump("actors")); Assert.Equal(tickets, file.Dump("tickets"));
-        Assert.Equal("11", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("1", file.Scalar("SELECT COUNT(*) FROM manual_operation_notes WHERE event_id='manual' AND acknowledged_by IS NULL"));
         Assert.Throws<SqliteException>(() => file.Execute("PRAGMA foreign_keys=ON; UPDATE manual_operation_notes SET acknowledged_by='missing',acknowledged_at='2026-11-13'"));
         Assert.Throws<SqliteException>(() => file.Execute("UPDATE manual_operation_notes SET acknowledged_by='gemini'"));
@@ -481,6 +481,45 @@ public sealed class SqlitePersistenceTests
         var notes = file.Dump("manual_operation_notes"); var metadata = file.Dump("meta");
         using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
         Assert.Equal(notes, file.Dump("manual_operation_notes")); Assert.Equal(metadata, file.Dump("meta"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void V11VcsMigrationPreservesDataAndRollsBackAtomically(bool fail)
+    {
+        using var file = new DatabaseFile();
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        file.Execute("""
+            DROP TABLE vcs_authorizations; DROP TABLE vcs_links;
+            DELETE FROM meta WHERE key='migration:0012'; UPDATE meta SET value='11' WHERE key='schema_version';
+            INSERT INTO tickets(ticket_id,title,kind,status,created_at,updated_at)
+                VALUES('KKT-0501','existing','implement','accepted','2026-11-13','2026-11-13');
+            INSERT INTO events VALUES('existing','2026-11-13','gemini','KKT-0501','registered','{}',0,0);
+            """);
+        var tickets = file.Dump("tickets"); var actors = file.Dump("actors"); var events = file.Dump("events");
+        if (fail)
+        {
+            // Fail after vcs_links was created; neither DDL nor metadata may leak.
+            file.Execute("CREATE TABLE vcs_authorizations(existing TEXT)");
+            var meta = file.Dump("meta"); var schema = file.Dump("sqlite_master");
+            Assert.Throws<SqliteException>(() => new SqliteTicketingDatabase(file.ConnectionString));
+            Assert.Equal(meta, file.Dump("meta")); Assert.Equal(schema, file.Dump("sqlite_master"));
+            Assert.Equal(events, file.Dump("events"));
+            file.Execute("DROP TABLE vcs_authorizations");
+        }
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        Assert.Equal("12", file.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal(tickets, file.Dump("tickets")); Assert.Equal(actors, file.Dump("actors")); Assert.Equal(events, file.Dump("events"));
+        Assert.Equal("link_id,ticket_id,host_kind,branch_name,base_branch,pr_url,pr_state,merged_at",
+            file.Scalar("SELECT group_concat(name,',') FROM pragma_table_info('vcs_links')"));
+        file.Execute("INSERT INTO vcs_links VALUES('link','KKT-0501','gitlab','ticket/KKT-0501','milestone/DM5',NULL,NULL,NULL)");
+        Assert.Throws<SqliteException>(() => file.Execute("INSERT INTO vcs_links VALUES('bad','KKT-0501','other','b','main',NULL,NULL,NULL)"));
+        Assert.Throws<SqliteException>(() => file.Execute("PRAGMA foreign_keys=ON; INSERT INTO vcs_links VALUES('bad','KKT-9999','github','b','main',NULL,NULL,NULL)"));
+        Assert.Equal("0", file.Scalar("SELECT count(*) FROM pragma_foreign_key_check"));
+        var links = file.Dump("vcs_links"); var metadata = file.Dump("meta");
+        using (var db = new SqliteTicketingDatabase(file.ConnectionString)) { }
+        Assert.Equal(links, file.Dump("vcs_links")); Assert.Equal(metadata, file.Dump("meta"));
     }
 
     // Frozen KKT-0201 v2 migration, applied to the frozen v1 schema below.
