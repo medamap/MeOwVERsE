@@ -3,6 +3,15 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Common/MeOwVERsE.Common.csproj" />
+    <ProjectReference Include="../Common/MeOwVERsE.Nyajesty.Common.csproj" />
+    <ProjectReference Include="../../KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
+    <ProjectReference Include="../../KittenKitten/Judgment/MeOwVERsE.KittenKitten.Judgment.csproj" />
+    <ProjectReference Include="../../KittenKitten/Verification/MeOwVERsE.KittenKitten.Verification.csproj" />
+    <ProjectReference Include="../../KittenKitten/Archive/MeOwVERsE.KittenKitten.Archive.csproj" />
+    <ProjectReference Include="../../KittenKitten/AgentDispatch/MeOwVERsE.KittenKitten.AgentDispatch.csproj" />
+  </ItemGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
 </Project>

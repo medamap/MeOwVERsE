@@ -144,16 +144,16 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
 
     /// <summary>Enlists a related persistence write in the same status/event transaction.</summary>
     public TicketingResult<Ticket> TransitionWithPersistence(TicketId id, TicketStatus to, ActorId actor,
-        Action persistenceChange, string? reason = null, string? sessionRef = null) =>
-        ChangeStatus(id, to, actor, reason, false, sessionRef, null, null, false, persistenceChange);
+        Action persistenceChange, string? reason = null, string? sessionRef = null, bool isManual = false) =>
+        ChangeStatus(id, to, actor, reason, isManual, sessionRef, null, null, false, persistenceChange);
 
     public TicketingResult<Ticket> ForceTransition(TicketId id, TicketStatus to, ActorId actor,
         string? authorizationRef, ActorId? approvedBy, string? reason, bool isManual = false) =>
         ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, approvedBy, true);
 
     public TicketingResult<Ticket> ForceWithAuthorization(TicketId id, TicketStatus to, ActorId actor,
-        string authorizationRef, string reason) =>
-        ChangeStatus(id, to, actor, reason, false, null, authorizationRef, null, true, requireGrant: true);
+        string authorizationRef, string reason, bool isManual = false) =>
+        ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, null, true, requireGrant: true);
 
     public TicketingResult<Ticket> Ready(TicketId id, ActorId actor) =>
         ChangeStatus(id, TicketStatus.Ready, actor, null, false, null, null, null, false, requireNew: true);
