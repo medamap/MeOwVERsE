@@ -57,7 +57,8 @@ public static class Program
             Environment.ExitCode = 0;
             var remaining = new List<string>();
             string? db = Environment.GetEnvironmentVariable("MEOWVERSE_DB"), actorName = null;
-            string workspace = Environment.CurrentDirectory, mewMew = ".mewmew";
+            string? workspace = Environment.GetEnvironmentVariable("MEOWVERSE_WORKSPACE");
+            string? mewMew = Environment.GetEnvironmentVariable("MEOWVERSE_MEW_MEW");
             string? registryDb = Environment.GetEnvironmentVariable("MEOWVERSE_REGISTRY_DB");
             string prefix = "KKT-";
             string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
@@ -113,12 +114,26 @@ public static class Program
                 {
                     var selected = registry.List().SingleOrDefault(p => p.ProjectId == registry.SelectedId)
                         ?? throw new InvalidOperationException("Select a project with project switch first, or pass --db.");
-                    db = selected.DatastorePath; workspace = selected.LocalPath; mewMew = "MewMew";
+                    db = selected.DatastorePath;
+                    workspace ??= selected.LocalPath;
+                    mewMew ??= Path.Combine(selected.LocalPath, "MewMew");
                     prefix = registry.Get(selected.ProjectId)!.Plan.TicketPrefix;
                 }
             }
             if (!help)
             {
+                // Explicit options/environment and the installation registry take precedence.
+                // Discovery fills each missing path independently, starting at cwd.
+                if (db is null || workspace is null || mewMew is null)
+                {
+                    var root = FindProjectRoot(Environment.CurrentDirectory);
+                    if (root is not null)
+                    {
+                        db ??= Path.Combine(root, ".mewmew", "project.db");
+                        workspace ??= root;
+                        mewMew ??= Path.Combine(root, "MewMew");
+                    }
+                }
                 ArgumentException.ThrowIfNullOrWhiteSpace(db, "--db or MEOWVERSE_DB");
                 ArgumentException.ThrowIfNullOrWhiteSpace(actorName, "--actor");
             }
@@ -127,8 +142,8 @@ public static class Program
             services.AddTicketingSqlite(connection, prefix).AddRegistrySqlite(connection)
                 .AddVerificationSqlite(connection).AddJudgmentSqlite(connection)
                 .AddVcsSqlite(connection, new(gitCli, githubCli, gitlabCli));
-            workspace = Path.GetFullPath(workspace);
-            mewMew = Path.GetFullPath(mewMew, workspace);
+            workspace = Path.GetFullPath(workspace ?? Environment.CurrentDirectory);
+            mewMew = Path.GetFullPath(mewMew ?? ".mewmew", workspace);
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
@@ -318,7 +333,7 @@ public static class Program
             if (helpMessages.Count > 0)
             {
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
-                    "Global options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject: project init --plan <json> | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. Project commands use the installation DB (--registry-db or --db).\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Global options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Explicit paths and the installation registry take precedence.\nProject: project init --plan <json> | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. Project commands use the installation DB (--registry-db or --db).\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             return Environment.ExitCode;
@@ -335,6 +350,13 @@ public static class Program
             ConsoleApp.LogError = oldError;
             Environment.ExitCode = oldExitCode;
         }
+    }
+
+    private static string? FindProjectRoot(string currentDirectory)
+    {
+        for (var directory = new DirectoryInfo(currentDirectory); directory is not null; directory = directory.Parent)
+            if (Directory.Exists(Path.Combine(directory.FullName, ".mewmew"))) return directory.FullName;
+        return null;
     }
 
     private static T Parse<T>(string name) where T : struct, Enum
