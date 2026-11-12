@@ -1,4 +1,6 @@
 using System.Text.Json;
+using MeOwVERsE.Cli.Infrastructure;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 using MeOwVERsE.KittenKitten.Vcs.Application;
 using MeOwVERsE.KittenKitten.Vcs.Domain;
 using MeOwVERsE.KittenKitten.Vcs.Infrastructure;
@@ -56,12 +58,14 @@ public static class Program
             var remaining = new List<string>();
             string? db = Environment.GetEnvironmentVariable("MEOWVERSE_DB"), actorName = null;
             string workspace = Environment.CurrentDirectory, mewMew = ".mewmew";
+            string? registryDb = Environment.GetEnvironmentVariable("MEOWVERSE_REGISTRY_DB");
+            string prefix = "KKT-";
             string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
             string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
+                if (args[i] is "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
@@ -70,6 +74,7 @@ public static class Program
                         case "--git-cli": gitCli = args[i]; break;
                         case "--github-cli": githubCli = args[i]; break;
                         case "--gitlab-cli": gitlabCli = args[i]; break;
+                        case "--registry-db": registryDb = args[i]; break;
                         case "--db": db = args[i]; break;
                         case "--actor": actorName = args[i]; break;
                         case "--workspace": workspace = args[i]; break;
@@ -81,7 +86,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["milestone", "wizard", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["project", "milestone", "wizard", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -96,6 +101,22 @@ public static class Program
             }
             // Help is available before project/actor setup.
             var help = remaining.Count == 0 || remaining.Any(a => a is "--help" or "-h");
+            var projectCommand = remaining.FirstOrDefault() == "project";
+            if (!help && registryDb is not null)
+            {
+                var registryServices = new ServiceCollection();
+                registryServices.AddProjectRegistrySqlite(new SqliteConnectionStringBuilder { DataSource = registryDb }.ToString());
+                await using var installation = registryServices.BuildServiceProvider();
+                var registry = installation.GetRequiredService<IProjectStore>();
+                if (projectCommand) db = registryDb;
+                else if (db is null)
+                {
+                    var selected = registry.List().SingleOrDefault(p => p.ProjectId == registry.SelectedId)
+                        ?? throw new InvalidOperationException("Select a project with project switch first, or pass --db.");
+                    db = selected.DatastorePath; workspace = selected.LocalPath; mewMew = "MewMew";
+                    prefix = registry.Get(selected.ProjectId)!.Plan.TicketPrefix;
+                }
+            }
             if (!help)
             {
                 ArgumentException.ThrowIfNullOrWhiteSpace(db, "--db or MEOWVERSE_DB");
@@ -103,7 +124,7 @@ public static class Program
             }
             var connection = new SqliteConnectionStringBuilder { DataSource = help ? ":memory:" : db! }.ToString();
             var services = new ServiceCollection();
-            services.AddTicketingSqlite(connection).AddRegistrySqlite(connection)
+            services.AddTicketingSqlite(connection, prefix).AddRegistrySqlite(connection)
                 .AddVerificationSqlite(connection).AddJudgmentSqlite(connection)
                 .AddVcsSqlite(connection, new(gitCli, githubCli, gitlabCli));
             workspace = Path.GetFullPath(workspace);
@@ -112,13 +133,19 @@ public static class Program
                 .AddArchiveSqlite(connection, mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
             services.AddContextFiles(connection, workspace, mewMew);
+            if (projectCommand || help)
+            {
+                services.AddProjectRegistrySqlite(connection);
+                services.AddSingleton<IProjectWorkspace, ProjectWorkspace>();
+            }
             services.AddSingleton<WorkflowCommands>();
             services.AddSingleton<TicketCommandService>();
+            services.AddSingleton(new TicketingOptions(prefix));
             await using var provider = services.BuildServiceProvider();
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
             var ticketing = provider.GetRequiredService<TicketingService>();
-            if (!help && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
+            if (!help && !projectCommand && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
             {
                 var hub = new CentralHub();
                 foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
@@ -134,6 +161,31 @@ public static class Program
             var app = ConsoleApp.Create();
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
+            if (projectCommand || help)
+            {
+                var projects = provider.GetRequiredService<ProjectService>();
+                async Task<object> Advance(string id)
+                {
+                    var run = await projects.ResumeAsync(id, actor);
+                    return new { initialization = run, presentation = run.Step == ProjectInitStep.Complete ? null : projects.Present(run.Id, actor) };
+                }
+                app.Add("project init", async (string? plan = null, string? resume = null) =>
+                {
+                    if ((plan is null) == (resume is null)) throw new ArgumentException("Supply exactly one of --plan or --resume.");
+                    if (resume is not null) { Emit(await Advance(resume)); return; }
+                    var definition = JsonSerializer.Deserialize<ProjectPlan>(File.ReadAllText(plan!), Json)
+                        ?? throw new ArgumentException("Project plan must be an object.");
+                    var run = projects.Start(definition, actor);
+                    Emit(new { initialization = run, presentation = projects.Present(run.Id, actor) });
+                });
+                app.Add("project resume", async ([Argument] string id) => Emit(await Advance(id)));
+                app.Add("project show", ([Argument] string id) => Emit(projects.Get(id)));
+                app.Add("project present", ([Argument] string id) => Emit(projects.Present(id, actor)));
+                app.Add("project approve", ([Argument] string presentation, string result, string decision) =>
+                    Emit(guidance.Complete(Guid.Parse(presentation), actor, result, decision)));
+                app.Add("project list", () => Emit(new { projects = projects.List(), selected = projects.Selected?.ProjectId }));
+                app.Add("project switch", ([Argument] string id) => Emit(projects.Switch(id, actor)));
+            }
             app.Add("milestone strategy", (string main = "main", string develop = "develop", string milestonePattern = "milestone/<id>", string ticketPattern = "ticket/<ticket-id>") =>
                 Emit(guidance.DefineStrategy(new(main, develop, milestonePattern, ticketPattern), actor)));
             app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Create(id, name, workspace, actor)));
@@ -266,7 +318,7 @@ public static class Program
             if (helpMessages.Count > 0)
             {
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
-                    "Global options: --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Global options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (default cwd), --mew-mew <dir> (default .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject: project init --plan <json> | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. Project commands use the installation DB (--registry-db or --db).\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             return Environment.ExitCode;

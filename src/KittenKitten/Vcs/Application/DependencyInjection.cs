@@ -1,4 +1,5 @@
 using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Vcs.Domain;
 using MeOwVERsE.KittenKitten.Vcs.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(new VcsCliOptions());
         services.TryAddSingleton<IVcsAdapter, CliVcsAdapter>();
+        services.TryAddSingleton<IProjectVcsAdapter, CliVcsAdapter>();
         services.TryAddSingleton<VcsService>();
         return services;
     }
