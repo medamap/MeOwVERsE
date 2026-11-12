@@ -1,4 +1,6 @@
 using System.Text.Json;
+using MeOwVERsE.Nyajesty.Consultation.Application;
+using MeOwVERsE.Nyajesty.Common.Domain;
 using MeOwVERsE.Cli;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
@@ -72,6 +74,38 @@ public sealed class TicketCliTests : IDisposable
         var path = Path.Combine(directory, Guid.NewGuid() + ".json");
         File.WriteAllText(path, json);
         return path;
+    }
+
+    [Fact]
+    public void DoctorCliSharesFindingsAndDoesNotMigrateRegenerateOrReconcile()
+    {
+        var context = Path.Combine(directory, "ContextFiles");
+        var mew = Path.Combine(directory, "MewMew"); Directory.CreateDirectory(mew);
+        File.WriteAllText(Path.Combine(mew, "orphan.zip"), "orphan");
+        var services = new ServiceCollection();
+        services.AddNyajestyPanels(connection, directory, mew);
+        using var panels = services.BuildServiceProvider();
+        var api = panels.GetRequiredService<INyajestyPanelApi>();
+        var expected = api.Read("doctor").Sections.Single(s => s.Title.StartsWith("診断結果")).Content;
+        using (var c = new SqliteConnection(connection))
+        {
+            c.Open(); using var command = c.CreateCommand();
+            // This would be migrated by ordinary startup. doctor must leave it alone.
+            command.CommandText = "UPDATE meta SET value='13' WHERE key='schema_version'"; command.ExecuteNonQuery();
+        }
+        var before = File.ReadAllBytes(db);
+        var findings = Ok("--workspace", directory, "--mew-mew", mew, "doctor");
+        Assert.Contains(findings.EnumerateArray(), d => d.GetProperty("code").GetString() == "orphan-zip" &&
+            d.GetProperty("severity").GetString() == "error" && !string.IsNullOrWhiteSpace(d.GetProperty("evidence").GetString()));
+        Assert.Equal(6, findings.EnumerateArray().Count(d => d.GetProperty("code").GetString() == "context-missing"));
+        using var panelJson = JsonDocument.Parse(expected);
+        string[] Values(JsonElement d, bool cli) => new[] { "Code", "Subject", "Message", "Severity", "Evidence" }
+            .Select(key => key == "Severity" ? d.GetProperty(cli ? "severity" : key).GetString()!.ToLowerInvariant() :
+                d.GetProperty(cli ? key.ToLowerInvariant() : key).GetString()!).ToArray();
+        Assert.Equal(panelJson.RootElement.EnumerateArray().Select(d => string.Join("|", Values(d, false))),
+            findings.EnumerateArray().Select(d => string.Join("|", Values(d, true))));
+        Assert.Equal(before, File.ReadAllBytes(db));
+        Assert.False(Directory.Exists(context));
     }
 
     [Fact(DisplayName = "T-E2E01: CLI batch → ready → hold/unhold → cancel, list/show JSON")]
