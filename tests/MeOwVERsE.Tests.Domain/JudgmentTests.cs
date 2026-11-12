@@ -203,7 +203,7 @@ public sealed class JudgmentTests : IDisposable
     public void V4UpgradePreservesDataAndMigrationFailureRollsBackAndRetries(bool fail)
     {
         using (var p = Provider()) { _ = Ticket(p); }
-        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
+        Execute("DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
         var tickets = Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -220,7 +220,7 @@ public sealed class JudgmentTests : IDisposable
             _ = p.GetRequiredService<IVerdictLedger>().GetAll();
             Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         }
-        Assert.Equal("8", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("9", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(tickets, Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
         Assert.Equal("3", Scalar("SELECT count(*) FROM pragma_foreign_key_list('verdicts')"));
@@ -256,7 +256,7 @@ public sealed class JudgmentTests : IDisposable
             DROP TABLE verdicts_source;
             CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
             CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
-            DELETE FROM meta WHERE key='migration:0008';
+            DELETE FROM meta WHERE key IN ('migration:0008','migration:0009');
             UPDATE meta SET value='7' WHERE key='schema_version';
             COMMIT;
             """);
@@ -265,7 +265,7 @@ public sealed class JudgmentTests : IDisposable
         Assert.Equal(hashes, ledger.GetByTicket(id).Select(v => v.EntryHash));
         Record(upgraded, Create(id, VerdictDecision.Fail));
         Assert.True(upgraded.GetRequiredService<JudgmentService>().VerifyChain(id).IsValid);
-        Assert.Equal("8", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("9", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
     }
 
     [Fact]

@@ -67,6 +67,16 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
 
     private void Migrate()
     {
+        // SQLite parent-table rebuilds require FK enforcement off BEFORE BEGIN.
+        // This connection is private during construction. Validate the complete
+        // migrated graph before commit, and restore enforcement even on failure.
+        Execute("PRAGMA foreign_keys = OFF");
+        try { ApplyMigrations(); }
+        finally { Execute("PRAGMA foreign_keys = ON"); }
+    }
+
+    private void ApplyMigrations()
+    {
         using var scope = Begin();
         Execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)");
         using var versionCommand = Command("SELECT value FROM meta WHERE key = 'schema_version'");
@@ -81,6 +91,9 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             Execute("INSERT INTO meta(key,value) VALUES('schema_version',$version) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 ("$version", next.ToString(CultureInfo.InvariantCulture)));
         }
+        using (var check = Command("PRAGMA foreign_key_check"))
+        using (var reader = check.ExecuteReader())
+            if (reader.Read()) throw new InvalidOperationException("Migration would leave invalid foreign keys.");
         scope.Commit();
     }
 
@@ -206,6 +219,24 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         ALTER TABLE verdicts_v8 RENAME TO verdicts;
         CREATE UNIQUE INDEX verdicts_entry_hash ON verdicts(entry_hash);
         CREATE INDEX verdicts_ticket_id ON verdicts(ticket_id);
+        """,
+        """
+        -- Preserve references from sessions/reports/verdicts while widening the CHECK.
+        CREATE TABLE actors_v9 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v9 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v9 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

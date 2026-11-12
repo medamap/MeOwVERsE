@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "kind": "auth",
+      "codes": [],
+      "requiresCode": false,
+      "statusMin": null,
+      "statusMax": null,
+      "statuses": [
+        401,
+        403
+      ]
+    },
+    {
+      "kind": "quota",
+      "codes": [],
+      "requiresCode": false,
+      "statusMin": null,
+      "statusMax": null,
+      "statuses": [
+        429
+      ]
+    },
+    {
+      "kind": "network",
+      "codes": [],
+      "requiresCode": false,
+      "statusMin": 500,
+      "statusMax": 599,
+      "statuses": []
+    },
+    {
+      "kind": "context",
+      "codes": [
+        "context_length_exceeded",
+        "context_window_exceeded"
+      ],
+      "requiresCode": true,
+      "statusMin": null,
+      "statusMax": null,
+      "statuses": [
+        400
+      ]
+    },
+    {
+      "kind": "model_unavailable",
+      "codes": [
+        "model_not_found",
+        "model_unavailable",
+        "unknown_model"
+      ],
+      "requiresCode": true,
+      "statusMin": null,
+      "statusMax": null,
+      "statuses": []
+    }
+  ]
+}
