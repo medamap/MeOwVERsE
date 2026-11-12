@@ -196,6 +196,7 @@ public interface IForceAuthorizationStore
 {
     void Add(ForceAuthorization authorization);
     ForceAuthorization? GetAvailable(string id);
+    IReadOnlyList<ForceAuthorization> ListAvailable() => [];
 }
 
 // Shared event evidence: UUID event IDs are identifiers; sequence determines freshness.

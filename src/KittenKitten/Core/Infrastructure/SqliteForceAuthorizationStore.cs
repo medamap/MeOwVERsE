@@ -15,6 +15,16 @@ public sealed class SqliteForceAuthorizationStore(SqliteTicketingDatabase databa
         return true;
     });
 
+    public IReadOnlyList<ForceAuthorization> ListAvailable() => database.Run(() =>
+    {
+        using var command = database.Command("SELECT authorization_id FROM force_authorizations ORDER BY granted_at");
+        using var reader = command.ExecuteReader();
+        var ids = new List<string>();
+        while (reader.Read()) ids.Add(reader.GetString(0));
+        reader.Close();
+        return (IReadOnlyList<ForceAuthorization>)ids.Select(GetAvailable).OfType<ForceAuthorization>().ToArray();
+    });
+
     public ForceAuthorization? GetAvailable(string id) => database.Run(() =>
     {
         using var command = database.Command("""

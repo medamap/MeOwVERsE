@@ -74,7 +74,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -185,10 +185,12 @@ public static class Program
             });
             app.Add("hold", ([Argument] string id, string reason) => EmitTicket(Value(ticketing.Transition(new(id), TicketStatus.OnHold, actor, reason))));
             app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Unhold(new(id), actor, "Unhold"))));
+            app.Add("transition", ([Argument] string id, string to, string reason, string? session = null) =>
+                EmitTicket(commands.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
             app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Cancel(new(id), actor, reason)));
             app.Add("force-grant", (string reason) => Emit(commands.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
-                EmitTicket(Value(ticketing.ForceWithAuthorization(new(id), Parse<TicketStatus>(to), actor, auth, reason))));
+                EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason)));
             var workflow = provider.GetRequiredService<WorkflowCommands>();
             app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null) =>
                 Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));

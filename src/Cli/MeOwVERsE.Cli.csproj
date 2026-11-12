@@ -19,4 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="../Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Common/MeOwVERsE.Nyajesty.Common.csproj" />
+  </ItemGroup>
 </Project>

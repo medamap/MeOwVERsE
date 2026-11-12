@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MeOwVERsE.Nyajesty.Common.Application;
 using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.Common.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Application;
@@ -97,11 +98,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
 
     public RecordedVerdict Accept(TicketId id, ActorId actor, string reason, string session)
     {
-        registry.RequireBoss(actor);
-        if (verdicts.GetByTicket(id).LastOrDefault() is not { Stage: VerdictStage.FinalAudit, Decision: VerdictDecision.Accept })
-            throw new InvalidOperationException("Boss acceptance requires a final audit acceptance.");
-        return judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, VerdictDecision.Accept,
-            null, reason, actor, "human", session, clock.UtcNow), finalizeAcceptance: true);
+        return new BossAcceptanceService(registry, judgment, verdicts, clock).Accept(id, actor, reason, session);
     }
 
     public ArchiveRecord Archive(TicketId id, string action, string[] files)
