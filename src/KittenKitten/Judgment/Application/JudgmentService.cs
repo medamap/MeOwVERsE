@@ -65,7 +65,7 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
         };
         RecordedVerdict? recorded = null;
         var changed = ticketing.TransitionWithPersistence(verdict.TicketId, target, verdict.JudgeActorId,
-            () => { Validate(); recorded = Append(verdict); }, verdict.Reason, verdict.SessionRef);
+            () => { Validate(); recorded = Append(verdict); }, verdict.Reason, verdict.SessionRef, isManual: finalizeAcceptance);
         if (!changed.Success) throw new InvalidOperationException(changed.Error);
         return recorded!;
     }

@@ -1,4 +1,7 @@
 using System.Text.Json;
+using MeOwVERsE.Nyajesty.Consultation.Application;
+using MeOwVERsE.Common.Application;
+using MeOwVERsE.Common.Domain;
 using MeOwVERsE.Cli.Application;
 using MeOwVERsE.KittenKitten.AgentDispatch.Application;
 using MeOwVERsE.KittenKitten.Archive.Application;
@@ -71,7 +74,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "version", "--help", "-h"];
+            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -100,12 +103,19 @@ public static class Program
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
+            services.AddContextFiles(connection, workspace, mewMew);
             services.AddSingleton<WorkflowCommands>();
             services.AddSingleton<TicketCommandService>();
             await using var provider = services.BuildServiceProvider();
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
             var ticketing = provider.GetRequiredService<TicketingService>();
+            if (!help && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
+            {
+                var hub = new CentralHub();
+                foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
+                await hub.InitializeAsync();
+            }
             var repository = provider.GetRequiredService<ITicketRepository>();
             Ticket Required(string id) => repository.Get(new(id)) ?? throw new ArgumentException("Ticket not found.");
             void EmitTicket(Ticket ticket)
@@ -114,6 +124,14 @@ public static class Program
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
             var app = ConsoleApp.Create();
+            app.Add("context", async () => Emit(await provider.GetRequiredService<ContextService>().RegenerateAsync()));
+            app.Add("handoff", async ([Argument] string id, string output) =>
+                Emit(await provider.GetRequiredService<HandoffService>().GenerateAsync(Required(id).Id, actor,
+                    Path.GetFullPath(output, workspace))));
+            app.Add("handoff-confirm", ([Argument] string directory, string session, string summary) =>
+                Emit(provider.GetRequiredService<HandoffService>().Confirm(Path.GetFullPath(directory, workspace), actor, session, summary)));
+            app.Add("handoff-status", ([Argument] string directory, string session) =>
+                Emit(provider.GetRequiredService<HandoffService>().GetStatus(Path.GetFullPath(directory, workspace), actor, session)));
             app.Add("register", (string title, string kind = "implement", string? instruction = null,
                 string? assignee = null, string? milestone = null, string[]? blocks = null,
                 string[]? requiresInfo = null, string[]? relates = null) =>
@@ -167,10 +185,12 @@ public static class Program
             });
             app.Add("hold", ([Argument] string id, string reason) => EmitTicket(Value(ticketing.Transition(new(id), TicketStatus.OnHold, actor, reason))));
             app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Unhold(new(id), actor, "Unhold"))));
+            app.Add("transition", ([Argument] string id, string to, string reason, string? session = null) =>
+                EmitTicket(commands.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
             app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Cancel(new(id), actor, reason)));
             app.Add("force-grant", (string reason) => Emit(commands.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
-                EmitTicket(Value(ticketing.ForceWithAuthorization(new(id), Parse<TicketStatus>(to), actor, auth, reason))));
+                EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason)));
             var workflow = provider.GetRequiredService<WorkflowCommands>();
             app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null) =>
                 Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));

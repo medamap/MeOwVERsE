@@ -5,4 +5,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
+    <ProjectReference Include="../../KittenKitten/Judgment/MeOwVERsE.KittenKitten.Judgment.csproj" />
+  </ItemGroup>
 </Project>

@@ -55,6 +55,11 @@ public sealed class ArchitectureTests(ITestOutputHelper output)
         (origin, target) => LayerOwner(origin, "Presentation") is { } owner &&
             LayerOwner(target, "Infrastructure") == owner);
 
+    [Fact(DisplayName = "Nyajesty Presentation uses API clients, never KittenKitten internals")]
+    public void NyajestyPresentationDoesNotDependOnKittenKitten() => AssertNoDependencies("NYAJESTY-PRESENTATION",
+        (origin, target) => InNamespace(origin, "MeOwVERsE.Nyajesty") && LayerOwner(origin, "Presentation") is not null &&
+            InNamespace(target, "MeOwVERsE.KittenKitten"));
+
     [Fact(DisplayName = "ARCH-05: Loaded architecture is complete and contains every anchor")]
     public void ARCH_05_LoadedArchitectureIsComplete()
     {
@@ -66,7 +71,7 @@ public sealed class ArchitectureTests(ITestOutputHelper output)
             output.WriteLine($"Dependency without namespace: {target.FullName}");
         var loadedNames = Architecture.Types.Select(type => type.FullName).ToHashSet(StringComparer.Ordinal);
         Type[] anchors = [typeof(MvMessage), typeof(CentralHub), typeof(ResponsibilityGateway),
-            typeof(IServiceNode), typeof(IDeadLetterSink)];
+            typeof(IServiceNode), typeof(IDeadLetterSink), typeof(MeOwVERsE.Nyajesty.Board.Presentation.NyajestyWeb)];
         foreach (var anchor in anchors)
             Assert.True(loadedNames.Contains(anchor.FullName!), $"ARCH-05: missing anchor {anchor.FullName}");
 

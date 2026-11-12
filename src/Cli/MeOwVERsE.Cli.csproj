@@ -16,4 +16,10 @@
   <ItemGroup>
     <Content Include="../../tools/fake-cli/fake-cli.sh" Link="fake-cli/fake-cli.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Common/MeOwVERsE.Nyajesty.Common.csproj" />
+  </ItemGroup>
 </Project>

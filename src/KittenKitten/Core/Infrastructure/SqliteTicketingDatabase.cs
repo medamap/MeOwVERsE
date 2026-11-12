@@ -1,4 +1,6 @@
 using System.Globalization;
+using MessagePipe;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
 using Microsoft.Data.Sqlite;
 
@@ -11,9 +13,14 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
     private readonly SqliteConnection connection;
     private SqliteTransaction? transaction;
     private bool disposed;
+    private bool eventsChanged;
+    private readonly IPublisher<ProjectEventsChanged>? changes;
 
-    public SqliteTicketingDatabase(string connectionString)
+    internal void MarkEventsChanged() => eventsChanged = true;
+
+    public SqliteTicketingDatabase(string connectionString, IPublisher<ProjectEventsChanged>? changes = null)
     {
+        this.changes = changes;
         var builder = new SqliteConnectionStringBuilder(connectionString) { ForeignKeys = true };
         connection = new SqliteConnection(builder.ToString());
         try
@@ -237,6 +244,39 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         DROP TABLE actors;
         ALTER TABLE actors_v9 RENAME TO actors;
         CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        CREATE TABLE memory_items (
+            item_id TEXT PRIMARY KEY NOT NULL,
+            importance TEXT NOT NULL CHECK(importance IN ('critical','high','normal','low')),
+            kind TEXT NOT NULL CHECK(kind IN ('decision','fact','summary','note')),
+            body TEXT NOT NULL CHECK(length(trim(body)) > 0), source_ref TEXT, created_at TEXT NOT NULL,
+            superseded_by TEXT REFERENCES memory_items(item_id), CHECK(superseded_by IS NULL OR superseded_by <> item_id));
+        CREATE TABLE instruction_proposals (
+            proposal_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            draft TEXT NOT NULL CHECK(length(trim(draft)) > 0), proposed_by TEXT NOT NULL REFERENCES actors(actor_id),
+            proposed_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','registered','rejected')),
+            confirmed_at TEXT, resolved_by TEXT REFERENCES actors(actor_id), instruction_ref TEXT,
+            CHECK((state='registered' AND confirmed_at IS NOT NULL AND instruction_ref IS NOT NULL AND resolved_by IS NOT NULL)
+                OR (state <> 'registered' AND confirmed_at IS NULL AND instruction_ref IS NULL)));
+        CREATE TABLE generated_prompts (
+            prompt_id TEXT PRIMARY KEY NOT NULL, proposal_id TEXT NOT NULL REFERENCES instruction_proposals(proposal_id),
+            generated_by TEXT NOT NULL REFERENCES actors(actor_id), generated_at TEXT NOT NULL,
+            confirmed_at TEXT NOT NULL, instruction_ref TEXT NOT NULL, context_stamp_json TEXT NOT NULL, body TEXT NOT NULL);
+        """,
+        """
+        CREATE TABLE manual_operation_notes (
+            note_id TEXT PRIMARY KEY NOT NULL,
+            event_id TEXT NOT NULL UNIQUE REFERENCES events(event_id),
+            acknowledged_by TEXT REFERENCES actors(actor_id), acknowledged_at TEXT,
+            CHECK((acknowledged_by IS NULL AND acknowledged_at IS NULL) OR
+                  (acknowledged_by IS NOT NULL AND acknowledged_at IS NOT NULL)));
+        INSERT INTO manual_operation_notes(note_id,event_id)
+            SELECT event_id,event_id FROM events WHERE is_manual=1;
+        CREATE TRIGGER manual_operation_note_after_event AFTER INSERT ON events WHEN NEW.is_manual=1
+        BEGIN
+            INSERT INTO manual_operation_notes(note_id,event_id) VALUES(NEW.event_id,NEW.event_id);
+        END;
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
@@ -254,20 +294,27 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         private void Finish(bool commit)
         {
             if (finished) return;
+            var notify = false;
             try
             {
-                if (commit) database.transaction!.Commit();
+                if (commit)
+                {
+                    database.transaction!.Commit();
+                    notify = database.eventsChanged;
+                }
             }
             finally
             {
                 try { database.transaction!.Dispose(); }
                 finally
                 {
+                    database.eventsChanged = false;
                     database.transaction = null;
                     finished = true;
                     Monitor.Exit(database.gate);
                 }
             }
+            if (notify) database.changes?.Publish(new ProjectEventsChanged());
         }
     }
 

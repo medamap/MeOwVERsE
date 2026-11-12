@@ -83,4 +83,12 @@ public interface IVerdictLedger
     IReadOnlyList<Verdict> GetByTicket(TicketId ticketId);
     IReadOnlyList<Verdict> GetAll();
     string GetLatestHash(TicketId ticketId);
+    int GetRejectCount(TicketId ticketId)
+    {
+        var history = GetByTicket(ticketId);
+        var last = history.LastOrDefault();
+        return last?.Decision == VerdictDecision.Reject
+            ? history.Reverse().TakeWhile(v => v.Decision == VerdictDecision.Reject && v.ReasonCode == last.ReasonCode).Count()
+            : 0;
+    }
 }

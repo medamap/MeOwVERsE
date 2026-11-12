@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddProjectDatabaseSqlite(connectionString);
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());
         services.Replace(ServiceDescriptor.Singleton<ITicketEventStore, SqliteTicketEventStore>());
+        services.Replace(ServiceDescriptor.Singleton<IManualOperationStore, SqliteManualOperationStore>());
         services.Replace(ServiceDescriptor.Singleton<ITicketNumberIssuer, SqliteTicketNumberIssuer>());
         services.Replace(ServiceDescriptor.Singleton<IForceOperationStore, SqliteForceOperationStore>());
         services.Replace(ServiceDescriptor.Singleton<IForceAuthorizationStore, SqliteForceAuthorizationStore>());
@@ -46,7 +47,8 @@ public static class DependencyInjection
             .EquivalentTo(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(canonical)))
             throw new InvalidOperationException("Ticketing and Registry must share the same project database connection string.");
         services.TryAddSingleton(new ProjectDatabaseConfiguration(canonical));
-        services.TryAddSingleton(_ => new SqliteTicketingDatabase(canonical));
+        services.AddMessagePipe();
+        services.TryAddSingleton(p => new SqliteTicketingDatabase(canonical, p.GetRequiredService<IPublisher<ProjectEventsChanged>>()));
         return services;
     }
 

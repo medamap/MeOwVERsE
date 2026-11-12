@@ -27,7 +27,20 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
     public Ticket Cancel(TicketId id, ActorId actor, string reason)
     {
         registry.RequireBoss(actor);
-        return Value(ticketing.Transition(id, TicketStatus.Cancelled, actor, reason));
+        return Value(ticketing.Transition(id, TicketStatus.Cancelled, actor, reason, isManual: true));
+    }
+
+    public Ticket Transition(TicketId id, TicketStatus to, ActorId actor, string reason, string? sessionRef = null)
+    {
+        registry.RequireBoss(actor);
+        if (to == TicketStatus.Accepted) throw new InvalidOperationException("Use final acceptance.");
+        return Value(ticketing.Transition(id, to, actor, reason, isManual: true, sessionRef: sessionRef));
+    }
+
+    public Ticket Force(TicketId id, TicketStatus to, ActorId actor, string authorization, string reason)
+    {
+        RequireActor(actor.Value);
+        return Value(ticketing.ForceWithAuthorization(id, to, actor, authorization, reason, isManual: registry.IsBoss(actor)));
     }
 
     public ForceAuthorization Grant(ActorId actor, string reason)
