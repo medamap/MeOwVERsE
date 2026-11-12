@@ -10,6 +10,14 @@ public enum MessageType
     DelegationRevoked, FailureLessonRecorded, VcsEventObserved, ProjectInitialized, TicketStalledDetected
 }
 
+[MessagePackObject]
+public sealed record DelegationPayload(
+    [property: Key(0)] string Id, [property: Key(1)] string Project,
+    [property: Key(2)] string? Milestone, [property: Key(3)] string[] Operations,
+    [property: Key(4)] string? ExpiresAt, [property: Key(5)] string? RevokedAt,
+    [property: Key(6)] string? LessonId = null, [property: Key(7)] string? Lesson = null,
+    [property: Key(8)] string? Importance = null);
+
 public enum DomainGroup { Global, Common, KittenKitten, Nyajesty }
 public enum DomainRole
 {

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.Nyajesty.Consultation.Application;
 using MeOwVERsE.Nyajesty.Common.Application;
 using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.Common.Domain;
@@ -20,13 +22,20 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null)
 {
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt)
     {
         var ticket = Required(id);
         model ??= registry.GetActor(actor)?.AllowedModels.FirstOrDefault()
             ?? throw new ArgumentException("Actor has no probed model; specify --model.");
+        if (contextFiles is not null)
+        {
+            var generated = await contextFiles.RegenerateAsync();
+            var lessons = generated.Files["30_open_items.md"];
+            if (lessons.Contains("失敗経験:", StringComparison.Ordinal))
+                prompt = (prompt ?? ticket.InstructionRef) + "\n\n# 委任と失敗経験\n" + lessons;
+        }
         var result = await execution.StartExecution(id, actor, new(id.Value,
             ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
             paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));
@@ -42,6 +51,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             ticket = id.Value,
             instruction_ref = Required(id).InstructionRef,
             reports = reports.GetByTicket(id).Select(r => new { r.ReportId, r.BodyRef }),
+            failure_context = contextFiles is null ? null : (await contextFiles.RegenerateAsync()).Files["30_open_items.md"],
             rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
                 .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation })
         };
@@ -96,9 +106,9 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, result, code, reason,
             actor, model, session, clock.UtcNow, reverses, location));
 
-    public RecordedVerdict Accept(TicketId id, ActorId actor, string reason, string session)
+    public RecordedVerdict Accept(TicketId id, ActorId actor, string reason, string session, string? authorization = null)
     {
-        return new BossAcceptanceService(registry, judgment, verdicts, clock).Accept(id, actor, reason, session);
+        return new BossAcceptanceService(registry, judgment, verdicts, clock, delegations).Accept(id, actor, reason, session, authorization, paths.Workspace);
     }
 
     public ArchiveRecord Archive(TicketId id, string action, string[] files)

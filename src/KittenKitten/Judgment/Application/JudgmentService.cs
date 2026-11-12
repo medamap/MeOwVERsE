@@ -17,7 +17,7 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
         return result;
     }
 
-    private RecordedVerdict Append(Verdict verdict)
+    private RecordedVerdict Append(Verdict verdict, string? authorization = null)
     {
         if (tickets.Get(verdict.TicketId) is null) throw new InvalidOperationException("Ticket does not exist.");
         if (verdict.ReversesVerdictId is { } target &&
@@ -27,7 +27,7 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
         var kind = verdict.ReversesVerdictId is not null ? TicketEventKind.VerdictReversed : TicketEventKind.VerdictRegistered;
         var recorded = new TicketEvent(Guid.NewGuid(), verdict.DecidedAt, verdict.JudgeActorId, verdict.TicketId,
             kind, Reason: verdict.Reason, SessionRef: verdict.SessionRef, VerdictId: verdict.VerdictId,
-            EscalationWarning: result.EscalationWarning, ReasonCode: verdict.ReasonCode, RejectCount: result.RejectCount);
+            EscalationWarning: result.EscalationWarning, ReasonCode: verdict.ReasonCode, RejectCount: result.RejectCount, AuthorizationRef: authorization);
         events.Append(recorded);
         if (result.EscalationWarning)
             events.Append(recorded with { EventId = Guid.NewGuid(), EventKind = TicketEventKind.VerdictEscalationWarning });
@@ -35,8 +35,10 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
     }
 
     /// <summary>Writes the signed verdict and its status change in one transaction.</summary>
-    public RecordedVerdict Submit(Verdict verdict, bool finalizeAcceptance = false)
+    public RecordedVerdict Submit(Verdict verdict, bool finalizeAcceptance = false, string? delegation = null, string? project = null)
     {
+        if (delegation is not null && (!finalizeAcceptance || verdict.Stage != VerdictStage.FinalAudit || verdict.Decision != VerdictDecision.Accept))
+            throw new ArgumentException("Delegation is supported only for final acceptance.");
         void Validate()
         {
             var current = tickets.Get(verdict.TicketId) ?? throw new InvalidOperationException("Ticket does not exist.");
@@ -64,6 +66,14 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
             _ => throw new ArgumentException("A reversal must specify its replacement result.")
         };
         RecordedVerdict? recorded = null;
+        if (delegation is not null)
+        {
+            var delegated = ticketing.TransitionDelegatedWithPersistence(verdict.TicketId, verdict.JudgeActorId,
+                delegation, project ?? throw new ArgumentException("Project required."),
+                () => { Validate(); recorded = Append(verdict, delegation); }, verdict.Reason, verdict.SessionRef);
+            if (!delegated.Success) throw new InvalidOperationException(delegated.Error);
+            return recorded!;
+        }
         var changed = ticketing.TransitionWithPersistence(verdict.TicketId, target, verdict.JudgeActorId,
             () => { Validate(); recorded = Append(verdict); }, verdict.Reason, verdict.SessionRef, isManual: finalizeAcceptance);
         if (!changed.Success) throw new InvalidOperationException(changed.Error);

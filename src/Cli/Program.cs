@@ -87,7 +87,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["project", "milestone", "wizard", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -176,6 +176,18 @@ public static class Program
             var app = ConsoleApp.Create();
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
+            var delegations = provider.GetRequiredService<DelegationService>();
+            if (!help) delegations.Reconcile();
+            app.Add("delegation grant", (string operations, string reason, string? milestone = null, DateTimeOffset? expires = null) =>
+                Emit(delegations.Grant(actor, workspace, milestone,
+                    operations.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Parse<DelegatedOperation>).ToArray(), expires, reason)));
+            app.Add("delegation list", () => Emit(delegations.ListActive()));
+            app.Add("delegation revoke", ([Argument] string id) => delegations.Revoke(id, actor));
+            app.Add("rollback", async ([Argument] string milestone, string target, string auth, string what, string why, string avoidance) =>
+            {
+                await vcs.RollbackAsync(milestone, target, actor, auth, what, why, avoidance);
+                Emit(new { milestone, target, authorization_id = auth, result = "rolled_back" });
+            });
             if (projectCommand || help)
             {
                 var projects = provider.GetRequiredService<ProjectService>();
@@ -296,7 +308,7 @@ public static class Program
             app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Cancel(new(id), actor, reason)));
             app.Add("force-grant", (string reason) => Emit(commands.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
-                EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason)));
+                EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
             var workflow = provider.GetRequiredService<WorkflowCommands>();
             app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null) =>
                 Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));
@@ -313,8 +325,8 @@ public static class Program
                 Emit(workflow.Verdict(new(id), actor, Parse<VerdictDecision>(result), reason, model, session,
                     reasonCode, reasonLocation, reverses is null ? null : Guid.Parse(reverses)));
             });
-            app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null) =>
-                Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"))));
+            app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
+                Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
             app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Archive(new(id), action, files)));
             // ConsoleAppFramework arrays use JSON/comma syntax; archive additionally accepts space-separated files.
             if (remaining.FirstOrDefault() == "archive" && remaining.IndexOf("--files") is var filesIndex && filesIndex >= 0)
@@ -333,7 +345,7 @@ public static class Program
             if (helpMessages.Count > 0)
             {
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
-                    "Global options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Explicit paths and the installation registry take precedence.\nProject: project init --plan <json> | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. Project commands use the installation DB (--registry-db or --db).\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Global options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Explicit paths and the installation registry take precedence.\nProject: project init --plan <json> | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. Project commands use the installation DB (--registry-db or --db).\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             return Environment.ExitCode;

@@ -304,6 +304,22 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         CREATE TABLE active_prompt_templates (
             juncture_kind TEXT PRIMARY KEY, template_id TEXT NOT NULL, version TEXT NOT NULL,
             FOREIGN KEY(template_id,version) REFERENCES prompt_templates(template_id,version));
+        """,
+        """
+        -- Historical force evidence predates the authorization FK. Preserve it explicitly.
+        INSERT INTO force_authorizations(authorization_id,kind,scope_json,granted_by,granted_at,note)
+            SELECT o.authorization_id,'force','{"legacy":true}',o.approved_by,o.executed_at,o.reason
+            FROM force_operations o WHERE NOT EXISTS
+                (SELECT 1 FROM force_authorizations a WHERE a.authorization_id=o.authorization_id)
+            GROUP BY o.authorization_id;
+        CREATE TABLE force_operations_v14 (
+            operation_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            from_status TEXT NOT NULL, to_status TEXT NOT NULL,
+            authorization_id TEXT NOT NULL REFERENCES force_authorizations(authorization_id),
+            executed_by TEXT NOT NULL, approved_by TEXT NOT NULL, reason TEXT NOT NULL, executed_at TEXT NOT NULL);
+        INSERT INTO force_operations_v14 SELECT * FROM force_operations ORDER BY rowid;
+        DROP TABLE force_operations;
+        ALTER TABLE force_operations_v14 RENAME TO force_operations;
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

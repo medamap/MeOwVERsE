@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MeOwVERsE.Common.Domain;
+using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Registry.Application;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
@@ -21,7 +22,7 @@ public sealed record BoardPaths(string Workspace, string MewMew);
 public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore events,
     IReportRepository reports, IVerdictLedger verdicts, ISessionRepository sessions, IArchiveRepository archives,
     IForceAuthorizationStore authorizations, RegistryService registry, TicketCommandService commands,
-    BossAcceptanceService acceptance, BoardPaths paths, IManualOperationStore manualOperations, MeOwVERsE.KittenKitten.Doctor.Application.DoctorService doctor) : IBoardApi
+    BossAcceptanceService acceptance, BoardPaths paths, IManualOperationStore manualOperations, MeOwVERsE.KittenKitten.Doctor.Application.DoctorService doctor, DelegationService? delegations = null) : IBoardApi
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         Converters = { new JsonStringEnumConverter() } };
@@ -38,7 +39,8 @@ public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore 
         var pending = manualOperations.ListUnacknowledged();
         var stalled = doctor.ListStalled().Select(t => t.TicketId).ToHashSet(StringComparer.Ordinal);
         return new(all.Select(t => Card(t, all) with { Stalled = stalled.Contains(t.Id.Value) }).ToArray(), events.GetAll().Where(e => pending.Contains(e.EventId))
-            .Select(e => new ManualOperation(e.EventId.ToString(), e.TicketId.Value, e.ActorId.Value, e.EventKind.ToString())).ToArray());
+            .Select(e => new ManualOperation(e.EventId.ToString(), e.TicketId.Value, e.ActorId.Value, e.EventKind.ToString())).ToArray(),
+            delegations?.ListActive().Select(g => $"包括委任中: {g.Id}; project={g.Scope.Project}; milestone={g.Scope.Milestone ?? "all"}; operations={string.Join(",", g.Scope.Operations)}; expires={g.ExpiresAt?.ToString("O") ?? "milestone completion"}; 金銭支出は対象外").ToArray());
     }
 
     public TicketDetail Get(string id)
@@ -95,7 +97,10 @@ public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore 
         }).ToArray();
         var boss = registry.ListActors().Any(a => registry.IsBoss(a.ActorId));
         return new(card, sections.ToArray(), options.Select(o => o with { Enabled = o.Enabled && boss }).ToArray(),
-            authorizations.ListAvailable().Select(a => new AuthorizationOption(a.AuthorizationId, a.GrantedBy.Value, a.Reason)).ToArray(),
+            authorizations.ListAvailable().Select(a => new AuthorizationOption(a.AuthorizationId, a.GrantedBy.Value, a.Reason))
+                .Concat((delegations?.ListActive() ?? []).Where(g => g.Scope.Project == DelegationService.Project(paths.Workspace) &&
+                    (g.Scope.Milestone is null || g.Scope.Milestone == ticket.Milestone) && g.Scope.Operations.Contains(DelegatedOperation.Force))
+                    .Select(g => new AuthorizationOption(g.Id, g.GrantedBy.Value, "包括委任: " + g.Reason))).ToArray(),
             boss && ticket.Status == TicketStatus.InReview && history.LastOrDefault() is { Stage: VerdictStage.FinalAudit, Decision: VerdictDecision.Accept },
             boss && TicketTransitions.IsAllowed(ticket.Status, TicketStatus.Cancelled));
     }
@@ -111,7 +116,7 @@ public sealed class BoardApiClient(ITicketRepository tickets, ITicketEventStore 
         switch (operation.Action)
         {
             case "transition": commands.Transition(key, Target(), boss.ActorId, operation.Reason, operation.Session); break;
-            case "force": commands.Force(key, Target(), boss.ActorId, operation.Authorization ?? "", operation.Reason); break;
+            case "force": commands.Force(key, Target(), boss.ActorId, operation.Authorization ?? "", operation.Reason, paths.Workspace); break;
             case "accept": acceptance.Accept(key, boss.ActorId, operation.Reason, operation.Session ?? Guid.NewGuid().ToString()); break;
             case "cancel": commands.Cancel(key, boss.ActorId, operation.Reason); break;
             default: throw new ArgumentException("Unknown boss operation.");

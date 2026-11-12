@@ -14,7 +14,7 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
         string? title = null, string? body = null, CancellationToken cancellationToken = default)
     {
         if (!Enum.IsDefined(operation) || !Enum.IsDefined(link.HostKind)) throw new ArgumentException("Unknown VCS operation/host.");
-        string[] refs = [link.BranchName, link.BaseBranch];
+        string[] refs = operation == VcsOperation.Rollback ? [link.BranchName] : [link.BranchName, link.BaseBranch];
         foreach (var reference in refs)
         {
             if (string.IsNullOrWhiteSpace(reference) || reference.StartsWith('-')) throw new ArgumentException("Invalid branch name.");
@@ -28,6 +28,17 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
         {
             case VcsOperation.Branch:
                 await Run(options.Git, repositoryPath, ["branch", "--", link.BranchName, link.BaseBranch], cancellationToken);
+                return new(CommitRef: await Head());
+            case VcsOperation.Rollback:
+                if (await Run(options.Git, repositoryPath, ["branch", "--show-current"], cancellationToken) != link.BranchName)
+                    throw new InvalidOperationException("Check out the development milestone branch before rollback.");
+                if (!string.IsNullOrWhiteSpace(await Run(options.Git, repositoryPath, ["status", "--porcelain"], cancellationToken)))
+                    throw new InvalidOperationException("Rollback requires a clean working tree.");
+                var targetCommit = await Run(options.Git, repositoryPath, ["rev-parse", "--verify", "--end-of-options", link.BaseBranch + "^{commit}"], cancellationToken);
+                await Run(options.Git, repositoryPath, ["merge-base", "--is-ancestor", targetCommit, "HEAD"], cancellationToken);
+                // A new commit restores the milestone tree and preserves merged history.
+                await Run(options.Git, repositoryPath, ["restore", "--source=" + targetCommit, "--staged", "--worktree", "--", ":/"], cancellationToken);
+                await Run(options.Git, repositoryPath, ["commit", "--allow-empty", "-m", "Rollback milestone to " + targetCommit], cancellationToken);
                 return new(CommitRef: await Head());
             case VcsOperation.Push:
                 await Run(options.Git, repositoryPath, ["push", "--", "origin", $"refs/heads/{link.BranchName}:refs/heads/{link.BranchName}"], cancellationToken);

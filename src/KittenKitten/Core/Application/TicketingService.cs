@@ -19,7 +19,7 @@ public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 
 public sealed class TicketingService(ITicketRepository repository, ITicketEventStore events,
     ITicketNumberIssuer numbers, IForceOperationStore forceOperations, IClock clock,
-    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null, IForceAuthorizationStore? authorizations = null)
+    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null, IForceAuthorizationStore? authorizations = null, DelegationService? delegations = null)
 {
     private readonly object gate = new();
     private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
@@ -155,6 +155,15 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         string authorizationRef, string reason, bool isManual = false) =>
         ChangeStatus(id, to, actor, reason, isManual, null, authorizationRef, null, true, requireGrant: true);
 
+    public TicketingResult<Ticket> ForceDelegated(TicketId id, TicketStatus to, ActorId actor,
+        string authorization, string project, string reason) =>
+        ChangeStatus(id, to, actor, reason, false, null, authorization, null, true, requireGrant: true, delegationProject: project);
+
+    public TicketingResult<Ticket> TransitionDelegatedWithPersistence(TicketId id, ActorId actor,
+        string authorization, string project, Action persistenceChange, string reason, string session) =>
+        ChangeStatus(id, TicketStatus.Accepted, actor, reason, false, session, authorization, null, false,
+            persistenceChange, delegationProject: project);
+
     public TicketingResult<Ticket> Ready(TicketId id, ActorId actor) =>
         ChangeStatus(id, TicketStatus.Ready, actor, null, false, null, null, null, false, requireNew: true);
 
@@ -162,7 +171,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         ChangeStatus(id, default, actor, reason, false, null, null, null, false, restorePrevious: true);
 
     private TicketingResult<Ticket> ChangeStatus(TicketId id, TicketStatus to, ActorId actor, string? reason,
-        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null, bool requireGrant = false, bool restorePrevious = false, bool requireNew = false)
+        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null, bool requireGrant = false, bool restorePrevious = false, bool requireNew = false, string? delegationProject = null)
     {
         lock (gate)
         {
@@ -189,15 +198,22 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     ArgumentException.ThrowIfNullOrWhiteSpace(reason);
                     if (requireGrant)
                     {
-                        var grant = authorizations?.GetAvailable(authorizationRef)
-                            ?? throw new ArgumentException("Authorization does not exist, is expired/revoked, or has already been used.");
-                        approvedBy = grant.GrantedBy;
+                        if (delegations?.IsDelegation(authorizationRef) == true)
+                            approvedBy = delegations.Validate(authorizationRef, actor, delegationProject ?? throw new ArgumentException("Delegated force requires an explicit project path."), ticket.Milestone, DelegatedOperation.Force).GrantedBy;
+                        else
+                            approvedBy = (authorizations?.GetAvailable(authorizationRef)
+                                ?? throw new ArgumentException("Authorization does not exist, is expired/revoked, or has already been used.")).GrantedBy;
                     }
+                    if (!requireGrant && delegations?.IsDelegation(authorizationRef) == true)
+                        throw new InvalidOperationException("Use the scoped delegation path for delegated force.");
                     if (approvedBy is not { } approver) throw new ArgumentException("Approver is required.");
                     ticket.ForceTransition(to, now, authorizationRef, approver, reason);
                 }
                 else
                 {
+                    if (delegationProject is not null)
+                        approvedBy = (delegations ?? throw new InvalidOperationException("Delegation service unavailable."))
+                            .Validate(authorizationRef!, actor, delegationProject, ticket.Milestone, DelegatedOperation.Acceptance).GrantedBy;
                     if (from == TicketStatus.New && to == TicketStatus.Ready && ticket.Relations
                         .Where(r => r.Kind == RelationKind.Blocks)
                         .Any(r => repository.Get(r.To)?.Status != TicketStatus.Accepted))
@@ -208,6 +224,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             { return TicketingResult<Ticket>.Fail(ex.Message); }
 
+            if (force && !requireGrant && authorizations is not null && authorizations.GetAvailable(authorizationRef!) is null)
+                authorizations.Add(new(authorizationRef!, approvedBy!.Value, reason!, now));
             persistenceChange?.Invoke();
             repository.Save(ticket);
             events.Append(new(Guid.NewGuid(), now, actor, id,

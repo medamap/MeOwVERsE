@@ -6,7 +6,7 @@ namespace MeOwVERsE.KittenKitten.Registry.Application;
 
 /// <summary>Actor authorization at the command boundary; state rules remain in Ticketing.</summary>
 public sealed class TicketCommandService(RegistryService registry, TicketingService ticketing,
-    IForceAuthorizationStore authorizations, IClock clock)
+    IForceAuthorizationStore authorizations, IClock clock, DelegationService? delegations = null)
 {
     public ActorId RequireActor(string id)
     {
@@ -37,9 +37,15 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
         return Value(ticketing.Transition(id, to, actor, reason, isManual: true, sessionRef: sessionRef));
     }
 
-    public Ticket Force(TicketId id, TicketStatus to, ActorId actor, string authorization, string reason)
+    public Ticket Force(TicketId id, TicketStatus to, ActorId actor, string authorization, string reason, string? project = null)
     {
         RequireActor(actor.Value);
+        if (delegations?.IsDelegation(authorization) == true)
+        {
+            if (project is null) throw new ArgumentException("A project path is required for delegated force.");
+            delegations.Reconcile();
+            return Value(ticketing.ForceDelegated(id, to, actor, authorization, project, reason));
+        }
         return Value(ticketing.ForceWithAuthorization(id, to, actor, authorization, reason, isManual: registry.IsBoss(actor)));
     }
 

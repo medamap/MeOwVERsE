@@ -3,7 +3,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 namespace MeOwVERsE.KittenKitten.Vcs.Domain;
 
 public enum VcsHost { Github, Gitlab }
-public enum VcsOperation { Branch, Push, Create, Status, Merge }
+public enum VcsOperation { Branch, Push, Create, Status, Merge, Rollback }
 public sealed record VcsLink(Guid LinkId, TicketId TicketId, VcsHost HostKind, string BranchName,
     string BaseBranch, string? PrUrl = null, string? PrState = null, DateTimeOffset? MergedAt = null)
 {
