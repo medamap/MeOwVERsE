@@ -60,6 +60,33 @@ public sealed class WorkflowCliTests : IDisposable
             File.ReadAllText(Path.Combine(contextDirectory, "30_open_items.md")));
     }
 
+    [Fact]
+    public void HandoffCliPackagesConfirmsAndChecksActorSessionEvidence()
+    {
+        var id = Ok("operator", "register", "--title", "handoff-cli", "--instruction", Path.Combine(root, "instruction.md"))
+            .GetProperty("id").GetString()!;
+        Directory.CreateDirectory(MewMew);
+        File.WriteAllText(Path.Combine(MewMew, "latest.zip"), "archived evidence");
+        using (var p = Provider())
+            p.GetRequiredService<IArchiveRepository>().Save(new(Guid.NewGuid(), new(id), 1, "accept", "latest.zip", "hash", "manifest.json", DateTimeOffset.UtcNow));
+        Fails("unknown-actor", "handoff", id, "--output", "handoff-cli");
+        var generated = Ok("operator", "handoff", id, "--output", "handoff-cli");
+        var package = generated.GetProperty("directory").GetString()!;
+        Assert.Equal(Path.Combine(root, "handoff-cli"), package);
+        Assert.False(Ok("operator", "handoff-status", package, "--session", "fresh-session").GetProperty("audit_ready").GetBoolean());
+        Fails("operator", "handoff-confirm", package, "--session", "fresh-session");
+        var confirmation = Ok("operator", "handoff-confirm", package, "--session", "fresh-session", "--summary", "I have reviewed the package and understand the resume point.");
+        Assert.Equal("operator", confirmation.GetProperty("actor_id").GetProperty("value").GetString());
+        Assert.Equal(generated.GetProperty("manifest").GetProperty("stamp").GetProperty("last_event_sequence").GetInt64(),
+            confirmation.GetProperty("handoff").GetProperty("last_event_sequence").GetInt64());
+        Assert.True(Ok("operator", "handoff-status", package, "--session", "fresh-session").GetProperty("audit_ready").GetBoolean());
+        Assert.False(Ok("boss", "handoff-status", package, "--session", "fresh-session").GetProperty("confirmed").GetBoolean());
+        Assert.False(Ok("operator", "handoff-status", package, "--session", "another-session").GetProperty("confirmed").GetBoolean());
+        Fails("operator", "handoff", id, "--output", "handoff-cli");
+        File.Delete(Path.Combine(package, "instruction.md"));
+        Fails("operator", "handoff-confirm", package, "--session", "fresh-session", "--summary", "reviewed");
+    }
+
     private static async Task<ProbeResult> ProbeFake()
     {
         await using var adapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh")));

@@ -74,7 +74,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "version", "--help", "-h"];
+            string[] commandNames = ["register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -110,7 +110,7 @@ public static class Program
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
             var ticketing = provider.GetRequiredService<TicketingService>();
-            if (!help && remaining.FirstOrDefault() != "context")
+            if (!help && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
             {
                 var hub = new CentralHub();
                 foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
@@ -125,6 +125,13 @@ public static class Program
             }
             var app = ConsoleApp.Create();
             app.Add("context", async () => Emit(await provider.GetRequiredService<ContextService>().RegenerateAsync()));
+            app.Add("handoff", async ([Argument] string id, string output) =>
+                Emit(await provider.GetRequiredService<HandoffService>().GenerateAsync(Required(id).Id, actor,
+                    Path.GetFullPath(output, workspace))));
+            app.Add("handoff-confirm", ([Argument] string directory, string session, string summary) =>
+                Emit(provider.GetRequiredService<HandoffService>().Confirm(Path.GetFullPath(directory, workspace), actor, session, summary)));
+            app.Add("handoff-status", ([Argument] string directory, string session) =>
+                Emit(provider.GetRequiredService<HandoffService>().GetStatus(Path.GetFullPath(directory, workspace), actor, session)));
             app.Add("register", (string title, string kind = "implement", string? instruction = null,
                 string? assignee = null, string? milestone = null, string[]? blocks = null,
                 string[]? requiresInfo = null, string[]? relates = null) =>

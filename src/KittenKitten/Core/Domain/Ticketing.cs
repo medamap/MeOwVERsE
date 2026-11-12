@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -167,7 +167,7 @@ public sealed record TicketEvent(Guid EventId, DateTimeOffset OccurredAt, ActorI
     TicketEventKind EventKind, TicketStatus? From = null, TicketStatus? To = null, string? Reason = null,
     bool IsManual = false, bool IsForce = false, string? AuthorizationRef = null,
     ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null, Guid? VerdictId = null, bool EscalationWarning = false,
-    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null);
+    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null);
 
 public sealed record ForceOperation(Guid OperationId, TicketId TicketId, TicketStatus FromStatus,
     TicketStatus ToStatus, string AuthorizationRef, ActorId ExecutedBy, ActorId ApprovedBy,
@@ -197,3 +197,7 @@ public interface IForceAuthorizationStore
     void Add(ForceAuthorization authorization);
     ForceAuthorization? GetAvailable(string id);
 }
+
+// Shared event evidence: UUID event IDs are identifiers; sequence determines freshness.
+public sealed record HandoffEvidence(Guid HandoffId, DateTimeOffset GeneratedAt, string? LastEventId,
+    long LastEventSequence, string ManifestHash, string[] UnconfirmedManualEventIds);

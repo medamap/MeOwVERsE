@@ -27,6 +27,8 @@ public static class DependencyInjection
         services.AddSingleton<IContextSource>(new SqliteContextSource(connectionString, workspace, mewMew));
         services.AddSingleton<IContextStorage>(new ContextFileStorage(workspace));
         services.AddSingleton<ContextService>();
+        services.AddSingleton<IHandoffSource>(new SqliteHandoffSource(connectionString, mewMew));
+        services.AddSingleton<HandoffService>();
         services.AddSingleton<ContextRegenerationNode>();
         services.AddSingleton<IServiceNode>(p => p.GetRequiredService<ContextRegenerationNode>());
         return services;
