@@ -18,6 +18,12 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
     }
     public ProjectInitialization Start(ProjectPlan plan, ActorId actor)
     {
+        if (plan.ExistingCheckout) throw new ArgumentException("Use StartExisting for an existing checkout.");
+        return StartCore(plan, actor, existing: false);
+    }
+    public ProjectInitialization StartExisting(ProjectPlan plan, ActorId actor) => StartCore(plan, actor, existing: true);
+    private ProjectInitialization StartCore(ProjectPlan plan, ActorId actor, bool existing)
+    {
         actors.RequireActor(actor, boss: true);
         foreach (var value in new[] { plan.Name, plan.LocalPath, plan.RemoteUrl, plan.FrameworkUrl, plan.FrameworkRef, plan.Prompt })
             ArgumentException.ThrowIfNullOrWhiteSpace(value);
@@ -32,7 +38,15 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
             new[] { "MeOwVERsE", "MewMew", "ContextFiles", ".git" }.Contains(plan.Datastore.Split('/', '\\')[0], StringComparer.OrdinalIgnoreCase))
             throw new ArgumentException("Datastore must be a separate relative directory inside the project.");
         plan = plan with { LocalPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(plan.LocalPath)) };
-        if (Directory.Exists(plan.LocalPath) || File.Exists(plan.LocalPath)) throw new ArgumentException("New project destination must not exist.");
+        if (existing)
+        {
+            if (!Directory.Exists(plan.LocalPath)) throw new ArgumentException("Existing checkout destination must be an existing directory.");
+            foreach (var marker in new[] { plan.Datastore + "/project.db", "MewMew/project-plan.md" })
+                if (File.Exists(Path.Combine(plan.LocalPath, marker)))
+                    throw new ArgumentException($"Existing checkout appears already initialized: {marker} exists; refusing reinitialization.");
+            plan = plan with { ExistingCheckout = true };
+        }
+        else if (Directory.Exists(plan.LocalPath) || File.Exists(plan.LocalPath)) throw new ArgumentException("New project destination must not exist.");
         using var tx = transactions.Begin();
         var run = new ProjectInitialization(Guid.NewGuid().ToString("D"), plan, ProjectInitStep.Remote, clock.UtcNow);
         store.Save(run); Record(actor, TicketEventKind.ProjectInitializationStarted, run); tx.Commit(); return run;

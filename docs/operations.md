@@ -17,6 +17,22 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 - operator は承認済み指示、担当 worker とモデル、証拠と返り値を確認する。CLI/API worker は別途登録・認証済み probe が必要。bootstrap の manual operator は worker の代わりにならない。
 - プロジェクト初期化が引き継ぐ Actor は boss のみ。その他はプロジェクト DB に `RegistryService.RegisterActor` / `UpdateProbe` / `SetState` 等のサービス API で登録する。既設 DB に bootstrap を再実行しない。
 
+## 既存プロジェクトの取り込み（project init --existing）
+
+既存 checkout を維持して初期化する場合は、plan JSON の LocalPath を既存ディレクトリにして次を実行する。新規作成の `project init --plan` は既存パスを引き続き拒否する。
+
+```text
+kk --registry-db <installation-db> --actor <actual-boss> --json project init --plan <plan.json> --existing
+```
+
+前提は LocalPath に `.git` がある Git repository で、origin が plan の RemoteUrl と一致すること。HTTPS・`git@host:path`・`ssh://` はスキームと認証情報、末尾 `.git`・`/` を除き、host の大文字小文字を無視して等価比較する。repository path の大文字小文字は区別する。RemoteUrl は既存の HTTPS remote またはローカル絶対パスの bare repository を指定し、Remote 段は存在検証だけを行う。remote の作成、clone、push は行わない。
+
+未初期化の checkout だけを受け付ける。`<LocalPath>/<Datastore>/project.db` または `<LocalPath>/MewMew/project-plan.md` が既にある場合は開始を拒否する。開始後の再開時にも既存 project-plan.md の内容が plan.Prompt と違えば上書きを拒否する。同じ内容なら保持する。origin と FrameworkUrl が等価な自己ホスティングは INIT-EXISTING の対象外。
+
+Remote → Clone → Submodule → Datastore → MewMew → Branches の各段は従来どおり Present → 人間 boss の `project approve <presentation> --result <text> --decision approve` → `project init --resume <id>` で進む。承認は一段ごとに必要。
+
+Branches 段は `git status --porcelain` を検査し、ウィザード由来の変更だけを許容する。許容する未追跡パスは plan の datastore、`MewMew`、`ContextFiles`、`.context-generations` のそのもの／配下。staged の変更は `.gitmodules` と `MeOwVERsE`（その配下を含む）だけを許容し、同じパスに未 staged の変更があれば拒否する。それ以外のユーザ変更や未追跡ファイル（例 `memo.txt`）があれば `.gitignore`・index・ブランチ・HEAD を変更せず停止する。ユーザ変更を確認・整理してから再開する。前段の submodule 追加や生成物を手作業で commit / exclude する必要はない。検査後に初期化用 `.gitignore` を冪等追記し、`.gitignore`・`.gitmodules`・`MeOwVERsE` だけを add して差分時のみ commit、不足している戦略上の main / develop を作成して develop に切り替える。`.context-generations/` は ignore block に追加せず commit 対象にも含めない。既存ブランチの履歴は保持する。
+
 ## 監査の進め方
 
 1. `pull_context` で `00_purpose.md`、`10_status.md`、`20_decisions.md`、`30_open_items.md`、`40_next.md`、`50_memory.md` を読む。生成時刻だけでなく最終イベント ID・連番と全ファイルのスタンプを照合する。イベントが進んだら再取得する。
