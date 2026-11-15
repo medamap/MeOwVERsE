@@ -110,7 +110,7 @@ public sealed class TicketCliTests : IDisposable
         {
             c.Open(); using var command = c.CreateCommand();
             // This would be migrated by ordinary startup. doctor must leave it alone.
-            command.CommandText = "UPDATE meta SET value='13' WHERE key='schema_version'"; command.ExecuteNonQuery();
+            command.CommandText = "DROP TABLE IF EXISTS execution_intent_events; DROP TABLE IF EXISTS execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='13' WHERE key='schema_version'"; command.ExecuteNonQuery();
         }
         var before = File.ReadAllBytes(db);
         var findings = Ok("--workspace", directory, "--mew-mew", mew, "doctor");

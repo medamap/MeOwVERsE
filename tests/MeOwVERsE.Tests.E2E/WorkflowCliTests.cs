@@ -159,6 +159,30 @@ public sealed class WorkflowCliTests : IDisposable
     private JsonElement Verdict(string id, string result, params string[] extra) => Ok("operator", ["verdict", id,
         "--result", result, "--reason", "Audited result", "--model", "auditor-model", "--session", "audit-session", .. extra]);
 
+    [Fact]
+    public void ExecutionRecoveryCommandsRequireEvidenceAndPreserveUnknownResult()
+    {
+        var id = New("implement"); _ = Ok("worker", "spawn", id);
+        string key; int version;
+        using (var c = new SqliteConnection(Connection))
+        {
+            c.Open(); using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'; UPDATE execution_intents SET state='uncertain',version=version+1; SELECT intent_id,version FROM execution_intents";
+            using var reader = cmd.ExecuteReader(); Assert.True(reader.Read()); key = reader.GetString(0); version = reader.GetInt32(1);
+        }
+        var shown = Ok("operator", "execution", "show", key);
+        Assert.Equal("uncertain", shown.GetProperty("state").GetString());
+        Fails("operator", "execution", "resolve", key, "--version", version.ToString(), "--kind", "result_unknown", "--reason", "checked", "--evidence", "fixture stopped");
+        var result = Ok("operator", "execution", "resolve", key, "--version", version.ToString(), "--kind", "result_unknown", "--reason", "checked", "--evidence", "fixture completed and is absent", "--execution-absent");
+        Assert.Equal("finished", result.GetProperty("state").GetString());
+        Status(id, "interrupted");
+        Assert.False(Ok("operator", "execution", "reconcile").GetProperty("recovery_required").GetBoolean());
+        using var db = new SqliteConnection(Connection); db.Open(); using var query = db.CreateCommand();
+        query.CommandText = "SELECT outcome FROM session_attempts"; Assert.Equal("unknown", query.ExecuteScalar());
+        query.CommandText = "SELECT actor_id FROM execution_intent_events WHERE reason='recovery_execution_absent_result_unknown'";
+        Assert.Equal("operator", query.ExecuteScalar());
+    }
+
     [Theory]
     [InlineData("implement")]
     [InlineData("survey")]

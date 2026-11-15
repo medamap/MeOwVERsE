@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
 using MeOwVERsE.Common.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.Common.Domain;
@@ -10,38 +11,67 @@ namespace MeOwVERsE.KittenKitten.AgentDispatch.Application;
 /// <summary>One singleton per project. Serializes admission, interruption and completion handling.</summary>
 public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecutionRegistry registry,
     TicketingService ticketing, ITicketRepository tickets, ISessionRepository sessions,
-    IBaselineCapture baselines, IClock clock)
+    IBaselineCapture baselines, IClock clock, IExecutionIntentStore intents, IExecutionObserver? observer = null) : IDisposable
 {
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Dictionary<Guid, SpawnResult> workers = [];
+    private readonly ConcurrentDictionary<Guid, IDisposable> ownership = new();
+    private readonly ConcurrentBag<IDisposable> unresolvedOwnership = [];
     private sealed class ExistingExternalSessionException : Exception;
     private sealed record Provenance(string Operation, string Capture, SpawnRequest Request);
 
     public async Task<ExecutionResult> StartExecution(TicketId ticketId, ActorId actorId, SpawnRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? intentId = null)
     {
+        request = request with { WorkingDirectory = intents.ResolveWorkspace(request.WorkingDirectory) };
         await gate.WaitAsync(cancellationToken);
+        IDisposable? owner = null; ExecutionIntent? intent = null;
         try
         {
+            var replay = Replay(intentId, ticketId, actorId, "spawn", request);
+            if (replay is not null) return replay;
+            owner = intents.TryAcquire();
+            if (owner is null) return Failure("supervisor_busy", "Another supervisor owns this project.");
+            replay = Replay(intentId, ticketId, actorId, "spawn", request);
+            if (replay is not null) return replay;
+            if (intents.Recover(clock.UtcNow)) return Failure("recovery_required", "Resolve execution uncertainty before launching.");
             var rejected = CheckAdmission(ticketId, actorId, TicketStatus.Ready, out var actor, out var adapter);
             if (rejected is not null) return rejected;
             if (request.TicketId != ticketId.Value) return Failure("ticket_mismatch", "Request ticket ID differs.");
+            intent = Reserve(intentId, ticketId, actorId, actor!, "spawn", request, null);
+            if (observer is not null) await observer.Observe("reserved", intent);
             var baseline = await baselines.CaptureAsync(request.WorkingDirectory, cancellationToken);
-            if (baseline is null) return Failure("baseline_unavailable", "Git baseline could not be captured.");
-            var recorded = ticketing.RecordBaseline(ticketId, baseline);
-            if (!recorded.Success) return Failure("baseline_rejected", recorded.Error!);
+            if (baseline is null)
+            {
+                intent = intents.Change(intent, "abandoned", clock.UtcNow, "baseline_unavailable_never_launched");
+                return Failure("baseline_unavailable", "Git baseline could not be captured.");
+            }
+            intents.PrepareBaseline(intent, baseline);
+            intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
+            if (observer is not null) await observer.Observe("launching", intent);
             var spawned = await adapter!.SpawnAsync(request, cancellationToken);
-            return await AcceptSpawn(ticketId, actorId, actor!.CliKind!.Value, request, spawned, "spawn");
+            var result = await AcceptSpawn(ticketId, actorId, actor!.CliKind!.Value, request, spawned, "spawn", intent, owner, baseline);
+            if (result.Succeeded) owner = null;
+            return result;
         }
-        finally { gate.Release(); }
+        catch { PreserveUncertainty(intent); throw; }
+        finally { try { RetainOrRelease(owner, intent); } finally { gate.Release(); } }
     }
 
     public async Task<ExecutionResult> ResumeExecution(TicketId ticketId, ActorId actorId,
-        CancellationToken cancellationToken = default, string? promptReference = null)
+        CancellationToken cancellationToken = default, string? promptReference = null, string? intentId = null)
     {
         await gate.WaitAsync(cancellationToken);
+        IDisposable? owner = null; ExecutionIntent? intent = null;
         try
         {
+            var replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference);
+            if (replay is not null) return replay;
+            owner = intents.TryAcquire();
+            if (owner is null) return Failure("supervisor_busy", "Another supervisor owns this project.");
+            replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference);
+            if (replay is not null) return replay;
+            if (intents.Recover(clock.UtcNow)) return Failure("recovery_required", "Resolve execution uncertainty before launching.");
             var rejected = CheckAdmission(ticketId, actorId, TicketStatus.Interrupted, out var actor, out var adapter);
             if (rejected is not null) return rejected;
             var previous = sessions.GetByTicket(ticketId).LastOrDefault();
@@ -54,13 +84,53 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (provenance?.Request is null || provenance.Request.TicketId != ticketId.Value)
                 return Failure("resume_context_missing", "Recorded invocation context is missing or belongs to another ticket.");
             var request = promptReference is null ? provenance.Request : provenance.Request with { PromptReference = promptReference };
-            // No writes, including baseline or events, precede adapter existence verification.
+            request = request with { WorkingDirectory = intents.ResolveWorkspace(request.WorkingDirectory) };
+            // Auditor-approved §8.5: durable execution control history precedes existence verification.
+            intent = Reserve(intentId, ticketId, actorId, actor!, "resume", request, previous);
+            intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
+            if (observer is not null) await observer.Observe("launching", intent);
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
                 request.Sandbox, previous.Model, request.PromptReference), cancellationToken);
-            return await AcceptSpawn(ticketId, actorId, previous.CliKind, request, resumed, "resume",
-                previous.ExternalSessionId, previous.ExternalSessionPk);
+            var result = await AcceptSpawn(ticketId, actorId, previous.CliKind, request, resumed, "resume", intent, owner,
+                expectedId: previous.ExternalSessionId, bodyId: previous.ExternalSessionPk);
+            if (result.Succeeded) owner = null;
+            return result;
         }
-        finally { gate.Release(); }
+        catch { PreserveUncertainty(intent); throw; }
+        finally { try { RetainOrRelease(owner, intent); } finally { gate.Release(); } }
+    }
+
+    private ExecutionResult? Replay(string? id, TicketId ticket, ActorId actor, string operation, SpawnRequest? request, string? promptReference = null)
+    {
+        if (id is null || intents.Get(id) is not { } existing) return null;
+        var provenance = JsonSerializer.Deserialize<Provenance>(existing.RequestJson);
+        if (existing.TicketId != ticket.Value || existing.ActorId != actor.Value || provenance?.Operation != operation ||
+            (request is not null && provenance.Request != request) ||
+            (promptReference is not null && provenance?.Request.PromptReference != promptReference))
+            return Failure("intent_request_mismatch", "Intent ID is bound to another request.");
+        var recorded = existing.AttemptId is { } attempt ? sessions.Get(attempt) : null;
+        return recorded is not null && existing.State is "accepted" or "finished"
+            ? new(true, recorded, null, Intent: existing)
+            : Failure("execution_intent_" + existing.State, "Existing intent returned without redispatch.") with { Session = recorded, Intent = existing };
+    }
+
+    private ExecutionIntent Reserve(string? id, TicketId ticket, ActorId actor, ExecutionActor worker,
+        string operation, SpawnRequest request, ExecutionSession? previous) => intents.Atomic(() =>
+    {
+        var rejected = CheckAdmission(ticket, actor, operation == "spawn" ? TicketStatus.Ready : TicketStatus.Interrupted, out _, out _);
+        if (rejected is not null) throw new InvalidOperationException(rejected.Error!.Code);
+        return intents.Reserve(id ?? Guid.NewGuid().ToString(), ticket, actor, JsonNamingPolicy.SnakeCaseLower.ConvertName(worker.CliKind!.Value.ToString()), operation,
+            request.WorkingDirectory, JsonSerializer.Serialize(new Provenance(operation, "request.v1", request)),
+            tickets.Get(ticket)!.UpdatedAt.ToString("O"), previous?.ExternalSessionPk, previous?.ExternalSessionId, clock.UtcNow);
+    });
+
+    private void PreserveUncertainty(ExecutionIntent? intent)
+    {
+        if (intent is null) return;
+        var current = intents.Get(intent.IntentId)!;
+        if (current.State == "reserved") intents.Change(current, "abandoned", clock.UtcNow, "preparation_failed_never_launched");
+        else if (current.State is "launching" or "accepted" or "stopping")
+            intents.Change(current, "uncertain", clock.UtcNow, "execution_or_persistence_failed");
     }
 
     public async Task<ExecutionResult> InterruptExecution(TicketId ticketId,
@@ -73,16 +143,119 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (session is null) return Failure("session_not_running", "No unfinished session for this ticket.");
             if (!workers.TryGetValue(session.SessionId, out var worker) || worker.InterruptOwnedRun is null)
                 return Failure("run_not_owned", "This supervisor does not own the recorded attempt's Run.");
+            var intent = intents.ForAttempt(session.SessionId)!;
+            intent = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
+            if (observer is not null) await observer.Observe("stopping", intent);
             var result = await worker.InterruptOwnedRun(cancellationToken);
             if (!result.Succeeded) return new(false, null, result.Error);
             var completion = await worker.Completion!;
+            if (observer is not null) await observer.Observe("stop_observed", intent);
             var transition = ticketing.TransitionWithPersistence(ticketId, TicketStatus.Interrupted,
-                session.WorkerActorId, () => sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, completion.Error?.Kind, "interrupted"),
+                session.WorkerActorId, () =>
+                {
+                    sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, completion.Error?.Kind, "interrupted");
+                    intents.Change(intent, "finished", clock.UtcNow, "owned_stop_observed", evidence: JsonSerializer.Serialize(completion), exitObservedAt: clock.UtcNow);
+                },
                 reason: "interrupt_requested");
             return transition.Success ? new(true, sessions.Get(session.SessionId), null)
                 : Failure("transition_failed", transition.Error!);
         }
         finally { gate.Release(); }
+    }
+
+    public ExecutionIntent? GetIntent(string id) => intents.Get(id);
+
+    public ExecutionIntent ResolveExecution(string id, int version, ActorId actor, ExecutionResolution resolution)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolution.Reason);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolution.Evidence);
+        var registered = registry.GetExecutionActor(actor.Value);
+        if (registered is null || registered.IsSystem) throw new InvalidOperationException("A registered non-system actor is required.");
+        if (!resolution.ExecutionAbsent) throw new InvalidOperationException("Execution absence must be verified; force release is unavailable.");
+        if (resolution.Kind is not ("not_started" or "stopped_before_accept" or "result_unknown" or "completed_with_evidence"))
+            throw new ArgumentException("Unknown execution resolution kind.");
+        using var owner = intents.TryAcquire() ?? throw new InvalidOperationException("supervisor_busy");
+        var intent = intents.Get(id) ?? throw new ArgumentException("Intent not found.");
+        if (intent.Version != version || intent.State != "uncertain") throw new InvalidOperationException("execution_intent_conflict: reconcile and inspect current version first.");
+        var session = intent.AttemptId is { } attempt ? sessions.Get(attempt) : null;
+        if (intent.AttemptId is not null && (session is null || session.EndedAt is not null || session.TicketId.Value != intent.TicketId || session.WorkerActorId.Value != intent.ActorId))
+            throw new InvalidOperationException("Execution intent/attempt is inconsistent.");
+        if ((session is null && resolution.Kind is "result_unknown" or "completed_with_evidence") ||
+            (session is not null && resolution.Kind is "not_started" or "stopped_before_accept"))
+            throw new InvalidOperationException("Resolution does not match acceptance state.");
+        if (resolution.Kind == "not_started" && intent.ObservedExternalId is not null)
+            throw new InvalidOperationException("Observed external execution requires stopped_before_accept evidence.");
+        if (resolution.Kind == "completed_with_evidence" && (resolution.ExitCode is null || resolution.ProcessExitObservedAt is null || resolution.ProcessExitObservedAt > clock.UtcNow || resolution.ProcessExitObservedAt < session!.StartedAt))
+            throw new ArgumentException("Completed resolution requires an exit code and a valid process exit observation time.");
+        var evidence = JsonSerializer.Serialize(resolution);
+        ExecutionIntent? resolved = null;
+        void Persist()
+        {
+            var current = intents.Get(id)!;
+            if (current.Version != version || current.State != "uncertain") throw new InvalidOperationException("execution_intent_conflict");
+            if (session is not null && sessions.Get(session.SessionId) != session)
+                throw new InvalidOperationException("Attempt changed during resolution.");
+            if (registry.GetExecutionActor(actor.Value) is not { IsSystem: false })
+                throw new InvalidOperationException("Resolution actor changed.");
+            if (session is not null && tickets.Get(session.TicketId)?.Status != TicketStatus.InProgress)
+                throw new InvalidOperationException("Ticket state changed; reconcile explicitly before resolving.");
+            if (session is not null)
+                sessions.End(session.SessionId, clock.UtcNow,
+                    resolution.Kind == "result_unknown" ? null : resolution.ExitCode,
+                    null, resolution.Kind == "result_unknown" ? "unknown" : resolution.ExitCode == 0 ? "succeeded" : "failed");
+            resolved = intents.Change(current, session is null ? "abandoned" : "finished", clock.UtcNow,
+                resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : resolution.Kind,
+                actor: actor.Value, evidence: evidence, exitObservedAt: resolution.ProcessExitObservedAt);
+        }
+        if (session is not null && !(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
+        {
+            var result = ticketing.TransitionWithPersistence(session.TicketId, TicketStatus.Interrupted, actor, Persist,
+                reason: (resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : "completed_with_evidence") + ": " + resolution.Reason);
+            if (!result.Success) throw new InvalidOperationException(result.Error);
+        }
+        else intents.Atomic(() => { Persist(); return true; });
+        return resolved!;
+    }
+
+    public ExecutionSession ResolveLegacyExecution(Guid attempt, ActorId actor, ExecutionResolution resolution)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolution.Reason);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resolution.Evidence);
+        var registered = registry.GetExecutionActor(actor.Value);
+        if (registered is null || registered.IsSystem) throw new InvalidOperationException("A registered non-system actor is required.");
+        if (!resolution.ExecutionAbsent || resolution.Kind is not ("result_unknown" or "completed_with_evidence"))
+            throw new InvalidOperationException("Legacy accepted attempts require verified absence and result_unknown or completed_with_evidence.");
+        using var owner = intents.TryAcquire() ?? throw new InvalidOperationException("supervisor_busy");
+        var session = sessions.Get(attempt) ?? throw new ArgumentException("Attempt not found.");
+        if (resolution.Kind == "completed_with_evidence" && (resolution.ExitCode is null || resolution.ProcessExitObservedAt is null || resolution.ProcessExitObservedAt < session.StartedAt || resolution.ProcessExitObservedAt > clock.UtcNow))
+            throw new ArgumentException("Completion requires exit code and valid process exit observation time.");
+        void Persist()
+        {
+            if (sessions.Get(attempt) != session || session.EndedAt is not null || intents.ForAttempt(attempt) is not null)
+                throw new InvalidOperationException("Legacy attempt changed or has intent ownership.");
+            if (tickets.Get(session.TicketId)?.Status != TicketStatus.InProgress)
+                throw new InvalidOperationException("Legacy ticket state changed; reconcile explicitly before resolving.");
+            if (registry.GetExecutionActor(actor.Value) is not { IsSystem: false })
+                throw new InvalidOperationException("Resolution actor changed.");
+            sessions.End(attempt, clock.UtcNow, resolution.Kind == "result_unknown" ? null : resolution.ExitCode, null,
+                resolution.Kind == "result_unknown" ? "unknown" : resolution.ExitCode == 0 ? "succeeded" : "failed");
+            intents.RecordLegacyResolution(attempt, clock.UtcNow, actor.Value,
+                resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : "completed_with_evidence", JsonSerializer.Serialize(resolution));
+        }
+        if (!(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
+        {
+            var result = ticketing.TransitionWithPersistence(session.TicketId, TicketStatus.Interrupted, actor, Persist,
+                reason: "legacy_recovery: " + resolution.Reason);
+            if (!result.Success) throw new InvalidOperationException(result.Error);
+        }
+        else intents.Atomic(() => { Persist(); return true; });
+        return sessions.Get(attempt)!;
+    }
+
+    public bool ReconcileExecution()
+    {
+        using var owner = intents.TryAcquire() ?? throw new InvalidOperationException("supervisor_busy");
+        return intents.Recover(clock.UtcNow);
     }
 
     public async Task<ProbeResult> ProbeActor(ActorId actorId, CancellationToken cancellationToken = default)
@@ -122,16 +295,25 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     private async Task<ExecutionResult> AcceptSpawn(TicketId ticketId, ActorId actorId, CliKind cli,
-        SpawnRequest request, SpawnResult spawned, string operation, string? expectedId = null, string? bodyId = null)
+        SpawnRequest request, SpawnResult spawned, string operation, ExecutionIntent intent, IDisposable owner,
+        string? baseline = null, string? expectedId = null, string? bodyId = null)
     {
-        if (!spawned.Succeeded) return new(false, null, spawned.Error);
+        if (observer is not null) await observer.Observe("adapter_returned", intent);
+        if (!spawned.Succeeded)
+        {
+            // Adapter failure alone does not prove that no external work was launched.
+            intents.Change(intent, "uncertain", clock.UtcNow, "adapter_rejected_launch_status_unknown", evidence: JsonSerializer.Serialize(spawned.Error));
+            return new(false, null, spawned.Error);
+        }
+        intent = intents.Change(intent, "launching", clock.UtcNow, "capture_observed", observedId: spawned.SessionId);
         if (string.IsNullOrWhiteSpace(spawned.SessionId) || spawned.StartedAt is null || spawned.Completion is null || spawned.InterruptOwnedRun is null ||
             (expectedId is not null && expectedId != spawned.SessionId))
         {
-            await Cleanup(spawned);
+            await RejectOwnedRun(intent, spawned);
             return Failure("invalid_session_capture", "Adapter returned an incomplete or different session capture.");
         }
-        var session = new ExecutionSession(Guid.NewGuid(), spawned.SessionId, ticketId, actorId, cli,
+        if (observer is not null) await observer.Observe("id_observed", intent);
+        var session = new ExecutionSession(intent.ProposedAttemptId, spawned.SessionId, ticketId, actorId, cli,
             request.Model, spawned.StartedAt.Value,
             JsonSerializer.Serialize(new Provenance(operation, "adapter.confirmed_session_event", request)),
             ExternalSessionPk: bodyId, Operation: operation);
@@ -142,29 +324,41 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
                 {
                     if (operation == "spawn" && sessions.ExternalSessionExists(spawned.SessionId))
                         throw new ExistingExternalSessionException();
+                    var admission = CheckAdmission(ticketId, actorId, operation == "spawn" ? TicketStatus.Ready : TicketStatus.Interrupted, out _, out _);
+                    if (admission is not null) throw new InvalidOperationException(admission.Error!.Code);
+                    if (tickets.Get(ticketId)!.UpdatedAt.ToString("O") != intent.TicketVersion)
+                        throw new InvalidOperationException("ticket_changed_since_reservation");
                     sessions.Create(session);
-                }, sessionRef: spawned.SessionId);
+                    intents.Change(intent, "accepted", clock.UtcNow, "attempt_accepted", attempt: session.SessionId);
+                }, sessionRef: spawned.SessionId, baselineJson: baseline);
             if (!transitioned.Success)
             {
-                await Cleanup(spawned);
+                await RejectOwnedRun(intent, spawned);
                 return Failure("transition_failed", transitioned.Error!);
             }
         }
         catch (ExistingExternalSessionException)
         {
-            await Cleanup(spawned);
+            await RejectOwnedRun(intent, spawned);
             return Failure("external_session_exists", "A new spawn returned an already recorded external session ID. Use explicit resume.");
         }
         catch
         {
-            await Cleanup(spawned);
-            throw;
+            // Inspect only after unwinding/rollback, never in an exception filter inside the transaction.
+            // A notification may throw after commit: durable acceptance wins over the lost response.
+            if (intents.Get(intent.IntentId)?.AttemptId != session.SessionId)
+            {
+                await RejectOwnedRun(intent, spawned);
+                throw;
+            }
         }
+        if (observer is not null) await observer.Observe("accepted", intents.Get(intent.IntentId)!);
         // Gate prevents a fast completion from racing session insertion or interruption.
         session = sessions.Get(session.SessionId)!;
         workers.Add(session.SessionId, spawned);
+        ownership.TryAdd(session.SessionId, owner);
         var completion = ObserveCompletion(session, spawned.Completion);
-        return new(true, session, null, completion);
+        return new(true, session, null, completion, intents.Get(intent.IntentId));
     }
 
     private async Task ObserveCompletion(ExecutionSession session, Task<WorkerCompletion> completionTask)
@@ -173,28 +367,85 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         try { completion = await completionTask; }
         catch (Exception ex)
         {
-            completion = new(null, true, new("completion_failed", ErrorKind.unknown, ex.Message, ""), [], []);
+            await gate.WaitAsync();
+            try { PreserveUncertainty(intents.ForAttempt(session.SessionId)); }
+            finally
+            {
+                workers.Remove(session.SessionId);
+                if (ownership.TryRemove(session.SessionId, out var owner)) RetainOrRelease(owner, intents.ForAttempt(session.SessionId));
+                gate.Release();
+            }
+            throw new InvalidOperationException("Completion observation failed; execution remains uncertain.", ex);
         }
+        if (observer is not null) await observer.Observe("completion_observed", intents.ForAttempt(session.SessionId)!);
         await gate.WaitAsync();
         try
         {
             if (sessions.Get(session.SessionId)?.EndedAt is not null) return;
             var error = completion.Error?.Kind ??
                 (completion.ExitCode is not 0 && !completion.Interrupted ? ErrorKind.unknown : (ErrorKind?)null);
-            void End() => sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, error,
-                completion.Interrupted ? "interrupted" : error is null ? "succeeded" : "failed");
-            if (!completion.Interrupted && error is null) { End(); return; }
+            void End()
+            {
+                sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, error,
+                    completion.Interrupted ? "interrupted" : error is null ? "succeeded" : "failed");
+                intents.Change(intents.ForAttempt(session.SessionId)!, "finished", clock.UtcNow,
+                    "completion_observed", evidence: JsonSerializer.Serialize(completion), exitObservedAt: clock.UtcNow);
+            }
+            if (!completion.Interrupted && error is null)
+            {
+                intents.Atomic(() => { End(); return true; });
+                if (observer is not null) await observer.Observe("finished", intents.ForAttempt(session.SessionId)!);
+                return;
+            }
             var target = error == ErrorKind.quota ? TicketStatus.OnHold : TicketStatus.Interrupted;
             var changed = ticketing.TransitionWithPersistence(session.TicketId, target, session.WorkerActorId, End,
                 reason: error?.ToString() ?? "worker_interrupted");
             if (!changed.Success) throw new InvalidOperationException(changed.Error);
         }
-        finally { workers.Remove(session.SessionId); gate.Release(); }
+        catch { PreserveUncertainty(intents.ForAttempt(session.SessionId)); throw; }
+        finally
+        {
+            workers.Remove(session.SessionId);
+            if (ownership.TryRemove(session.SessionId, out var owner)) RetainOrRelease(owner, intents.ForAttempt(session.SessionId));
+            gate.Release();
+        }
     }
 
-    private static async Task Cleanup(SpawnResult spawned)
+    private async Task RejectOwnedRun(ExecutionIntent intent, SpawnResult spawned)
     {
-        if (spawned.InterruptOwnedRun is { } interrupt) await interrupt(CancellationToken.None);
+        try
+        {
+            if (spawned.InterruptOwnedRun is null || spawned.Completion is null)
+            { PreserveUncertainty(intent); return; }
+            var stop = await spawned.InterruptOwnedRun(CancellationToken.None);
+            if (!stop.Succeeded) { PreserveUncertainty(intent); return; }
+            await spawned.Completion;
+            intents.Change(intents.Get(intent.IntentId)!, "abandoned", clock.UtcNow, "stopped_before_accept");
+        }
+        catch { PreserveUncertainty(intent); throw; }
+    }
+
+    private void RetainOrRelease(IDisposable? owner, ExecutionIntent? intent)
+    {
+        if (owner is null) return;
+        // An unresolved owner cannot silently hand its project ownership to another launch.
+        // The durable intent continues fencing after process/service shutdown releases OS handles.
+        if (intent is not null)
+        {
+            bool terminal;
+            try { terminal = intents.Get(intent.IntentId)?.State is "finished" or "abandoned"; }
+            catch { terminal = false; } // An unavailable ledger cannot prove safe release.
+            if (!terminal) { unresolvedOwnership.Add(owner); return; }
+        }
+        owner.Dispose();
+    }
+
+    public void Dispose()
+    {
+        foreach (var pair in ownership)
+            if (ownership.TryRemove(pair.Key, out var owner)) owner.Dispose();
+        while (unresolvedOwnership.TryTake(out var owner)) owner.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private static ExecutionResult Failure(string code, string message) =>

@@ -21,7 +21,7 @@ internal static class LegacySessionSchema
         CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
         CREATE INDEX sessions_actor ON sessions(worker_actor_id,ended_at);
         DELETE FROM meta WHERE key IN ('migration:0017','migration:0018');
-        UPDATE meta SET value='16' WHERE key='schema_version';
+        DROP TABLE IF EXISTS execution_intent_events; DROP TABLE IF EXISTS execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='16' WHERE key='schema_version';
 
         """;
 }

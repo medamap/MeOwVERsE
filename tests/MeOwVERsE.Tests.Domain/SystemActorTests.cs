@@ -57,7 +57,7 @@ public sealed class SystemActorTests : IDisposable
         using (var db = new SqliteTicketingDatabase(Connection)) { }
         Assert.Equal(seeded, Rows("SELECT * FROM actors ORDER BY actor_id"));
         // Reapplying migration 0018 also preserves an existing seed.
-        Sql("DELETE FROM meta WHERE key='migration:0018'; UPDATE meta SET value='17' WHERE key='schema_version'");
+        Sql("DELETE FROM meta WHERE key='migration:0018'; DROP TABLE IF EXISTS execution_intent_events; DROP TABLE IF EXISTS execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='17' WHERE key='schema_version'");
         using (var db = new SqliteTicketingDatabase(Connection)) { }
         Assert.Equal(seeded, Rows("SELECT * FROM actors ORDER BY actor_id"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));

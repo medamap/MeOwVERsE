@@ -30,4 +30,4 @@ public interface IWorkerAdapterResolver
 }
 
 public sealed record ExecutionResult(bool Succeeded, ExecutionSession? Session, AdapterError? Error,
-    Task? Completion = null);
+    Task? Completion = null, ExecutionIntent? Intent = null);

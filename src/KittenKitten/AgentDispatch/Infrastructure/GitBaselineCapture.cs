@@ -27,6 +27,8 @@ public sealed class GitBaselineCapture : IBaselineCapture
             {
                 var entry = entries[i];
                 var path = entry[3..];
+                // Execution ownership files are control state, held exclusively while capturing.
+                if (path.EndsWith(".execution.lock", StringComparison.Ordinal)) continue;
                 Append(path);
                 var fullPath = Path.Combine(repo.TrimEnd('\r', '\n'), path);
                 var info = new FileInfo(fullPath);
