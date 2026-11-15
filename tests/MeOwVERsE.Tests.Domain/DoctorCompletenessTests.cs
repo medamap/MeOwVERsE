@@ -47,7 +47,7 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
     [Fact]
     public async Task EmptyHealthyProjectHasNoFindingsAndPanelsExposeTheSameResults()
     {
-        Assert.Empty(Findings());
+        Assert.Equal("anchor-unconfigured", Assert.Single(Findings()).Code);
         File.WriteAllText(Path.Combine(Mew, "untracked.md"), "orphan");
         var before = File.ReadAllBytes(Path.Combine(root, "project.db"));
         var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(p => p, File.ReadAllBytes);
