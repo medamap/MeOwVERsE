@@ -260,6 +260,12 @@ public sealed class WorkflowCliTests : IDisposable
         Status(id, "accepted");
         var show = Show(id);
         Assert.Equal(2, show.GetProperty("sessions").GetArrayLength());
+        var history = show.GetProperty("sessions");
+        Assert.Equal(history[0].GetProperty("external_session_pk").GetString(), history[1].GetProperty("external_session_pk").GetString());
+        Assert.NotEqual(history[0].GetProperty("session_id").GetGuid(), history[1].GetProperty("session_id").GetGuid());
+        Assert.Equal(1, history[0].GetProperty("attempt_no").GetInt32());
+        Assert.Equal(2, history[1].GetProperty("attempt_no").GetInt32());
+        Assert.True(history[0].GetProperty("recorded_order").GetInt64() < history[1].GetProperty("recorded_order").GetInt64());
         Assert.Equal(2, show.GetProperty("reports").GetArrayLength());
         using var p = Provider();
         Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain(new(id)).IsValid);
@@ -398,6 +404,9 @@ public sealed class WorkflowCliTests : IDisposable
             Assert.Equal("", await stderr);
             using var started = JsonDocument.Parse(await stdout);
             Assert.Equal(started.RootElement.GetProperty("external_session_id").GetString(), session.GetProperty("external_session_id").GetString());
+            Assert.Equal(started.RootElement.GetProperty("session_id").GetGuid(), session.GetProperty("session_id").GetGuid());
+            Assert.Equal(started.RootElement.GetProperty("external_session_pk").GetString(), session.GetProperty("external_session_pk").GetString());
+            Assert.Equal(1, session.GetProperty("attempt_no").GetInt32());
             Status(id, "interrupted");
             var show = Show(id);
             Assert.NotEqual(JsonValueKind.Null, show.GetProperty("sessions")[0].GetProperty("ended_at").ValueKind);

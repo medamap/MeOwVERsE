@@ -1,0 +1,26 @@
+namespace MeOwVERsE.Tests.Domain;
+
+// Historical migration fixtures must undo 0017 before simulating an older schema.
+internal static class LegacySessionSchema
+{
+    internal const string RestoreV16 = """
+        CREATE TABLE sessions_legacy (
+            session_id TEXT PRIMARY KEY NOT NULL, external_session_id TEXT NOT NULL,
+            ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            worker_actor_id TEXT NOT NULL REFERENCES actors(actor_id), cli_kind TEXT NOT NULL,
+            model TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER,
+            error_kind TEXT, capture_provenance TEXT NOT NULL);
+        INSERT INTO sessions_legacy SELECT session_id,external_session_id,ticket_id,worker_actor_id,cli_kind,
+            model,started_at,ended_at,exit_code,error_kind,capture_provenance FROM sessions ORDER BY recorded_order;
+        DROP VIEW sessions;
+        DROP TABLE session_attempts;
+        DROP TABLE external_sessions;
+        ALTER TABLE sessions_legacy RENAME TO sessions;
+        CREATE UNIQUE INDEX sessions_external_session_id ON sessions(external_session_id) WHERE ended_at IS NULL;
+        CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
+        CREATE INDEX sessions_actor ON sessions(worker_actor_id,ended_at);
+        DELETE FROM meta WHERE key='migration:0017';
+        UPDATE meta SET value='16' WHERE key='schema_version';
+
+        """;
+}

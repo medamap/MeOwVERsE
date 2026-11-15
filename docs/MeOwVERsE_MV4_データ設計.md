@@ -214,3 +214,19 @@ document restore Instructions/task.md --version 1 --out recovered-task-v1.md
 doctor は instruction_ref / body_ref の和集合について、内容版なしを `document-uncaptured`、最新版の BLOB 欠落・size/hash 不整合を `document-version-invalid`、現ファイルと最新版の差異を `document-diverged`（Warning）として区別する。実ファイル欠落は従来の `artifact-missing` で検出する。旧 schema に artifact_versions がなくても読み取り専用で未採取と診断し、移行・採取・修復・ファイル書換えを行わない。
 
 FR-M02 の DB 単独復元保証範囲は **採取済みアーカイブと参照文書（instruction_ref / body_ref）** とする。上記 A-core 追記の「artifact_versions は A-docs 待ち」は本追記により解消する。ContextFiles と未採取の作業ファイルは含めない。ContextFiles の鮮度・再生成は 0401 の生成スタンプと生成処理が別途担う。整合 DB バックアップを回復単位とする点は A-core と同じであり、未採取文書を参照だけから推測して復元しない。
+
+### 追記（2026-11-15、SESSION-IDENTITY 案A 採択）
+
+2026-11-11 の監査者決定（行＝実行試行、未終了のみ一意）を土台として、本体の同一性を追加する。schema_version **17**（migration **0017**）では `external_sessions` と `session_attempts` に分離する。履歴を捨てず、全履歴で一意な外部会話と、終了・再開を繰り返す実行を区別するためである。
+
+- 本体: `external_session_pk`、raw `external_session_id`（全履歴 UNIQUE）、`ticket_id`、`owner_actor_id`、`cli_kind`、`external_created_at`（不明なら NULL）、`first_observed_at`、`recorded_at`、`binding_ref`（不明なら NULL）。ticket・owner・CLI は固定する。外部 ID の trim・大小変換や推測 namespace は行わない。
+- 試行: `attempt_id`（既存 `session_id` をそのまま保存）、本体 FK、正整数 `attempt_no`（本体内 UNIQUE）、従来の実行属性全列、`operation`（spawn/resume/unknown）、`outcome`（succeeded/interrupted/failed/unknown）、`legacy_order`、`recorded_order`。ticket・worker・CLI と本体の一致を複合 FK で強制する。本体単位と ticket 単位に `ended_at IS NULL` の部分 UNIQUE を置く。
+- 番号は即時書込トランザクション内の MAX+1 と UNIQUE で保護する。rollback で番号は消費しない。本体＋試行＋ticket 遷移＋event は同一トランザクションで保存する。
+
+試行の終了は会話の終端を意味しない。同 ticket・owner・CLI の記録済み ID への明示 resume は終了後も許可し、本体不変で試行だけを追加する。新規 spawn が既存本体の ID を返した場合は、終了済みであっても拒否する。resume へ暗黙変換せず、後発の所有 Run だけを cleanup する。別 ticket／owner／CLI による取得・resume は拒否する。実在検証失敗・会話消失は DB 不変で失敗し、新規 spawn へ fallback しない。中断は試行 ID に対応する所有 Run に限定し、復旧できない Run を外部 ID だけで停止しない。
+
+0017 は raw 外部 ID の完全一致だけで旧行をグループ化し、最初の旧 rowid の内部 ID を本体 PK、同じ行の started_at を first_observed_at とする。external_created_at は NULL、旧 operation/outcome は推測せず unknown。attempt_no は旧 rowid 順の 1 始まり、legacy_order と recorded_order は旧 rowid を保存する。時刻の逆転や壊れた provenance、非 UUID の旧 ID だけを理由に履歴を捨てない。ticket・owner・CLI 不一致、未終了重複、欠損参照などの同一性衝突は一覧をエラーで報告し、meta・DDL を含む移行全体を rollback する。自動統合・分割・改名・行削除はしない。修正判断後の再試行でも対応と番号は決定的である。
+
+移行前後で全旧列と記録順、events／verdicts の全列・payload・判定チェーンのハッシュの完全一致を検証する。verdict・handoff の session_ref は別用途の参照であり、FK 化・書換え・推測リンク追加をしない。保守時には worker と旧バイナリの書込みを停止し、整合バックアップを取る。commit 後の復帰は新規書込み前のバックアップが基本であり、新しい試行が生じた後の自動 downgrade は提供しない。
+
+読取専用 `sessions` view は旧列を JOIN で再現し、本体 ID・試行番号等を加える。CLI show・Board・IPC は既存 `session_id` と外部 ID の意味を維持し、本体 ID と attempt_no を追加する。順序は view の暗黙 rowid に頼らず `recorded_order` を使う。doctor の滞留検査は試行を参照し、親子不一致・番号重複も診断する。未終了記録をプロセス生存の証明とはしない。MCP の権限・ツールは増やさない。実 CLI の会話消失／不在 ID 検証（SI-16）、複数ホスト予約・再起動復旧は別途受入対象とする。

@@ -5,12 +5,15 @@ namespace MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 
 public sealed record ExecutionSession(Guid SessionId, string ExternalSessionId, TicketId TicketId,
     ActorId WorkerActorId, CliKind CliKind, string Model, DateTimeOffset StartedAt,
-    string CaptureProvenance, DateTimeOffset? EndedAt = null, int? ExitCode = null, ErrorKind? ErrorKind = null);
+    string CaptureProvenance, DateTimeOffset? EndedAt = null, int? ExitCode = null, ErrorKind? ErrorKind = null,
+    string? ExternalSessionPk = null, int AttemptNo = 0, long RecordedOrder = 0,
+    string Operation = "unknown", string Outcome = "unknown");
 
 public interface ISessionRepository
 {
     void Create(ExecutionSession session);
-    void End(Guid sessionId, DateTimeOffset endedAt, int? exitCode, ErrorKind? errorKind);
+    bool ExternalSessionExists(string externalSessionId);
+    void End(Guid sessionId, DateTimeOffset endedAt, int? exitCode, ErrorKind? errorKind, string? outcome = null);
     ExecutionSession? Get(Guid sessionId);
     IReadOnlyList<ExecutionSession> GetByTicket(TicketId ticketId);
     IReadOnlyList<ExecutionSession> GetUnfinishedByActor(ActorId actorId);

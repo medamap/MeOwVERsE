@@ -203,7 +203,7 @@ public sealed class JudgmentTests : IDisposable
     public void V4UpgradePreservesDataAndMigrationFailureRollsBackAndRetries(bool fail)
     {
         using (var p = Provider()) { _ = Ticket(p); }
-        Execute("DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; DROP TABLE active_prompt_templates; DROP TABLE prompt_templates; DROP TABLE branch_strategy; DROP TABLE dev_milestones; DELETE FROM meta WHERE key IN ('migration:0013','migration:0014'); DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
+        Execute(LegacySessionSchema.RestoreV16 + "DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; DROP TABLE active_prompt_templates; DROP TABLE prompt_templates; DROP TABLE branch_strategy; DROP TABLE dev_milestones; DELETE FROM meta WHERE key IN ('migration:0013','migration:0014'); DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; UPDATE meta SET value='4' WHERE key='schema_version'");
         var tickets = Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -220,7 +220,7 @@ public sealed class JudgmentTests : IDisposable
             _ = p.GetRequiredService<IVerdictLedger>().GetAll();
             Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         }
-        Assert.Equal("16", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("17", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(tickets, Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
         Assert.Equal("3", Scalar("SELECT count(*) FROM pragma_foreign_key_list('verdicts')"));
@@ -240,7 +240,7 @@ public sealed class JudgmentTests : IDisposable
             hashes = p.GetRequiredService<IVerdictLedger>().GetByTicket(id).Select(v => v.EntryHash).ToArray();
         }
         // Rebuild the actual v7 CHECK constraint, preserving populated self-references.
-        Execute("""
+        Execute(LegacySessionSchema.RestoreV16 + """
             PRAGMA foreign_keys=OFF;
             BEGIN;
             ALTER TABLE verdicts RENAME TO verdicts_source;
@@ -265,7 +265,7 @@ public sealed class JudgmentTests : IDisposable
         Assert.Equal(hashes, ledger.GetByTicket(id).Select(v => v.EntryHash));
         Record(upgraded, Create(id, VerdictDecision.Fail));
         Assert.True(upgraded.GetRequiredService<JudgmentService>().VerifyChain(id).IsValid);
-        Assert.Equal("16", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("17", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
     }
 
     [Fact]

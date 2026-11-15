@@ -134,6 +134,9 @@ public sealed class NyajestyTests : IAsyncLifetime
         var detail = Api.Get(ticket.Id.Value);
         Assert.Contains(detail.Sections, s => s.Content.Contains("instruction evidence"));
         Assert.Contains(detail.Sections, s => s.Title == "セッション履歴" && s.Content.Contains("recorded-model") && s.Content.Contains("external-session"));
+        using var sessionHistory = JsonDocument.Parse(detail.Sections.Single(s => s.Title == "セッション履歴").Content);
+        Assert.False(string.IsNullOrWhiteSpace(sessionHistory.RootElement[0].GetProperty("ExternalSessionPk").GetString()));
+        Assert.Equal(1, sessionHistory.RootElement[0].GetProperty("AttemptNo").GetInt32());
         Assert.Contains(detail.Sections, s => s.Content.Contains("report evidence"));
         Assert.Contains(detail.Sections, s => s.Content.Contains("不一致"));
         Assert.Contains(detail.Sections, s => s.Content.Contains(rejected.Verdict.VerdictId.ToString()));

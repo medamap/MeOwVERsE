@@ -258,6 +258,21 @@ public sealed class WorkerAdapterTests : IDisposable
         Assert.True((await original.Completion).Interrupted);
     }
 
+    [Fact(DisplayName = "SI-08: a stale Run handle cannot interrupt a later Run with the same external ID")]
+    public async Task CleanupIsOwnedByRunRatherThanExternalId()
+    {
+        await using var adapter = Adapter("success");
+        var old = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
+        await old.Completion!.WaitAsync(Timeout);
+        var next = await adapter.ResumeAsync(new(ExistingId, directory, "workspace-write", "fake-model", "prompt"),
+            new FakeCliInvocation(Script, "interruptible")).WaitAsync(Timeout);
+        Assert.NotNull(old.InterruptOwnedRun); Assert.NotNull(next.InterruptOwnedRun);
+        Assert.True((await old.InterruptOwnedRun!(CancellationToken.None)).Succeeded);
+        Assert.False(next.Completion!.IsCompleted);
+        Assert.True((await next.InterruptOwnedRun!(CancellationToken.None)).Succeeded);
+        Assert.True((await next.Completion).Interrupted);
+    }
+
     [Fact]
     public async Task MalformedProbeReturnsFailureSnapshot()
     {
