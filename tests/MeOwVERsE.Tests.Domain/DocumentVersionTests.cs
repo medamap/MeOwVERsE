@@ -112,7 +112,7 @@ public sealed class DocumentVersionTests : IDisposable
     public void DoctorTreatsLegacySchemaAsUncapturedWithoutMigrating()
     {
         using (var p = Provider()) Ticket(p, "legacy.md");
-        Sql("DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; UPDATE meta SET value='15' WHERE key='schema_version'");
+        Sql(LegacySessionSchema.RestoreV16 + "DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; UPDATE meta SET value='15' WHERE key='schema_version'");
         var before = File.ReadAllBytes(Db);
         Assert.Contains(new SqliteDoctorSource(Connection, root, Mew).Diagnose(DateTimeOffset.UtcNow),
             f => f.Code == "document-uncaptured" && f.Subject == "legacy.md");
@@ -122,7 +122,7 @@ public sealed class DocumentVersionTests : IDisposable
     public void MigrationFrom15IsAtomicAndKeepsCapturedArchiveBlobs()
     {
         using (var p = Provider()) p.GetRequiredService<DocumentVersionStore>().Versions("r.md");
-        Sql("DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; UPDATE meta SET value='15' WHERE key='schema_version'; INSERT INTO archive_blobs VALUES('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',0,x''); CREATE TABLE artifact_versions(conflict TEXT)");
+        Sql(LegacySessionSchema.RestoreV16 + "DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; UPDATE meta SET value='15' WHERE key='schema_version'; INSERT INTO archive_blobs VALUES('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',0,x''); CREATE TABLE artifact_versions(conflict TEXT)");
         Assert.Throws<SqliteException>(() => new SqliteTicketingDatabase(Connection));
         using (var c = new SqliteConnection(Connection))
         {

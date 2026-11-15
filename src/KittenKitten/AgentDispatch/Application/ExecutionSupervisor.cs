@@ -13,7 +13,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     IBaselineCapture baselines, IClock clock)
 {
     private readonly SemaphoreSlim gate = new(1, 1);
-    private readonly Dictionary<Guid, Task<WorkerCompletion>> workers = [];
+    private readonly Dictionary<Guid, SpawnResult> workers = [];
+    private sealed class ExistingExternalSessionException : Exception;
     private sealed record Provenance(string Operation, string Capture, SpawnRequest Request);
 
     public async Task<ExecutionResult> StartExecution(TicketId ticketId, ActorId actorId, SpawnRequest request,
@@ -30,7 +31,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             var recorded = ticketing.RecordBaseline(ticketId, baseline);
             if (!recorded.Success) return Failure("baseline_rejected", recorded.Error!);
             var spawned = await adapter!.SpawnAsync(request, cancellationToken);
-            return await AcceptSpawn(ticketId, actorId, actor!.CliKind!.Value, request, adapter, spawned, "spawn");
+            return await AcceptSpawn(ticketId, actorId, actor!.CliKind!.Value, request, spawned, "spawn");
         }
         finally { gate.Release(); }
     }
@@ -50,13 +51,14 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             Provenance? provenance;
             try { provenance = JsonSerializer.Deserialize<Provenance>(previous.CaptureProvenance); }
             catch (JsonException) { return Failure("resume_context_missing", "Recorded invocation context is invalid."); }
-            if (provenance is null) return Failure("resume_context_missing", "Recorded invocation context is missing.");
+            if (provenance?.Request is null || provenance.Request.TicketId != ticketId.Value)
+                return Failure("resume_context_missing", "Recorded invocation context is missing or belongs to another ticket.");
             var request = promptReference is null ? provenance.Request : provenance.Request with { PromptReference = promptReference };
             // No writes, including baseline or events, precede adapter existence verification.
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
                 request.Sandbox, previous.Model, request.PromptReference), cancellationToken);
-            return await AcceptSpawn(ticketId, actorId, previous.CliKind, request, adapter, resumed, "resume",
-                previous.ExternalSessionId);
+            return await AcceptSpawn(ticketId, actorId, previous.CliKind, request, resumed, "resume",
+                previous.ExternalSessionId, previous.ExternalSessionPk);
         }
         finally { gate.Release(); }
     }
@@ -69,13 +71,13 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         {
             var session = sessions.GetByTicket(ticketId).SingleOrDefault(s => s.EndedAt is null);
             if (session is null) return Failure("session_not_running", "No unfinished session for this ticket.");
-            var adapter = adapters.Resolve(session.CliKind);
-            if (adapter is null) return Failure("adapter_missing", "No adapter is registered for this CLI.");
-            var result = await adapter.InterruptAsync(session.ExternalSessionId, cancellationToken);
+            if (!workers.TryGetValue(session.SessionId, out var worker) || worker.InterruptOwnedRun is null)
+                return Failure("run_not_owned", "This supervisor does not own the recorded attempt's Run.");
+            var result = await worker.InterruptOwnedRun(cancellationToken);
             if (!result.Succeeded) return new(false, null, result.Error);
-            var completion = workers.TryGetValue(session.SessionId, out var worker) ? await worker : null;
+            var completion = await worker.Completion!;
             var transition = ticketing.TransitionWithPersistence(ticketId, TicketStatus.Interrupted,
-                session.WorkerActorId, () => sessions.End(session.SessionId, clock.UtcNow, completion?.ExitCode, completion?.Error?.Kind),
+                session.WorkerActorId, () => sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, completion.Error?.Kind, "interrupted"),
                 reason: "interrupt_requested");
             return transition.Success ? new(true, sessions.Get(session.SessionId), null)
                 : Failure("transition_failed", transition.Error!);
@@ -120,35 +122,47 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     private async Task<ExecutionResult> AcceptSpawn(TicketId ticketId, ActorId actorId, CliKind cli,
-        SpawnRequest request, IWorkerAdapter adapter, SpawnResult spawned, string operation, string? expectedId = null)
+        SpawnRequest request, SpawnResult spawned, string operation, string? expectedId = null, string? bodyId = null)
     {
         if (!spawned.Succeeded) return new(false, null, spawned.Error);
-        if (string.IsNullOrWhiteSpace(spawned.SessionId) || spawned.StartedAt is null || spawned.Completion is null ||
+        if (string.IsNullOrWhiteSpace(spawned.SessionId) || spawned.StartedAt is null || spawned.Completion is null || spawned.InterruptOwnedRun is null ||
             (expectedId is not null && expectedId != spawned.SessionId))
         {
-            if (spawned.SessionId is not null) await adapter.InterruptAsync(spawned.SessionId);
+            await Cleanup(spawned);
             return Failure("invalid_session_capture", "Adapter returned an incomplete or different session capture.");
         }
         var session = new ExecutionSession(Guid.NewGuid(), spawned.SessionId, ticketId, actorId, cli,
             request.Model, spawned.StartedAt.Value,
-            JsonSerializer.Serialize(new Provenance(operation, "adapter.confirmed_session_event", request)));
+            JsonSerializer.Serialize(new Provenance(operation, "adapter.confirmed_session_event", request)),
+            ExternalSessionPk: bodyId, Operation: operation);
         try
         {
             var transitioned = ticketing.TransitionWithPersistence(ticketId, TicketStatus.InProgress, actorId,
-                () => sessions.Create(session), sessionRef: spawned.SessionId);
+                () =>
+                {
+                    if (operation == "spawn" && sessions.ExternalSessionExists(spawned.SessionId))
+                        throw new ExistingExternalSessionException();
+                    sessions.Create(session);
+                }, sessionRef: spawned.SessionId);
             if (!transitioned.Success)
             {
-                await adapter.InterruptAsync(spawned.SessionId);
+                await Cleanup(spawned);
                 return Failure("transition_failed", transitioned.Error!);
             }
         }
+        catch (ExistingExternalSessionException)
+        {
+            await Cleanup(spawned);
+            return Failure("external_session_exists", "A new spawn returned an already recorded external session ID. Use explicit resume.");
+        }
         catch
         {
-            await adapter.InterruptAsync(spawned.SessionId);
+            await Cleanup(spawned);
             throw;
         }
         // Gate prevents a fast completion from racing session insertion or interruption.
-        workers.Add(session.SessionId, spawned.Completion);
+        session = sessions.Get(session.SessionId)!;
+        workers.Add(session.SessionId, spawned);
         var completion = ObserveCompletion(session, spawned.Completion);
         return new(true, session, null, completion);
     }
@@ -167,7 +181,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (sessions.Get(session.SessionId)?.EndedAt is not null) return;
             var error = completion.Error?.Kind ??
                 (completion.ExitCode is not 0 && !completion.Interrupted ? ErrorKind.unknown : (ErrorKind?)null);
-            void End() => sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, error);
+            void End() => sessions.End(session.SessionId, clock.UtcNow, completion.ExitCode, error,
+                completion.Interrupted ? "interrupted" : error is null ? "succeeded" : "failed");
             if (!completion.Interrupted && error is null) { End(); return; }
             var target = error == ErrorKind.quota ? TicketStatus.OnHold : TicketStatus.Interrupted;
             var changed = ticketing.TransitionWithPersistence(session.TicketId, target, session.WorkerActorId, End,
@@ -175,6 +190,11 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (!changed.Success) throw new InvalidOperationException(changed.Error);
         }
         finally { workers.Remove(session.SessionId); gate.Release(); }
+    }
+
+    private static async Task Cleanup(SpawnResult spawned)
+    {
+        if (spawned.InterruptOwnedRun is { } interrupt) await interrupt(CancellationToken.None);
     }
 
     private static ExecutionResult Failure(string code, string message) =>

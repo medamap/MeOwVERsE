@@ -95,7 +95,8 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode",
         var (run, _, _, captured) = Launch(operation, directory, arguments, expectedId, cancellationToken);
         var id = await captured.Task;
         if (id is not null)
-            return new SpawnResult(id, run.StartedAt, null, run.Completion);
+            return new SpawnResult(id, run.StartedAt, null, run.Completion)
+            { InterruptOwnedRun = token => InterruptRun(run, token) };
         var completion = await run.Completion;
         return SpawnResult.Failed(completion.Error ?? ProtocolError("missing_session_id", "No confirmed session ID was received."));
     }
@@ -215,6 +216,13 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode",
         cancellationToken.ThrowIfCancellationRequested();
         if (!active.TryGetValue(sessionRef, out var run))
             return new(false, ProtocolError("session_not_running", "No running process for this session."));
+        return await InterruptRun(run, cancellationToken);
+    }
+
+    private static async Task<InterruptResult> InterruptRun(Run run, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (run.Completion.IsCompleted) return new(true, null);
         run.Interrupted = true;
         Kill(run);
         await run.Completion.WaitAsync(cancellationToken);

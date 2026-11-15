@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 namespace MeOwVERsE.KittenKitten.Core.Infrastructure;
 
 /// <summary>Shared project DB connection, migrations and transaction boundary for Ticketing and Registry.</summary>
-public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
+public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
 {
     private readonly object gate = new();
     private readonly SqliteConnection connection;
@@ -95,7 +95,9 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             throw new InvalidOperationException($"Unsupported ticketing schema version: {version}.");
         for (var next = version + 1; next <= Migrations.Length; next++)
         {
+            var evidence = next == 17 ? PrepareSessionIdentityMigration() : null;
             Execute(Migrations[next - 1]);
+            if (evidence is not null) VerifySessionIdentityMigration(evidence);
             Execute("INSERT INTO meta(key,value) VALUES($key,$value)",
                 ("$key", $"migration:{next:D4}"), ("$value", Utc(DateTimeOffset.UtcNow)));
             Execute("INSERT INTO meta(key,value) VALUES('schema_version',$version) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -343,7 +345,8 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             ref TEXT NOT NULL, version INTEGER NOT NULL, blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
             size INTEGER NOT NULL, captured_at TEXT NOT NULL, captured_by TEXT NOT NULL,
             source TEXT NOT NULL CHECK(source IN ('report','instruction','manual')), PRIMARY KEY(ref,version));
-        """];
+        """,
+        SessionIdentitySchema];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);

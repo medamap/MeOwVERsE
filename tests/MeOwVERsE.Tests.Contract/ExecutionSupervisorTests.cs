@@ -49,6 +49,10 @@ public sealed class ExecutionSupervisorTests
         Assert.NotNull(session.EndedAt);
         Assert.Equal(0, session.ExitCode);
         Assert.Null(session.ErrorKind);
+        Assert.Equal("spawn", session.Operation);
+        Assert.Equal("succeeded", session.Outcome);
+        Assert.Equal(1, session.AttemptNo);
+        Assert.False(string.IsNullOrWhiteSpace(session.ExternalSessionPk));
         Assert.Equal(CliKind.Fake, session.CliKind);
         Assert.Equal(Worker, session.WorkerActorId);
         Assert.Contains("spawn", session.CaptureProvenance);
@@ -77,6 +81,7 @@ public sealed class ExecutionSupervisorTests
         await result.Completion!.WaitAsync(Timeout);
         Assert.Equal(status, env.Ticket(id).Status);
         Assert.Equal(error, Assert.Single(env.Sessions.GetByTicket(id)).ErrorKind);
+        Assert.Equal("failed", Assert.Single(env.Sessions.GetByTicket(id)).Outcome);
         Assert.Equal(error.ToString(), env.Events.GetAll().Last().Reason);
         Assert.Equal(1, env.Adapter.SpawnCalls);
         Assert.Equal(0, env.Adapter.ResumeCalls);
@@ -93,7 +98,7 @@ public sealed class ExecutionSupervisorTests
         var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
         Assert.True(env.Ticketing.Transition(id, TicketStatus.Interrupted, Worker, "test interruption").Success);
-        env.Execute("UPDATE sessions SET external_session_id='" + externalId + "'");
+        env.Execute("UPDATE external_sessions SET external_session_id='" + externalId + "'");
         var before = env.Dump();
         var result = await env.Supervisor.ResumeExecution(id, Worker).WaitAsync(Timeout);
         Assert.False(result.Succeeded);
@@ -208,7 +213,7 @@ public sealed class ExecutionSupervisorTests
         await using var env = await Environment.Create("interruptible");
         var id = env.Ready();
         var events = env.Events.GetAll().Count;
-        env.Execute("CREATE TRIGGER fail_session BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'test failure'); END");
+        env.Execute("CREATE TRIGGER fail_session BEFORE INSERT ON session_attempts BEGIN SELECT RAISE(ABORT,'test failure'); END");
         await Assert.ThrowsAsync<SqliteException>(() => env.Start(id));
         Assert.Equal(TicketStatus.Ready, env.Ticket(id).Status);
         Assert.Empty(env.Sessions.GetByTicket(id));
@@ -284,13 +289,175 @@ public sealed class ExecutionSupervisorTests
         Assert.Empty(reopened.GetUnfinishedByActor(Worker));
     }
 
+    [Fact(DisplayName = "SI-01/03/14: completion then three explicit resumes retain one body and four attempts")]
+    public async Task ThreeResumesRetainBodyAndAppendOrder()
+    {
+        await using var env = await Environment.Create();
+        var id = env.Ready();
+        var result = await env.Start(id);
+        var firstId = result.Session!.SessionId;
+        var bodyBefore = env.Dump("external_sessions");
+        for (var i = 0; i < 3; i++)
+        {
+            await result.Completion!.WaitAsync(Timeout);
+            Assert.True(env.Ticketing.Transition(id, TicketStatus.Interrupted, Worker, "resume test").Success);
+            result = await env.Supervisor.ResumeExecution(id, Worker);
+            Assert.True(result.Succeeded);
+        }
+        await result.Completion!.WaitAsync(Timeout);
+        using var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        var history = new SqliteSessionRepository(db).GetByTicket(id);
+        Assert.Equal(4, history.Count);
+        Assert.Equal(bodyBefore, env.Dump("external_sessions"));
+        Assert.Equal(firstId, history[0].SessionId);
+        Assert.Equal(4, history.Select(s => s.SessionId).Distinct().Count());
+        using var c = env.Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT count(*) FROM external_sessions"; Assert.Equal(1L, cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT group_concat(attempt_no, ',') FROM (SELECT attempt_no FROM session_attempts ORDER BY recorded_order)";
+        Assert.Equal("1,2,3,4", cmd.ExecuteScalar());
+    }
+
+    [Theory(DisplayName = "SI-04: a new spawn cannot reuse an ended external ID")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpawnCannotReuseEndedBody(bool sameTicket)
+    {
+        await using var env = await Environment.Create();
+        var id = env.Ready(); var first = await env.Start(id); await first.Completion!.WaitAsync(Timeout);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Processed, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.InReview, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Rejected, Worker, "test").Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Ready, Worker).Success);
+        var target = sameTicket ? id : env.Ready();
+        var events = env.Events.GetAll().Count;
+        var bodyBefore = env.Dump("external_sessions", "session_attempts");
+        env.Adapter.SpawnInvocation = new(Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), "interruptible");
+        var second = await env.Start(target);
+        Assert.False(second.Succeeded);
+        Assert.Equal("external_session_exists", second.Error!.Code);
+        Assert.Equal(bodyBefore, env.Dump("external_sessions", "session_attempts"));
+        Assert.True((await env.Adapter.LastSpawn!.Completion!.WaitAsync(Timeout)).Interrupted);
+        Assert.Equal(TicketStatus.Ready, env.Ticket(target).Status);
+        Assert.Single(env.Sessions.GetByTicket(id));
+        Assert.Equal(events, env.Events.GetAll().Count);
+    }
+
+    [Theory(DisplayName = "SI-09: body, attempt and event insertion failures roll back admission")]
+    [InlineData("external_sessions")]
+    [InlineData("session_attempts")]
+    [InlineData("events")]
+    public async Task AdmissionFailureRollsBackBodyAttemptAndNumber(string table)
+    {
+        await using var env = await Environment.Create("interruptible");
+        var id = env.Ready(); var eventCount = env.Events.GetAll().Count;
+        env.Execute($"CREATE TRIGGER fail_admission BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'test'); END");
+        await Assert.ThrowsAsync<SqliteException>(() => env.Start(id));
+        Assert.Empty(env.Sessions.GetByTicket(id)); Assert.Equal(TicketStatus.Ready, env.Ticket(id).Status);
+        Assert.Equal(eventCount, env.Events.GetAll().Count);
+        using (var c = env.Open()) using (var cmd = c.CreateCommand())
+        { cmd.CommandText = "SELECT count(*) FROM external_sessions"; Assert.Equal(0L, cmd.ExecuteScalar()); }
+        env.Execute("DROP TRIGGER fail_admission");
+        var retry = await env.Start(id); Assert.True(retry.Succeeded); Assert.Equal(1, retry.Session!.AttemptNo);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await retry.Completion!.WaitAsync(Timeout);
+    }
+
+    [Fact(DisplayName = "SI-09: a failed resume consumes no number and changes no body or signed event")]
+    public async Task FailedResumeDoesNotConsumeNumber()
+    {
+        await using var env = await Environment.Create("interruptible");
+        var id = env.Ready(); var first = await env.Start(id);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await first.Completion!.WaitAsync(Timeout);
+        env.Execute("CREATE TRIGGER fail_resume BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'test'); END");
+        var before = env.Dump();
+        await Assert.ThrowsAsync<SqliteException>(() => env.Supervisor.ResumeExecution(id, Worker));
+        Assert.Equal(before, env.Dump());
+        env.Execute("DROP TRIGGER fail_resume");
+        var retry = await env.Supervisor.ResumeExecution(id, Worker);
+        Assert.True(retry.Succeeded); Assert.Equal(2, retry.Session!.AttemptNo);
+        Assert.Equal(first.Session!.ExternalSessionPk, retry.Session.ExternalSessionPk);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await retry.Completion!.WaitAsync(Timeout);
+    }
+
+    [Theory(DisplayName = "SI-02/05: DB forbids ticket, owner and CLI mismatch and duplicate numbers")]
+    [InlineData("ticket_id", "other")]
+    [InlineData("worker_actor_id", "gemini")]
+    [InlineData("cli_kind", "codex")]
+    [InlineData("attempt_no", "1")]
+    public async Task DatabaseEnforcesParentOwnershipAndAttemptNumbers(string column, string value)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var first = await env.Start(id); await first.Completion!.WaitAsync(Timeout);
+        // The other ticket exists, so a ticket mismatch cannot fail merely because its FK is absent.
+        var other = env.Ready(); if (column == "ticket_id") value = other.Value;
+        var columns = new[] { "external_session_pk", "attempt_no", "ticket_id", "worker_actor_id", "cli_kind", "model", "started_at", "ended_at", "capture_provenance", "operation", "outcome" };
+        var projection = columns.Select(c => c == column ? "'" + value + "'" : c == "attempt_no" ? "2" : c);
+        var before = env.Dump();
+        Assert.Throws<SqliteException>(() => env.Execute("PRAGMA foreign_keys=ON; INSERT INTO session_attempts(attempt_id," + string.Join(',', columns) + ",recorded_order) SELECT 'bad'," + string.Join(',', projection) + ",2 FROM session_attempts"));
+        Assert.Equal(before, env.Dump());
+    }
+
+    [Fact(DisplayName = "SI-02: two connections serialize MAX+1 and allow only one unfinished resume")]
+    public async Task TwoConnectionsCannotAdmitTwoAttempts()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var first = await env.Start(id); await first.Completion!.WaitAsync(Timeout);
+        using var db1 = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        using var db2 = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        var next = first.Session! with { SessionId = Guid.NewGuid(), Operation = "resume", EndedAt = null, AttemptNo = 0 };
+        async Task<bool> Insert(SqliteSessionRepository repo)
+        {
+            return await Task.Run(() => { try { repo.Create(next with { SessionId = Guid.NewGuid() }); return true; } catch (SqliteException) { return false; } });
+        }
+        var results = await Task.WhenAll(Insert(new(db1)), Insert(new(db2)));
+        Assert.Single(results, r => r); var history = env.Sessions.GetByTicket(id);
+        Assert.Equal(new[] { 1, 2 }, history.Select(a => a.AttemptNo));
+        Assert.Single(history, a => a.EndedAt is null);
+    }
+
+    [Fact(DisplayName = "SI-05: another actor cannot resume a recorded body before calling the adapter")]
+    public async Task AnotherOwnerCannotResume()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready(); var first = await env.Start(id);
+        await first.Completion!.WaitAsync(Timeout);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Interrupted, Worker, "test").Success);
+        var other = new ActorId("other-worker");
+        env.Registry.RegisterActor(new(other, "Other", ActorKind.Cli, DateTimeOffset.UtcNow, CliKind.Fake, "fake-cli.sh", "probe"));
+        env.Registry.UpdateProbe(other, env.Registry.GetActor(Worker)!.ProbeSnapshot!);
+        env.Registry.SetState(other, ActorState.Active);
+        var before = env.Dump(); var result = await env.Supervisor.ResumeExecution(id, other);
+        Assert.Equal("session_owner_mismatch", result.Error!.Code); Assert.Equal(0, env.Adapter.ResumeCalls); Assert.Equal(before, env.Dump());
+    }
+
+    [Fact(DisplayName = "SI-02/08: simultaneous resumes preserve the winning Run and terminate each attempt once")]
+    public async Task ConcurrentResumesKeepWinningAttempt()
+    {
+        await using var env = await Environment.Create("interruptible"); var id = env.Ready(); var first = await env.Start(id);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await first.Completion!.WaitAsync(Timeout);
+        var results = await Task.WhenAll(env.Supervisor.ResumeExecution(id, Worker), env.Supervisor.ResumeExecution(id, Worker));
+        var winner = Assert.Single(results, r => r.Succeeded);
+        Assert.Single(results, r => !r.Succeeded); Assert.Equal(1, env.Adapter.ResumeCalls);
+        Assert.False(winner.Completion!.IsCompleted);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await winner.Completion.WaitAsync(Timeout);
+        var history = env.Sessions.GetByTicket(id);
+        Assert.Equal(new[] { 1, 2 }, history.Select(s => s.AttemptNo));
+        Assert.All(history, s => { Assert.NotNull(s.EndedAt); Assert.Equal("interrupted", s.Outcome); });
+        Assert.Equal("resume", history[1].Operation);
+    }
+
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter
     {
         public int SpawnCalls { get; private set; }
+        public FakeCliInvocation? SpawnInvocation { get; set; }
+        public SpawnResult? LastSpawn { get; private set; }
         public int ResumeCalls { get; private set; }
         public Task<ProbeResult> ProbeAsync(CancellationToken cancellationToken = default) => inner.ProbeAsync(cancellationToken);
-        public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default)
-        { SpawnCalls++; return inner.SpawnAsync(request, cancellationToken); }
+        public async Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default)
+        {
+            SpawnCalls++;
+            LastSpawn = SpawnInvocation is { } invocation ? await inner.SpawnAsync(request, invocation, cancellationToken)
+                : await inner.SpawnAsync(request, cancellationToken);
+            return LastSpawn;
+        }
         public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default)
         { ResumeCalls++; return inner.ResumeAsync(request, cancellationToken); }
         public Task<InterruptResult> InterruptAsync(string sessionRef, CancellationToken cancellationToken = default) =>
@@ -351,11 +518,11 @@ public sealed class ExecutionSupervisorTests
         { var connection = new SqliteConnection(ConnectionString); connection.Open(); return connection; }
         public void Execute(string sql)
         { using var connection = Open(); using var command = connection.CreateCommand(); command.CommandText = sql; command.ExecuteNonQuery(); }
-        public string Dump()
+        public string Dump(params string[] tables)
         {
             using var connection = Open();
             List<string> result = [];
-            foreach (var table in new[] { "actors", "tickets", "sessions", "events", "meta" })
+            foreach (var table in tables.Length == 0 ? new[] { "actors", "tickets", "external_sessions", "session_attempts", "events", "meta" } : tables)
             {
                 using var command = connection.CreateCommand(); command.CommandText = $"SELECT * FROM {table} ORDER BY rowid";
                 using var reader = command.ExecuteReader();

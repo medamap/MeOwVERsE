@@ -60,6 +60,39 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
         Assert.Equal(files.Keys.Order(), Directory.GetFiles(root, "*", SearchOption.AllDirectories).Order());
         await Task.CompletedTask;
     }
+    [Fact(DisplayName = "SI-15: doctor keeps stalled semantics and diagnoses corrupt attempt ownership and numbers")]
+    public void SessionIdentityDiagnosticsAreReadOnly()
+    {
+        var id = Ticket().Id.Value;
+        Sql($"UPDATE tickets SET status='in_progress' WHERE ticket_id='{id}'");
+        Assert.Contains(Doctor.ListStalled(), t => t.TicketId == id && t.Reason.StartsWith("in_progress", StringComparison.Ordinal));
+        Sql($"""
+            INSERT INTO external_sessions(external_session_pk,external_session_id,ticket_id,owner_actor_id,cli_kind,first_observed_at,recorded_at)
+                VALUES('body','external','{id}','operator','fake','now','now');
+            INSERT INTO session_attempts(attempt_id,external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,started_at,capture_provenance,operation,outcome,recorded_order)
+                VALUES('first','body',1,'{id}','operator','fake','model','now','original','spawn','unknown',1);
+            """);
+        Assert.DoesNotContain(Doctor.ListStalled(), t => t.TicketId == id);
+        // Simulate offline corruption by removing the protective constraints, not weakening production DDL.
+        Sql($"""
+            PRAGMA foreign_keys=OFF;
+            CREATE TABLE corrupt_attempts AS SELECT * FROM session_attempts;
+            DROP VIEW sessions;
+            DROP TABLE session_attempts;
+            ALTER TABLE corrupt_attempts RENAME TO session_attempts;
+            INSERT INTO session_attempts SELECT 'duplicate',external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,2 FROM session_attempts;
+            UPDATE session_attempts SET worker_actor_id='wrong' WHERE attempt_id='first';
+            INSERT INTO session_attempts SELECT 'orphan','missing',3,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,3 FROM session_attempts WHERE attempt_id='first';
+            """);
+        var before = File.ReadAllBytes(Path.Combine(root, "project.db"));
+        var findings = Findings();
+        Assert.Contains(findings, d => d.Code == "session-parent-mismatch" && d.Subject == "first");
+        Assert.Contains(findings, d => d.Code == "session-parent-mismatch" && d.Subject == "orphan");
+        Assert.Contains(findings, d => d.Code == "session-attempt-number");
+        Assert.Contains(findings, d => d.Code == "session-active-duplicate");
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(root, "project.db")));
+    }
+
     [Fact(DisplayName = "T-REG07: doctor checks zip ledger, manifest and content without repair")]
     public void ArchivesAreCheckedAndOrphansAndMissingRecordsDetected()
     {

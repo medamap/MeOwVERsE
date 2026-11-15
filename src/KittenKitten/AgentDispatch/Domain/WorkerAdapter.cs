@@ -17,6 +17,9 @@ public sealed record WorkerCompletion(int? ExitCode, bool Interrupted, AdapterEr
 public sealed record SpawnResult(string? SessionId, DateTimeOffset? StartedAt,
     AdapterError? Error, Task<WorkerCompletion>? Completion)
 {
+    // Captures the exact Run; callers must never clean up by external ID after an admission failure.
+    [JsonIgnore]
+    public Func<CancellationToken, Task<InterruptResult>>? InterruptOwnedRun { get; init; }
     public bool Succeeded => SessionId is not null && Error is null;
     public static SpawnResult Failed(AdapterError error) => new(null, null, error, null);
 }

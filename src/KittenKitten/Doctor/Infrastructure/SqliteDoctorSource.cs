@@ -72,13 +72,32 @@ public sealed partial class SqliteDoctorSource(string connectionString, string w
         InspectDocuments(connection, transaction, findings);
         InspectArchives(connection, transaction, findings);
         InspectVerdicts(connection, transaction, findings);
+        InspectSessionIdentity(connection, transaction, findings);
         InspectProjectFiles(findings);
         transaction.Commit(); return findings;
     }
+    private static void InspectSessionIdentity(SqliteConnection connection, SqliteTransaction transaction, List<Diagnostic> findings)
+    {
+        if (Rows(connection, transaction, "SELECT name FROM sqlite_master WHERE type='table' AND name='session_attempts'").Count == 0) return;
+        foreach (var row in Rows(connection, transaction, """
+            SELECT a.attempt_id FROM session_attempts a LEFT JOIN external_sessions e ON e.external_session_pk=a.external_session_pk
+            WHERE e.external_session_pk IS NULL OR a.ticket_id<>e.ticket_id OR a.worker_actor_id<>e.owner_actor_id OR a.cli_kind<>e.cli_kind
+            """)) findings.Add(new("session-parent-mismatch", row[0], "Attempt body is missing or its ticket, owner or CLI differs."));
+        foreach (var row in Rows(connection, transaction, """
+            SELECT external_session_pk,attempt_no FROM session_attempts GROUP BY external_session_pk,attempt_no HAVING count(*)>1
+            UNION SELECT external_session_pk,attempt_no FROM session_attempts WHERE attempt_no<1
+            """)) findings.Add(new("session-attempt-number", row[0], "Attempt number is invalid or duplicated.", Evidence: row[1]));
+        foreach (var row in Rows(connection, transaction, """
+            SELECT external_session_pk FROM session_attempts WHERE ended_at IS NULL GROUP BY external_session_pk HAVING count(*)>1
+            UNION SELECT ticket_id FROM session_attempts WHERE ended_at IS NULL GROUP BY ticket_id HAVING count(*)>1
+            """)) findings.Add(new("session-active-duplicate", row[0], "Multiple unfinished attempts share a body or ticket."));
+    }
+
     public IReadOnlyList<StalledTicket> ListStalled(DateTimeOffset before)
     {
         using var connection = Open(); using var transaction = connection.BeginTransaction(deferred: true);
-        var result = Rows(connection, transaction, "SELECT t.ticket_id,t.status,t.updated_at,EXISTS(SELECT 1 FROM sessions s WHERE s.ticket_id=t.ticket_id AND s.ended_at IS NULL) FROM tickets t WHERE status NOT IN ('accepted','cancelled')")
+        var attempts = Rows(connection, transaction, "SELECT name FROM sqlite_master WHERE type='table' AND name='session_attempts'").Count == 0 ? "sessions" : "session_attempts";
+        var result = Rows(connection, transaction, $"SELECT t.ticket_id,t.status,t.updated_at,EXISTS(SELECT 1 FROM {attempts} s WHERE s.ticket_id=t.ticket_id AND s.ended_at IS NULL) FROM tickets t WHERE status NOT IN ('accepted','cancelled')")
             .Select(t => new StalledTicket(t[0], t[1], DateTimeOffset.Parse(t[2], CultureInfo.InvariantCulture),
                 t[1] == "in_progress" && t[3] == "0" ? "in_progress without a live session" : "unchanged for the configured age"))
             .Where(t => t.UpdatedAt < before || t.Reason.StartsWith("in_progress", StringComparison.Ordinal)).ToArray();
