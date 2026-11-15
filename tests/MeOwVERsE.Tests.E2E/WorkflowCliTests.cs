@@ -61,6 +61,26 @@ public sealed class WorkflowCliTests : IDisposable
     }
 
     [Fact]
+    public void ContextGcCliHonorsDefaultsDryRunAndExplicitZeroAge()
+    {
+        for (var i = 0; i < 7; i++) Ok("operator", "context");
+        var generations = Path.Combine(root, ".context-generations");
+        Assert.Equal(7, Directory.GetDirectories(generations).Length);
+        Assert.Empty(Ok("operator", "context", "gc").GetProperty("deleted").EnumerateArray());
+        var dry = Ok("operator", "context", "gc", "--keep", "1", "--min-age-hours", "0", "--dry-run");
+        Assert.True(dry.GetProperty("dry_run").GetBoolean());
+        Assert.Equal(6, dry.GetProperty("deleted").GetArrayLength());
+        Assert.Equal(7, Directory.GetDirectories(generations).Length);
+        var result = Ok("operator", "context", "gc", "--keep", "1", "--min-age-hours", "0");
+        Assert.Equal(6, result.GetProperty("deleted").GetArrayLength());
+        Assert.Single(Directory.GetDirectories(generations));
+        Assert.True(File.Exists(Path.Combine(root, "ContextFiles", "00_purpose.md")));
+        Fails("operator", "context", "gc", "--keep", "0");
+        Fails("operator", "context", "gc", "--min-age-hours", "-1");
+        Fails("unregistered", "context", "gc");
+    }
+
+    [Fact]
     public void HandoffCliPackagesConfirmsAndChecksActorSessionEvidence()
     {
         var id = Ok("operator", "register", "--title", "handoff-cli", "--instruction", Path.Combine(root, "instruction.md"))
