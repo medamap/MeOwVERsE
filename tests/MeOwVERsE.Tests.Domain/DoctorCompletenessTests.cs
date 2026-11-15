@@ -71,7 +71,8 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
         stage.Publish(); stage.Accept();
         var id = Guid.NewGuid();
         Sql($"INSERT INTO archives VALUES('{id}','{ticket.Id.Value}',1,'completed','{stage.ZipPath}','{stage.ZipHash}','{stage.ManifestRef}','{time:O}')");
-        Assert.DoesNotContain(Findings(), d => d.Code.StartsWith("archive-") || d.Code == "orphan-zip");
+        Assert.Contains(Findings(), d => d.Code == "archive-legacy");
+        Assert.DoesNotContain(Findings(), d => (d.Code.StartsWith("archive-", StringComparison.Ordinal) && d.Code != "archive-legacy") || d.Code == "orphan-zip");
         var zipPath = Path.Combine(Mew, stage.ZipPath);
         using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Update))
         {

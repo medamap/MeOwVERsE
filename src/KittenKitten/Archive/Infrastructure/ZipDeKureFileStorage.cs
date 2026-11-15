@@ -83,6 +83,38 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
         }
     }
 
+    public Stream OpenZip(ArchiveRecord record) => File.OpenRead(Resolve(record.ZipPath));
+
+    public void Restore(ArchiveRecord record, Action<Stream> write)
+    {
+        var destination = Resolve(record.ZipPath);
+        if (File.Exists(destination))
+        {
+            using var existing = File.OpenRead(destination);
+            if (Hash(existing) != record.ZipHash) throw new IOException("Existing ZIP differs; refusing overwrite: " + record.ZipPath);
+            return;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var temporary = destination + ".restore-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                write(output); output.Flush(true); output.Position = 0;
+                if (!VerifyStream(output, record).IsMatch) throw new InvalidDataException("Restored ZIP verification failed.");
+            }
+            // Recheck links after writing; Move without overwrite is the publication boundary.
+            destination = Resolve(record.ZipPath);
+            try { File.Move(temporary, destination, overwrite: false); }
+            catch (IOException) when (File.Exists(destination))
+            {
+                using var existing = File.OpenRead(destination);
+                if (Hash(existing) != record.ZipHash) throw new IOException("Existing ZIP differs; refusing overwrite: " + record.ZipPath);
+            }
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
     public ArchiveVerificationResult Verify(ArchiveRecord record)
     {
         try
@@ -205,6 +237,11 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
         public string ZipPath => zipPath;
         public string ZipHash { get; set; } = "";
         public string ManifestRef => zipPath + "!/" + ManifestName;
+        public Stream OpenStaged(string path)
+        {
+            if (!SafeRelative(path)) throw new InvalidDataException("Unsafe staged path.");
+            return File.OpenRead(Path.Combine(stage, path));
+        }
         public void Publish()
         {
             var destination = owner.Resolve(zipPath);

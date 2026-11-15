@@ -25,10 +25,43 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
             staged.ZipPath, staged.ZipHash, staged.ManifestRef, created);
         staged.Publish();
         archives.Save(record);
+        using (var zip = storage.OpenZip(record)) archives.Preserve(record, zip, staged.OpenStaged);
         events.Append(new(Guid.NewGuid(), created, new ActorId("system:zipdekure"), ticketId,
             TicketEventKind.ArchiveBuilt, ArchiveId: record.ArchiveId));
         transaction.Commit();
         staged.Accept();
+        return record;
+    }
+
+    public ArchiveRecord RestoreArchive(Guid archiveId, ActorId actor)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor.Value);
+        using var transaction = transactions.Begin();
+        var record = archives.Get(archiveId) ?? throw new InvalidOperationException("Archive does not exist.");
+        archives.ValidateSnapshot(record);
+        storage.Restore(record, output => archives.CopyZip(record, output));
+        events.Append(new(Guid.NewGuid(), clock.UtcNow, actor, record.TicketId,
+            TicketEventKind.ArchiveRestored, ArchiveId: archiveId));
+        transaction.Commit();
+        return record;
+    }
+
+    public ArchiveRecord PreserveArchive(Guid archiveId, ActorId actor)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor.Value);
+        using var transaction = transactions.Begin();
+        var record = archives.Get(archiveId) ?? throw new InvalidOperationException("Archive does not exist.");
+        var verified = storage.Verify(record);
+        if (!verified.IsMatch) throw new InvalidDataException("Cannot preserve ZIP: " + string.Join("; ", verified.Mismatches.Select(m => m.Detail)));
+        if (archives.HasSnapshot(archiveId)) archives.ValidateSnapshot(record);
+        else
+        {
+            using var zip = storage.OpenZip(record);
+            archives.Preserve(record, zip);
+            events.Append(new(Guid.NewGuid(), clock.UtcNow, actor, record.TicketId,
+                TicketEventKind.ArchivePreserved, ArchiveId: archiveId));
+        }
+        transaction.Commit();
         return record;
     }
 

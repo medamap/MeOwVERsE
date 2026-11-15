@@ -29,6 +29,10 @@ public sealed record ArchiveVerificationResult(IReadOnlyList<ArchiveMismatch> Mi
 public interface IArchiveRepository
 {
     void Save(ArchiveRecord record);
+    bool HasSnapshot(Guid archiveId);
+    void Preserve(ArchiveRecord record, Stream zip, Func<string, Stream>? staged = null);
+    void ValidateSnapshot(ArchiveRecord record);
+    void CopyZip(ArchiveRecord record, Stream destination);
     ArchiveRecord? Get(Guid archiveId);
     IReadOnlyList<ArchiveRecord> GetByTicket(TicketId ticketId);
     int NextSequence(TicketId ticketId);
@@ -39,6 +43,8 @@ public interface IZipDeKureStorage
     IZipDeKureStaging Stage(TicketId ticketId, int seq, string actionKind, DateTimeOffset createdAt,
         IReadOnlyList<ArchiveSourceFile> files);
     ArchiveVerificationResult Verify(ArchiveRecord record);
+    Stream OpenZip(ArchiveRecord record);
+    void Restore(ArchiveRecord record, Action<Stream> write);
 }
 
 // Disposing an unaccepted staging operation removes its output, including a published zip.
@@ -47,6 +53,7 @@ public interface IZipDeKureStaging : IDisposable
     string ZipPath { get; }
     string ZipHash { get; }
     string ManifestRef { get; }
+    Stream OpenStaged(string path);
     void Publish();
     void Accept();
 }

@@ -334,6 +334,8 @@ public static class Program
             });
             app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
                 Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
+            app.Add("archive restore", ([Argument] string id) => Emit(workflow.RestoreArchive(Guid.Parse(id), actor)));
+            app.Add("archive preserve", ([Argument] string id) => Emit(workflow.PreserveArchive(Guid.Parse(id), actor)));
             app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Archive(new(id), action, files)));
             // ConsoleAppFramework arrays use JSON/comma syntax; archive additionally accepts space-separated files.
             if (remaining.FirstOrDefault() == "archive" && remaining.IndexOf("--files") is var filesIndex && filesIndex >= 0)

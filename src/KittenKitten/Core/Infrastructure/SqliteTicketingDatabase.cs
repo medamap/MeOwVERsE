@@ -323,6 +323,20 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
         INSERT INTO force_operations_v14 SELECT * FROM force_operations ORDER BY rowid;
         DROP TABLE force_operations;
         ALTER TABLE force_operations_v14 RENAME TO force_operations;
+        """,
+        """
+        CREATE TABLE archive_blobs (
+            hash TEXT PRIMARY KEY NOT NULL CHECK(length(hash)=64 AND hash NOT GLOB '*[^0-9a-f]*'),
+            size INTEGER NOT NULL CHECK(size>=0), data BLOB NOT NULL CHECK(length(data)=size));
+        CREATE TABLE archive_entries (
+            archive_id TEXT NOT NULL REFERENCES archives(archive_id), path TEXT NOT NULL,
+            ordinal INTEGER NOT NULL CHECK(ordinal>=0), blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
+            size INTEGER NOT NULL CHECK(size>=0), PRIMARY KEY(archive_id,path), UNIQUE(archive_id,ordinal));
+        CREATE TABLE archive_snapshots (
+            archive_id TEXT PRIMARY KEY NOT NULL REFERENCES archives(archive_id),
+            manifest_blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
+            zip_blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash), format_version INTEGER NOT NULL,
+            recipe_version TEXT NOT NULL, content_set_hash TEXT NOT NULL);
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
