@@ -1,6 +1,6 @@
 # GitHub ミラー開設と初回手動リリース
 
-公開方針（boss 決定 2026-11-11）: GitLab は private の正本、GitHub は public の一方向ミラー、ライセンスは MIT。本書は boss の GitHub 認証後に別途実施する手順。KKT-0603 では開設・外部公開・push・Release 作成を行わない。ADD-02 の自動 Release packaging は別作業であり、以下は手動手順である。
+公開方針（boss 決定 2026-11-11）: GitLab は private の正本、GitHub は public の一方向ミラー、ライセンスは MIT。本書は boss の GitHub 認証後に別途実施する手順。KKT-0603 では開設・外部公開・push・Release 作成を行わない。ADD-02 のローカル配布物生成は実装済みである（2026-11-15、DOCS-RECONCILE 照合）。通常は [README](../README.md) の `./build.sh` で全 RID の zip と checksum を作成する。以下は単一 RID の手動生成経路としても利用できる。生成と外部公開は別の操作である。
 
 ## 1. 公開対象と認証
 
@@ -44,7 +44,7 @@ gh repo edit OWNER/MeOwVERsE --default-branch main
 ```sh
 git status --short
 git rev-parse HEAD
-./build.sh
+./build.sh --build-only
 dotnet test
 
 release_stage=$(mktemp -d)

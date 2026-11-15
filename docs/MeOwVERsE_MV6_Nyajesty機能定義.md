@@ -77,3 +77,10 @@
 
 ---
 次工程: MV7 で KittenKitten 側のコマンドと内部処理を、本書と MV5 に整合させて定義する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: アーカイブ取得と診断の現行範囲
+
+理由: §4-2 の成果物受け渡しを保留のまま読ませないため、KKT-0404 の `BoardApiClient.Get` で確定した表示を補足する。チケット詳細はアーカイブ一覧の ZipPath を取得先として提示し、ZIP 内 manifest を表示する。ZIP の HTTP ダウンロード機能を実装したという意味ではない。
+
+Doctor パネルと CLI は同じ診断を使い、ARCHIVE-REBUILD / A-DOCS の保全・文書版不整合、SYSTEM-ACTOR の seed、TRUST-ANCHOR 第1段、SUPERVISOR-RECOVERY の不確定実行、CONTEXT-GC の trash も読み取り専用で報告する。パネルで自動復元・アンカー発行・実行解放・GC を行うものではない。明示操作は [運用手順](operations.md) を参照する。§2.5 の HandoffConfirmed を正本とする KKT-0603 の訂正は維持する。

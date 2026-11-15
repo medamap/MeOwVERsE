@@ -179,3 +179,13 @@
 理由: A-core で未解決だった参照文書の消失・変更に備え、MV4 の A-DOCS 追記に定める artifact_versions と archive_blobs に採取時点の原バイトを保存する。FR-M02 の DB 単独復元保証範囲を「採取済みアーカイブと参照文書（instruction_ref / body_ref）」までとする。報告登録は本文採取と原子的に確定し、指示書は CLI 登録後または手動で採取する。未採取の参照文書は doctor と CLI で明示し、復元可能と扱わない。
 
 ContextFiles と未採取の作業ファイルはこの保証範囲に含めない。ContextFiles の鮮度と再生成は 0401 の生成スタンプが別途担う。復元時は文書版の size/hash を検証し、指定出力先に原バイトを no-overwrite で出力する。手順・版規則・採取点は MV4 の A-DOCS 追記を参照する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: 遷移・主体・正本の現行解釈
+
+理由: 後続チケットで確定した仕様を要件からも辿れるようにする。KKT-0208 の rejected → in_progress は既存の2026-11-11追記どおりであり、履歴を維持する。以下を現行の補足・訂正とする。
+
+- FR-R01 の種別に `system` を追加する。ただし通常の担当者ではなく migration の seed 専用であり、boss・担当・worker・判定・委任等の権限から除外する（SYSTEM-ACTOR / 0018）。詳細は [MV4](MeOwVERsE_MV4_データ設計.md) の「自動イベント主体の正式登録」を参照する。
+- FR-S01〜03 の外部セッション本体／試行の区別と、起動前 intent・project lock・失敗時の業務データ不変と制御履歴追記の区別は、MV4 の SESSION-IDENTITY / SUPERVISOR-RECOVERY 追記を適用する。baseline は起動前に準備し、受理 transaction で本体・試行・状態遷移と同時に確定する。
+- FR-J04 の最終監査 accept は `in_review` を維持する監査意見であり、最終受理は別操作である（KKT-0205 / KKT-0208）。有効な包括委任による受理も FR-T11 の範囲・期限・委任 ID を検証し、最終監査 accept を必要とする（KKT-0504）。
+- FR-M02 の DB 単独回復は、保全済みアーカイブ（ARCHIVE-REBUILD / 0015）と採取済み参照文書（A-DOCS / 0016）を対象とする。未採取ファイルや MewMew 全体の復元を保証しない。採取点・復元・旧データの扱いは MV4 の各追記を参照する。

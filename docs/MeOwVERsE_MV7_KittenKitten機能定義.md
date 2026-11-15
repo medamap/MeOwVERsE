@@ -118,3 +118,14 @@ RQ-B02（boss はコマンドを叩かない）のとおり、boss 権限操作�
 
 ---
 次工程: MV8 で本書までの全要件に対するテスト仕様を設計する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: CLI の現行動作の訂正
+
+理由: §1.4／§2 の verdict による accepted と、FR-J04 の boss 最終受理を区別する。KKT-0205 / KKT-0208 の確定実装では `verdict --result accept` は最終監査意見を追記して in_review を維持し、reject / fail のみ rejected / failed へ遷移する。§2 の `in_review → accepted` を起こすコマンドは `accept` と訂正する。有効な包括委任による受理も最終監査 accept と範囲・期限の検証を要し、委任 ID を記録する（KKT-0504）。
+
+§1.3 の spawn は起動前に intent を予約して baseline を準備し、ID 捕捉後の受理 transaction で baseline・本体・試行・状態・event を確定する（SUPERVISOR-RECOVERY）。§3 の supervisor はプロジェクト単位の singleton で、foreground CLI が worker 完了まで所有する実装である。再起動後に自動で worker を起動・再接続する常駐 daemon を意味しない。`supervisor_busy / recovery_required` と手動復旧の契約は [MV4](MeOwVERsE_MV4_データ設計.md) を参照する。
+
+追加済み CLI は `force-grant`、`transition`、`handoff-confirm / handoff-status`（KKT-0207 / KKT-0402）、`project`（KKT-0503）、`delegation / rollback`（KKT-0504）、`archive preserve / restore`（ARCHIVE-REBUILD）、`document capture / versions / restore`（A-DOCS）、`anchor init / checkpoint`（TRUST-ANCHOR）、`execution show / reconcile / resolve / resolve-legacy`（SUPERVISOR-RECOVERY）、`context gc`（CONTEXT-GC）。全サブコマンドの索引は [README](../README.md#コマンド一覧)、引数と保護規則は [運用手順](operations.md) に置く。
+
+未実装を既実装と誤読しないための注記: §1.3 の `kk probe` と §1.5 の `kk prompt` は現 CLI に登録されていない。ProbeActor / generate_prompt 等のサービス・JSON アダプター経路と区別する。§1.5 の「各アクション完了時に自動 archive」は現行では配線されておらず、`archive <ticket> --action <token> --files ...` で明示構築する（KKT-0208 の後続範囲、現 `WorkflowCommands` に自動呼出なし）。設計上の自動化要求を撤回する訂正ではない。

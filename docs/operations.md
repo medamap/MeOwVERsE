@@ -1,6 +1,6 @@
 # 運用手順（実装済みの操作）
 
-この文書は KKT-0603 時点の実装を辿る入口。設計上の操作名と実 CLI のサブコマンド名を混同しない。`kk` は [README](../README.md) のシェル関数を使う。以下の例は bash/zsh 用で、`<...>` は実値に置換する表記である。
+この文書は schema 0019（2026-11-15、DOCS-RECONCILE）時点の実装を辿る入口。設計上の操作名と実 CLI のサブコマンド名を混同しない。`kk` は [README](../README.md) のシェル関数を使う。以下の例は bash/zsh 用で、`<...>` は実値に置換する表記である。
 
 ## 対象と役割の確認
 
@@ -15,6 +15,7 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 - boss は人間。発行承認、委任、最終受理を判断する。Actor 名の指定は OS 認証ではなく、AI による boss の名乗りを許可する仕組みではない。
 - auditor は Active + `top-level` タグの Actor で相談口を使う。worker の起動は operator に渡す。
 - operator は承認済み指示、担当 worker とモデル、証拠と返り値を確認する。CLI/API worker は別途登録・認証済み probe が必要。bootstrap の manual operator は worker の代わりにならない。
+- `system:zipdekure` は migration 0018 が登録する自動イベント主体。通常の Registry API で登録・変更せず、担当・worker・判定・boss・委任等の操作主体には使わない。
 - プロジェクト初期化が引き継ぐ Actor は boss のみ。その他はプロジェクト DB に `RegistryService.RegisterActor` / `UpdateProbe` / `SetState` 等のサービス API で登録する。既設 DB に bootstrap を再実行しない。
 
 ## 既存プロジェクトの取り込み（project init --existing）
@@ -131,3 +132,56 @@ actor と時刻、保持・削除した世代 ID、回収した trash 名を記�
 `payload_json` の Reason は実行結果の JSON。削除と DB 追記は別資源のため、
 削除後のプロセス停止や DB 書込み失敗では完了イベントが残らない場合がある。
 DB 追記失敗はコマンドを失敗にし、残った trash は doctor と次回 GC で確認・回収できる。
+
+
+## アーカイブと文書の保全・復元
+
+ARCHIVE-REBUILD / A-DOCS の DB 単独回復対象は、保全済みアーカイブと採取済み参照文書である。worker と旧バイナリの書込みを止め、WAL を含めた整合世代を SQLite backup API 等で取得し、別の障害領域で保管して復元試験を行う。稼働中の project.db だけをコピーしてバックアップ完了とは扱わない。DB 内の hash は実ファイルのバックアップの代わりにならない。
+
+```text
+kk <共通指定> archive <ticket> --action accept --files <workspace相対ファイルまたはディレクトリ...>
+kk <共通指定> archive preserve <archive-id>
+kk <共通指定> archive restore <archive-id>
+kk <共通指定> document capture Instructions/task.md
+kk <共通指定> document versions Instructions/task.md
+kk <共通指定> document restore Instructions/task.md --version 1 --out <未存在の出力先>
+```
+
+archive は明示構築で、アクション名は小文字 ASCII 英数字／underscore の1〜64文字。archive-id は ticket ID ではなく返却された UUID を使う。新規構築時は原 ZIP・manifest・entry bytes を DB に取り込む。旧 archive は preserve で実 ZIP を検証して保全し、欠落した旧 ZIP を参照だけから再作成しない。restore は DB の参照閉包・hash・size を照合し、再圧縮せず原 ZIP を記録済み zip_path に出す。一致する既存 ZIP は保持して ArchiveRestored を追記し、不一致の既存 ZIP は上書きせず失敗する。preserve の再実行は検証だけで新しい保全イベントを増やさない。
+
+参照文書 ref は MewMew 相対パス。絶対パス・トラバーサル・symlink 経由の逸脱は拒否する。report 本文は登録 transaction で採取され、採取失敗なら登録も rollback する。CLI register / register-batch の指示書採取は登録後に行い、採取失敗は登録を維持して stderr に document-uncaptured を出す。後で配置した文書は document capture で採取する。同一 ref の最新版と内容が同じなら版を増やさず、変更時だけ次版を保存する。
+
+document restore は版省略時に最新を使い、明示した出力先へ原バイトを書き出す。既存出力は内容一致でも上書きしない。workspace へ自動で書き戻さない。doctor の archive-legacy / archive-snapshot-invalid / archive-missing-recoverable、document-uncaptured / document-version-invalid / document-diverged / artifact-missing を読み分ける。未採取文書や作業ツリー全体の回復は保証範囲に含めない。
+
+## ローカル信頼アンカー（第1段）
+
+```text
+kk <共通指定> anchor init
+kk <共通指定> anchor checkpoint
+kk <共通指定> doctor
+```
+
+TRUST-ANCHOR の init は workspace の `.mewmew-anchor/config.json` と `anchors.jsonl` を新規作成し、既存設定・世代を上書きしない。Active な登録済み非 system actor を使う。boss の承認・受理を消費する操作ではない。checkpoint は SQLite の整合一時コピーから履歴を計算し、既存世代の全検証と確定 prefix／旧 key の照合後だけ追記する。元 DB の移行・イベント追記・文脈生成はしない。
+
+診断は anchor-unconfigured（未導入）、anchor-uncovered（未発行・追加未確定）、anchor-invalid（形式・部分行等）、anchor-prefix-mismatch（確定履歴の不一致）、anchor-rollback（確定済み件数／key や世代の不足）を区別する。不一致を init やファイル削除で消して新 baseline にしない。doctor は発行・修復をしない。アンカーは復旧資料ではなく、DB とアンカー両方の改変や同時巻戻しへの独立した耐性はない。対象表・schema 18/19 の固定列と第2段の保証外は [MV4](MeOwVERsE_MV4_データ設計.md) を参照する。
+
+## 起動所有とクラッシュ後の明示復旧
+
+SESSION-IDENTITY では外部会話の本体を全履歴で一意にし、同一 ticket・worker・CLI の resume は本体を変えず試行を増やす。show の session_id は試行 ID、external_session_pk は本体 ID、attempt_no は本体内の試行番号。終了した試行の ID を別 ticket の spawn に再利用しない。
+
+SUPERVISOR-RECOVERY は単一ホスト・ローカル FS・同一 project DB の協調入口で、起動前 intent と canonical DB path に付く `.execution.lock` の排他を使う。lockfile の存在は生存証明ではなく、削除による解除はしない。所有中は別 ticket でも supervisor_busy、不確定 intent や legacy 未終了試行が残れば recovery_required で新しい実行を止める。旧 writer・手動 worker・hardlink alias・複数ホスト・非ローカル FS は保証範囲外である。
+
+```text
+kk <共通指定> execution reconcile
+kk <共通指定> execution show <intent-id>
+kk <共通指定> execution resolve <intent-id> --version <現在版> --kind <種別> --reason '<理由>' --evidence '<根拠参照または観測>' --execution-absent
+kk <共通指定> execution resolve-legacy <attempt-id> --kind <種別> --reason '<理由>' --evidence '<根拠参照または観測>' --execution-absent
+```
+
+まず operator が正確な worker・子孫・実行要求の不在を調べる。execution-absent はその確認の表明であり、CLI が OS の不在を自動保証するフラグではない。生存不明なら解決を実行しない。通常 CLI は登録済み非 system actor を要求する。reconcile はロック取得後、旧 owner 消失を確認できる reserved を abandoned、その他の未確定 phase を uncertain にし、legacy_unowned を記録する。自動 kill / spawn / resume や TTL での解放はしない。
+
+未受理 intent の解決種別は not_started（未起動の根拠）または stopped_before_accept（停止・隔離と不在の根拠）。受理済み／legacy は result_unknown または completed_with_evidence を使う。completed_with_evidence は、正確な要求／試行との結合を含む根拠と `--exit-code <値> --process-exit-observed-at <UTC時刻>` が必要。show の現在 version と uncertain 状態を再検証し、CAS 不一致は再確認する。
+
+result_unknown は exit_code / error_kind を NULL、outcome を unknown とし、ticket を interrupted にする。ended_at は解決時刻であり、実プロセス終了時刻の推測値ではない。completed_with_evidence の正常終了は in_progress を維持し、非0終了は interrupted とする。正常終了の証拠だけで processed・監査 accept・boss 受理へ進めない。予約前後の失敗でも業務データ不変と execution 制御履歴の追記は両立する。CLI の再開文脈生成まで含め全 DB／ファイルが不変という意味ではない。
+
+更新前には旧 writer と worker を止め整合バックアップを取る。新規書込み後の自動 downgrade や、クラッシュ後の worker 監視への自動再接続は提供しない。
