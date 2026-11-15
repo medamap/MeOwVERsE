@@ -398,7 +398,7 @@ public static class Program
         {
             check.Open();
             using var command = check.CreateCommand();
-            command.CommandText = "SELECT 1 FROM actors WHERE actor_id=$actor AND state='active'";
+            command.CommandText = "SELECT 1 FROM actors WHERE actor_id=$actor AND state='active' AND actor_kind<>'system'";
             command.Parameters.AddWithValue("$actor", actorName!);
             if (command.ExecuteScalar() is null) throw new UnauthorizedAccessException("An active registered actor is required.");
         }

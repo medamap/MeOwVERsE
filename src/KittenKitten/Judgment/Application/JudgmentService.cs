@@ -1,11 +1,12 @@
 using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
 
 namespace MeOwVERsE.KittenKitten.Judgment.Application;
 
 public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tickets,
-    ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing)
+    ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing, IExecutionRegistry? actorRegistry = null)
 {
     // FinalAudit records an audit opinion. This operation never accepts or transitions a ticket.
     public RecordedVerdict RecordVerdict(Verdict verdict)
@@ -19,6 +20,8 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
 
     private RecordedVerdict Append(Verdict verdict, string? authorization = null)
     {
+        if (actorRegistry?.GetExecutionActor(verdict.JudgeActorId.Value)?.IsSystem == true)
+            throw new InvalidOperationException("System actors cannot judge tickets.");
         if (tickets.Get(verdict.TicketId) is null) throw new InvalidOperationException("Ticket does not exist.");
         if (verdict.ReversesVerdictId is { } target &&
             (ledger.Get(target) is not { } original || original.TicketId != verdict.TicketId))

@@ -12,6 +12,8 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
     {
         var actor = new ActorId(id);
         if (registry.GetActor(actor) is null) throw new ArgumentException($"Actor '{id}' is not registered.");
+        if (registry.GetActor(actor)?.ActorKind == Domain.ActorKind.System)
+            throw new InvalidOperationException("System actors cannot perform authority operations.");
         return actor;
     }
 

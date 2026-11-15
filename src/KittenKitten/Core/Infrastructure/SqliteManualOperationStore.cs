@@ -31,7 +31,7 @@ public sealed class SqliteManualOperationStore(SqliteTicketingDatabase database,
 
     public void Acknowledge(Guid eventId, ActorId actor, DateTimeOffset at) => database.Run(() =>
     {
-        using var actorCheck = database.Command("SELECT 1 FROM actors WHERE actor_id=$actor AND state='active'", ("$actor", actor.Value));
+        using var actorCheck = database.Command("SELECT 1 FROM actors WHERE actor_id=$actor AND state='active' AND actor_kind<>'system'", ("$actor", actor.Value));
         if (actorCheck.ExecuteScalar() is null) throw new UnauthorizedAccessException("An active registered auditor/operator is required.");
         var source = events.GetAll().SingleOrDefault(e => e.EventId == eventId && e.IsManual)
             ?? throw new ArgumentException("Manual event not found.");

@@ -3,7 +3,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 
 namespace MeOwVERsE.KittenKitten.Registry.Domain;
 
-public enum ActorKind { Human, Cli, Api, Manual }
+public enum ActorKind { Human, Cli, Api, Manual, System }
 public enum ActorState { Active, Disabled, Excluded }
 
 /// <summary>Immutable registration snapshot. Models can only come from a probe.</summary>
@@ -50,7 +50,7 @@ public sealed class Actor
 
     public void RequireActivation()
     {
-        if (ActorKind is ActorKind.Human or ActorKind.Manual)
+        if (ActorKind is ActorKind.Human or ActorKind.Manual or ActorKind.System)
         {
             if (string.IsNullOrWhiteSpace(DisplayName))
                 throw new InvalidOperationException("Human and manual actors require a display name to activate.");

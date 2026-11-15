@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../Common/MeOwVERsE.KittenKitten.Common.csproj" />
     <!-- Registry shares the project DB connection/transaction; migrations remain owned here. -->
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Registry" />
     <InternalsVisibleTo Include="MeOwVERsE.KittenKitten.Vcs" />

@@ -14,7 +14,7 @@ public sealed class MemoryService(IConsultStore store, RegistryService registry,
         .ThenBy(m => m.ItemId, StringComparer.Ordinal).ToArray();
     public MemoryItem AppendMemory(ActorId actor, string body, MemoryImportance importance)
     {
-        if (registry.GetActor(actor)?.State != ActorState.Active)
+        if (!registry.CanAssign(actor))
             throw new UnauthorizedAccessException("An active registered Actor is required.");
         ArgumentException.ThrowIfNullOrWhiteSpace(body);
         if (!Enum.IsDefined(importance)) throw new ArgumentOutOfRangeException(nameof(importance));

@@ -43,7 +43,7 @@ public static class Program
             builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<ConsultTools>();
             using var host = builder.Build();
             // Same explicit registered identity as the CLI; service authorization is rechecked on every call.
-            if (host.Services.GetRequiredService<RegistryService>().GetActor(actor) is null)
+            if (host.Services.GetRequiredService<RegistryService>().GetActor(actor) is null or { ActorKind: MeOwVERsE.KittenKitten.Registry.Domain.ActorKind.System })
                 throw new ArgumentException($"Actor '{actorName}' is not registered.");
             await host.RunAsync();
             return 0;

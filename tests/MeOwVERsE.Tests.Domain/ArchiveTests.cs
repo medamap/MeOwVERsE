@@ -88,7 +88,7 @@ public sealed class ArchiveTests : IDisposable
             Assert.True(service.VerifyArchive(second.ArchiveId).IsMatch);
             var events = p.GetRequiredService<ITicketEventStore>().GetAll().Where(e => e.EventKind == TicketEventKind.ArchiveBuilt).ToArray();
             Assert.Equal(new[] { first.ArchiveId, second.ArchiveId }, events.Select(e => e.ArchiveId!.Value));
-            Assert.All(events, e => Assert.Equal("system:zipdekure", e.ActorId.Value));
+            Assert.All(events, e => Assert.Equal(SystemActors.ZipDeKure, e.ActorId));
             Assert.False(Directory.Exists(Path.Combine(Root, ".staging", ticket.Value, "1")));
             NoStaging();
         }
@@ -292,7 +292,7 @@ public sealed class ArchiveTests : IDisposable
             Execute("DROP TABLE archives");
         }
         using (var p = Provider()) Assert.Empty(p.GetRequiredService<IArchiveRepository>().GetByTicket(new("KKT-0001")));
-        Assert.Equal("17", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("18", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0006'"));
         Assert.Equal(tickets, Scalar("SELECT group_concat(ticket_id || ':' || title) FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));

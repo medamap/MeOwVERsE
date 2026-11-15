@@ -77,6 +77,7 @@ public sealed class RegistryTests
     [InlineData(ActorKind.Cli)]
     [InlineData(ActorKind.Api)]
     [InlineData(ActorKind.Manual)]
+    [InlineData(ActorKind.System)]
     public void NonHumanCannotBeBoss(ActorKind kind) => Assert.Throws<InvalidOperationException>(() =>
         new Actor(new("bad-boss"), "Boss", kind, Now, isBoss: true, state: ActorState.Excluded));
 
@@ -220,7 +221,7 @@ public sealed class RegistryTests
         Assert.Equal(new[] { "cliKind", "version", "authStatus", "models", "probedAt", "rawSummary" },
             json.RootElement.EnumerateObject().Select(p => p.Name));
         Assert.Equal("codex", json.RootElement.GetProperty("cliKind").GetString());
-        Assert.Equal("[\"model-a\",\"model-b\"]", env.Scalar("SELECT allowed_models_json FROM actors WHERE state='active'"));
+        Assert.Equal("[\"model-a\",\"model-b\"]", env.Scalar("SELECT allowed_models_json FROM actors WHERE state='active' AND actor_kind='cli'"));
     }
 
     [Theory]
@@ -244,7 +245,7 @@ public sealed class RegistryTests
             .RegisterTicket("unregistered actor remains valid for Ticketing", new("opaque")).Value!.Id.Value);
         var registry = provider.GetRequiredService<RegistryService>();
         Assert.False(registry.CanAssign(new("opaque")));
-        Assert.Equal(2, registry.ListActors().Count);
+        Assert.Equal(3, registry.ListActors().Count);
         Assert.Throws<InvalidOperationException>(() => services.AddRegistrySqlite("Data Source=different.db"));
     }
 
