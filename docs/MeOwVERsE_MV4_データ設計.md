@@ -331,3 +331,46 @@ result_unknown は exit_code/error_kind=NULL、outcome=unknown。ended_at/resolv
 doctor は pending / stale / recovery-required / unowned-attempt / intent-inconsistent / result-unknown を診断する。stale は reserved/launching 最終観測から 5 分超のみ Warning。常駐しないため研究案の heartbeat は導入しない。lookup/attach unsupported、liveness unknown と表示し、死亡推定・修復・migration を行わない。旧 schema では表存在分岐で従来の診断を続ける。trust anchor は既存の固定対象表と旧世代の署名を維持したまま schema 18/19 を受け入れる。実行制御台帳は従来 anchor の対象表に追加しない。
 
 現ソースの Nyajesty Board/Consultation は worker dispatch を公開していないため、その権限を新設しない。CLI の spawn/resume と所有者 IPC の interrupt は共通 ExecutionSupervisor を通る。将来 Nyajesty に dispatch を公開する場合も同サービスを必須とする。MCP の dispatch 非公開も維持する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: schema 0019 までの照合索引
+
+理由: §2 は初版の論理モデルであり、個別チケットの追加表・制約と migration の到達点を一覧できなかった。`SqliteTicketingDatabase.Migrations` の配列順を 0001〜0019 として記す。独立した SQL ファイル名ではなく、meta の `migration:NNNN` に対応する番号である。通常の書込接続は不足版を順に適用し、meta 更新と外部キー検査を含め一括 commit／失敗時 rollback する。doctor と anchor の読取経路は migration を実行しない。
+
+| 版 | 内容 | 根拠チケット |
+|---|---|---|
+| 0001 | tickets、ticket_relations、events、force_authorizations、force_operations | KKT-0105 |
+| 0002 | actors、単一 human boss 制約、Gemini / Claude Code の excluded seed | KKT-0201 |
+| 0003 | actors の CLI 種別に fake 追加、sessions、未終了外部 ID／ticket の部分 UNIQUE | KKT-0203 |
+| 0004 | reports、verifications（ticket 内 seq／claim index の一意性） | KKT-0204 |
+| 0005 | verdicts、署名要素・覆し参照・entry_hash 索引 | KKT-0205 |
+| 0006 | archives（ticket 内 seq、zip_path の一意性） | KKT-0206 |
+| 0007 | tickets.milestone_id と索引 | KKT-0207 |
+| 0008 | verdicts の decision CHECK に fail 追加、既存列・順序・hash 保持 | KKT-0208 |
+| 0009 | actors の CLI 種別に open_ai_compatible 追加 | KKT-0304 |
+| 0010 | memory_items、instruction_proposals、generated_prompts | KKT-0403 |
+| 0011 | manual_operation_notes、既存手動イベントの補完、手動イベント INSERT 時の note 生成 trigger | KKT-0405 |
+| 0012 | vcs_links、vcs_authorizations（push / merge） | KKT-0501 |
+| 0013 | dev_milestones、branch_strategy、prompt_templates、active_prompt_templates | KKT-0502 |
+| 0014 | force_operations の authorization FK、旧操作に必要な legacy 承認行の補完 | KKT-0504 |
+| 0015 | archive_blobs、archive_entries、archive_snapshots | ARCHIVE-REBUILD |
+| 0016 | artifact_versions（archive_blobs を共有） | A-DOCS |
+| 0017 | external_sessions、session_attempts、読取専用 sessions view、旧行の検証付き移行 | SESSION-IDENTITY |
+| 0018 | actor_kind=system、system:zipdekure seed、衝突時 rollback | SYSTEM-ACTOR |
+| 0019 | execution_intents、execution_intent_events、project の非終端枠・version CAS・追記専用 trigger | SUPERVISOR-RECOVERY |
+
+`projects` / `project_initializations` / `project_selection` は KKT-0503 の installation registry（`SqliteProjectStore`）が別途作成する。上表に架空の migration を割り当てない。TRUST-ANCHOR と CONTEXT-GC に DB migration はない。
+
+§1.1／§2 の sessions は 0017 以降、本体と試行への追記を正とし、旧 sessions 表への書込を案内しない。2026-11-11 の部分 UNIQUE は試行の未終了制約へ引き継がれ、raw 外部 ID は本体の全履歴で一意である。0017 追記の「実在検証失敗は DB 不変」は、後掲の SUPERVISOR-RECOVERY 契約改訂（業務データ不変、制御台帳には追記可能）を適用する。
+
+§1.3 の Stage は実装では `stage1 / final_audit` の2値で、独立した BossAcceptance 値はない。boss の受理は FinalAudit / Accept の署名付き追記と手動フラグ付き状態遷移、委任時は委任 ID を伴う追記で識別する（KKT-0205 / KKT-0208 / KKT-0504、`BossAcceptanceService`）。§2 の verdicts には `reason_location` も保存する。§2 の prompt_templates は body_ref ではなく本文 body と (template_id,version) を保持し、active_prompt_templates が使用版を指す（KKT-0502）。§3.1 の CLI レポート本文は seq 名ではなく `Reports/<ticket>/<UUID>.md` にコピーし、body_ref で結ぶ。report seq は DB 上の提出順である（KKT-0208 / A-DOCS）。
+
+ARCHIVE-REBUILD 追記の「正常 ZIP が既存なら何も変更せず成功」は、ZIP 内容・archive ID・seq・時刻・hash を変えないという意味に訂正する。`ZipDeKure.RestoreArchive` は既存 ZIP の一致時も `ArchiveRestored` イベントを追記する。`preserve` の再実行は新しい保全イベントを追加しない。
+
+### ContextFiles の公開と世代保持（KKT-0401 / CONTEXT-GC）
+
+§3.2 の6文脈は `.context-generations/<GUID N形式>/` に一括生成し、`ContextFiles` の相対 symlink を同一 FS 上の rename で切り替える。既存の通常ディレクトリを上書きしない。公開と読取、明示 GC は `.context-generations/.lock` の排他を共有する。世代ごとの生成スタンプには最終イベント ID と連番も含める。
+
+§4 の保持規則に明示 GC を補足する。`context gc [--keep 5] [--min-age-hours 24] [--dry-run]` は current の参照先、最新 keep 世代、最終更新から min-age-hours 未満を保護する。keep は1以上、時間は有限の0以上（0で時間保護なし）。生成順はディレクトリ作成 UTC、同時刻は名前の ordinal 降順。更新時刻はディレクトリと内部ファイルの最大値で判定する。読み手不在を証明する仕組みではないため、長い読取には猶予を調整する。
+
+領域全体を検査し、未知項目・symlink・内部サブディレクトリがあれば削除前に停止する。削除対象を `.gc-trash-<id>-<ticks>` へ rename して削除し、残った trash は次回の明示 GC で回収する。dry-run は trash も削除せずイベントも追記しない。実行成功時は ticket_id=NULL の `ContextGenerationsPruned` を actor・時刻・保持／削除／trash 一覧とともに記録する。ファイル削除と DB 追記は単一 transaction ではなく、削除後の停止や DB エラーで完了イベントが欠け得る。doctor は `context-gc-trash-leftover` を報告するだけで削除しない。操作例は [運用手順](operations.md#contextfiles-世代の明示-gc) を参照する。

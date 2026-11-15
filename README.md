@@ -5,6 +5,8 @@ AI エージェントの開発作業を、指示→実行→証拠付きレポ�
 - **KittenKitten**: チケット、実行セッション、検証、署名付き判定を管理します。
 - **MewMew / ZipDeKure**: 指示・報告・イベントと、manifest／ハッシュ付き成果物アーカイブを保持します。
 - **Nyajesty**: localhost 専用の運用 Web UI（ボード、相談、handoff、Doctor）です。
+- 外部セッション本体と実行試行を分けて記録し、起動前 intent とプロジェクトロックで重複起動を防ぎます。不確定な実行は明示復旧で扱います。
+- 保全済み ZIP と採取済み参照文書は DB から原バイトで復元できます。ローカル信頼アンカーの発行・診断と ContextFiles 世代の明示 GC を提供します（schema 0019）。
 
 boss（人間）→ auditor（最終監査）→ operator（実行管理）→ worker の役割で運用します。監査 accept と最終受理は別操作です。判定の署名は Actor・モデル・セッション・時刻への帰属とハッシュ連鎖であり、ログイン認証ではありません。
 
@@ -93,6 +95,28 @@ kk --actor operator --json doctor
 ```
 
 空の claims は証拠照合済みという意味ではありません。worker の登録・adapter の前提、差し戻し、手動操作、handoff は [運用手順](docs/operations.md) を参照してください。
+
+## コマンド一覧
+
+現 CLI（2026-11-15、DOCS-RECONCILE）の一覧です。`kk <command> --help` で引数を確認します。全般に `--db` / `--actor` / `--workspace` / `--mew-mew` / `--json` を併用できます。登録と通常運用の DB、installation registry の `--registry-db` を区別してください。
+
+| 用途 | コマンド／サブコマンド |
+|---|---|
+| チケット | `register`, `register-batch`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
+| 実行・監査 | `spawn`, `resume`, `interrupt`, `report`, `review`, `verdict`, `accept` |
+| 実行復旧 | `execution show`, `execution reconcile`, `execution resolve`, `execution resolve-legacy` |
+| アーカイブ | `archive <ticket> --action <token> --files <paths...>`, `archive preserve`, `archive restore` |
+| 文書版 | `document capture`, `document versions`, `document restore` |
+| 文脈・交代 | `context`, `context gc`, `handoff`, `handoff-confirm`, `handoff-status` |
+| 信頼アンカー・診断 | `anchor init`, `anchor checkpoint`, `doctor` |
+| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project switch` |
+| 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone assign`, `milestone tickets` |
+| 節目 | `wizard list`, `wizard show`, `wizard complete`, `wizard prepare-delivery`, `wizard template`, `wizard set-template` |
+| 委任・補償 | `delegation grant`, `delegation list`, `delegation revoke`, `rollback` |
+| VCS | `vcs branch`, `vcs list`, `vcs approve`, `vcs push`, `vcs create`, `vcs status`, `vcs merge` |
+| 情報 | `version`, `--help` |
+
+復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe` / `prompt` は CLI コマンドではなく、対応するサービスや JSON アダプターを利用します。
 
 ## ドキュメントと開発
 

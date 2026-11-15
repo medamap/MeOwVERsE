@@ -178,3 +178,16 @@ ProbeResult は JSON で表し、そのまま actors のスナップショット
 
 ---
 次工程: MV6 では Nyajesty の機能を本書の API とメッセージに割り当て、MV7 では KittenKitten のコマンドを同様に確定する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: 実行契約と公開操作の照合
+
+理由: §4.1 の「実在検証失敗時に DB を一切変更しない」は起動前 durable intent と両立しない。SUPERVISOR-RECOVERY の監査者による契約改訂（2026-11-15、boss は覆せる）を適用し、**tickets / baseline / 外部セッション本体 / 試行 / 既存 events / actors / 既存 meta の業務データは不変、execution 制御台帳には予約・拒否・放棄・不確定の履歴が追記され得る**と訂正する。CLI の文脈ファイル生成まで不変とする契約ではない。ID 未確定なら本体・試行・in_progress は作らず、baseline 準備値は intent に残す。project lock、uncertain の停止規則、手動解決は [MV4](MeOwVERsE_MV4_データ設計.md) の SUPERVISOR-RECOVERY 追記を正とする。
+
+§4.1 の SpawnResult は ID 捕捉と Completion を分離し、Supervisor の cleanup / interrupt は試行が所有する正確な Run の `InterruptOwnedRun` を使う（SESSION-IDENTITY / SUPERVISOR-RECOVERY）。本体 raw ID は全履歴一意、resume は記録済みの同 ticket・owner・CLI の本体に試行を追加する。失敗を新規 spawn に置き換えない。
+
+§2 のカタログを実装済みの操作で補足する（CLI 名は [運用手順](operations.md)）。Archive は build に加え preserve / restore、Document は capture / versions / restore（ARCHIVE-REBUILD / A-DOCS）、Execution は show / reconcile / resolve / resolve-legacy（SUPERVISOR-RECOVERY）、Context は明示 gc（CONTEXT-GC）、Anchor は init / checkpoint（TRUST-ANCHOR 第1段）を持つ。doctor は診断専用でこれらの修復・採取・GC を実行しない。
+
+§3／§5 の MCP 実装名は KKT-0602 の allowlist どおり `pull_context / list_proposals / propose_instruction / submit_top_verdict / append_note`。概念上の submit_verdict は MCP では submit_top_verdict として公開し、JSON アダプターの submit_verdict と混同しない。接続 Actor と引数 Actor の一致、Active + top-level を検証する。pull_context は従属文脈を再生成するため ReadOnly=false。boss の受理・承認・worker 操作は公開しない。最終監査 accept は in_review を維持する（KKT-0205 / KKT-0208）。
+
+§4.2 の API 行の内部 ID は設計契約であり、KKT-0304 の現物はインターフェイスと unsupported スタブである。HTTP transport・会話ストアは未実装なので、API worker の起動・継続を既実装として読まない（`OpenAiCompatibleWorkerAdapter` が api_adapter_not_supported を返すための注記）。
