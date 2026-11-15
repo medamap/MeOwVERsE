@@ -58,7 +58,7 @@ public sealed class ArchiveSnapshotStore(Func<string, SqliteCommand> command)
                 if (names.Contains(name[..i])) throw new InvalidDataException("File/directory collision.");
         return (entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToList(), recipe);
     }
-    private Stream Blob(string hash)
+    internal Stream Blob(string hash)
     {
         using var cmd = Query("SELECT rowid,size,length(data) FROM archive_blobs WHERE hash=$p0", hash);
         using var reader = cmd.ExecuteReader();
@@ -74,7 +74,7 @@ public sealed class ArchiveSnapshotStore(Func<string, SqliteCommand> command)
         }
         catch { blob.Dispose(); throw; }
     }
-    private void Put(Stream source, string hash, long size)
+    internal void Put(Stream source, string hash, long size)
     {
         if (!source.CanSeek) throw new ArgumentException("BLOB source must be seekable.");
         source.Position = 0;

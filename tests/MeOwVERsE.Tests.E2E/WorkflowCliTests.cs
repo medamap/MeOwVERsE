@@ -120,7 +120,10 @@ public sealed class WorkflowCliTests : IDisposable
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = Program.Run(["--db", Db, "--workspace", root, "--actor", actor, "--json", .. args], output, error);
-        Assert.Equal("", error.ToString());
+        if (args.Contains("register") || args.Contains("register-batch"))
+            Assert.All(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                line => Assert.StartsWith("document-uncaptured: ", line));
+        else Assert.Equal("", error.ToString());
         using var document = JsonDocument.Parse(output.ToString());
         return (code, document.RootElement.Clone());
     }

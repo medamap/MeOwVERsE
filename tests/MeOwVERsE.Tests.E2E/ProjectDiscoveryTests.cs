@@ -47,7 +47,11 @@ public sealed class ProjectDiscoveryTests : IDisposable
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal("", await stderr);
+        var warnings = await stderr;
+        if (args.Contains("register"))
+            Assert.All(warnings.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                line => Assert.StartsWith("document-uncaptured: Instructions/task.md: ", line));
+        else Assert.Equal("", warnings);
         using var document = JsonDocument.Parse(await stdout);
         return (process.ExitCode, document.RootElement.Clone());
     }

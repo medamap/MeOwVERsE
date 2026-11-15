@@ -49,7 +49,10 @@ public sealed class TicketCliTests : IDisposable
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = Program.Run(["--db", db, "--actor", actor, "--json", .. args], output, error);
-        Assert.Equal("", error.ToString());
+        if (args.Contains("register") || args.Contains("register-batch"))
+            Assert.All(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                line => Assert.StartsWith("document-uncaptured: ", line));
+        else Assert.Equal("", error.ToString());
         // Parsing the entire output also rejects multiple JSON documents or incidental logs.
         using var document = JsonDocument.Parse(output.ToString());
         return (code, document.RootElement.Clone());

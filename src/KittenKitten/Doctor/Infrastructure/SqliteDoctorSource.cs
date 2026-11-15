@@ -69,6 +69,7 @@ public sealed partial class SqliteDoctorSource(string connectionString, string w
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException) { findings.Add(new("cli-version-warning", actor[0], "CLI probe is absent or invalid.", DiagnosticSeverity.Warning)); }
         }
+        InspectDocuments(connection, transaction, findings);
         InspectArchives(connection, transaction, findings);
         InspectVerdicts(connection, transaction, findings);
         InspectProjectFiles(findings);

@@ -19,6 +19,9 @@ public sealed class VerificationTests : IDisposable
     public VerificationTests()
     {
         Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root, "MewMew", "Reports"));
+        File.WriteAllText(Path.Combine(root, "MewMew", "Reports", "report.md"), "report");
+        File.WriteAllText(Path.Combine(root, "MewMew", "r.md"), "report");
         File.WriteAllText(Path.Combine(root, "lines.txt"), "alpha\nbeta\n");
     }
     private ServiceProvider Provider(string? connection = null, Action<IServiceCollection>? configure = null)
@@ -235,10 +238,11 @@ public sealed class VerificationTests : IDisposable
         using var p = Provider();
         var id = Ticket(p);
         var connection = p.GetRequiredService<SqliteTicketingDatabase>();
-        // Fault injected through a second event store, after the report insert.
+        // Fault injected through a second event store, after content capture and the report insert.
         var service = new VerificationService(p.GetRequiredService<ITicketRepository>(), p.GetRequiredService<IReportRepository>(),
-            new FailingEvents(), p.GetServices<IClaimVerifier>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), connection, p.GetRequiredService<TicketingService>());
+            new FailingEvents(), p.GetServices<IClaimVerifier>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), connection, p.GetRequiredService<TicketingService>(), p.GetRequiredService<DocumentVersionStore>());
         await Assert.ThrowsAsync<IOException>(() => service.RegisterReport(id, Actor, "r.md", [new FileExistsClaim("lines.txt")], root));
+        Assert.Empty(p.GetRequiredService<DocumentVersionStore>().Versions("r.md"));
         Assert.Empty(p.GetRequiredService<IReportRepository>().GetByTicket(id));
         Assert.Equal(1, (await Register(p, id, new FileExistsClaim("lines.txt"))).Seq);
     }
@@ -254,7 +258,7 @@ public sealed class VerificationTests : IDisposable
         void Execute(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; c.ExecuteNonQuery(); }
         string Scalar(string sql) { using var c = raw.CreateCommand(); c.CommandText = sql; return Convert.ToString(c.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture)!; }
         // Strip v4/v5/v6 artifacts to reproduce the immediate predecessor schema with live data.
-        Execute("DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; DROP TABLE active_prompt_templates; DROP TABLE prompt_templates; DROP TABLE branch_strategy; DROP TABLE dev_milestones; DELETE FROM meta WHERE key IN ('migration:0013','migration:0014'); DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
+        Execute("DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; DROP TABLE active_prompt_templates; DROP TABLE prompt_templates; DROP TABLE branch_strategy; DROP TABLE dev_milestones; DELETE FROM meta WHERE key IN ('migration:0013','migration:0014'); DROP TABLE vcs_authorizations; DROP TABLE vcs_links; DELETE FROM meta WHERE key='migration:0012'; DROP TRIGGER manual_operation_note_after_event; DROP TABLE manual_operation_notes; DELETE FROM meta WHERE key='migration:0011'; DROP TABLE generated_prompts; DROP TABLE instruction_proposals; DROP TABLE memory_items; DELETE FROM meta WHERE key='migration:0010'; DROP INDEX tickets_milestone; ALTER TABLE tickets DROP COLUMN milestone_id; DELETE FROM meta WHERE key IN ('migration:0007','migration:0008','migration:0009'); DROP TABLE archives; DELETE FROM meta WHERE key='migration:0006'; DROP TABLE verdicts; DELETE FROM meta WHERE key='migration:0005'; DROP TABLE verifications; DROP TABLE reports; DELETE FROM meta WHERE key='migration:0004'; UPDATE meta SET value='3' WHERE key='schema_version'");
         var ticket = Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets");
         var events = Scalar("SELECT group_concat(payload_json) FROM events");
         var metadata = Scalar("SELECT group_concat(key || '=' || value) FROM meta");
@@ -267,7 +271,7 @@ public sealed class VerificationTests : IDisposable
             Execute("DROP TABLE verifications");
         }
         using (var db = new SqliteTicketingDatabase(connection)) { }
-        Assert.Equal("15", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("16", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0004'"));
         Assert.Equal(ticket, Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
@@ -293,7 +297,7 @@ public sealed class VerificationTests : IDisposable
         var id = Ticket(p);
         var service = new VerificationService(p.GetRequiredService<ITicketRepository>(), p.GetRequiredService<IReportRepository>(),
             p.GetRequiredService<ITicketEventStore>(), [new StatusChangingVerifier(p.GetRequiredService<TicketingService>(), id)],
-            p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), p.GetRequiredService<SqliteTicketingDatabase>(), p.GetRequiredService<TicketingService>());
+            p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(), p.GetRequiredService<SqliteTicketingDatabase>(), p.GetRequiredService<TicketingService>(), p.GetRequiredService<DocumentVersionStore>());
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterReport(id, Actor, "r.md", [new FileExistsClaim("lines.txt")], root));
         Assert.Empty(p.GetRequiredService<IReportRepository>().GetByTicket(id));
     }

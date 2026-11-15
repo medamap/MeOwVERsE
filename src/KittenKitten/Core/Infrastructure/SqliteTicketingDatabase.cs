@@ -337,6 +337,12 @@ public sealed class SqliteTicketingDatabase : ITicketingTransaction, IDisposable
             manifest_blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
             zip_blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash), format_version INTEGER NOT NULL,
             recipe_version TEXT NOT NULL, content_set_hash TEXT NOT NULL);
+        """,
+        """
+        CREATE TABLE artifact_versions (
+            ref TEXT NOT NULL, version INTEGER NOT NULL, blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
+            size INTEGER NOT NULL, captured_at TEXT NOT NULL, captured_by TEXT NOT NULL,
+            source TEXT NOT NULL CHECK(source IN ('report','instruction','manual')), PRIMARY KEY(ref,version));
         """];
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);

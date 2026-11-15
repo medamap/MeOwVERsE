@@ -217,7 +217,7 @@ public sealed class ArchiveRebuildTests : IDisposable
     public void V14MigrationAddsOnlyNewTablesAndRollsBackOnFailure()
     {
         using (var p = Provider()) { _ = Build(p); }
-        Sql("DELETE FROM archive_snapshots; DELETE FROM archive_entries; DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; UPDATE meta SET value='14' WHERE key='schema_version'; CREATE TABLE archive_entries(conflict TEXT)");
+        Sql("DELETE FROM archive_snapshots; DELETE FROM archive_entries; DROP TABLE artifact_versions; DELETE FROM meta WHERE key='migration:0016'; DROP TABLE archive_snapshots; DROP TABLE archive_entries; DROP TABLE archive_blobs; DELETE FROM meta WHERE key='migration:0015'; UPDATE meta SET value='14' WHERE key='schema_version'; CREATE TABLE archive_entries(conflict TEXT)");
         var before = File.ReadAllBytes(Db);
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(Connection));
         Assert.Equal(before, File.ReadAllBytes(Db));

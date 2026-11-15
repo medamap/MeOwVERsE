@@ -173,3 +173,44 @@ content_set_hash v1 は本文 entry を path の StringComparer.Ordinal 順に�
 `archive preserve <archive-id>` は既存の実 ZIP を zip_hash・manifest・全 entry で検証し、正常な旧 archive のみ同じ ID／seq で取り込む。初回のみ実行 actor の ArchivePreserved イベントを追加し、再実行は実 ZIP と DB snapshot の検証のみ。snapshot のない行は legacy 未保全であり、欠落 ZIP を推測で作らない。doctor は `archive-legacy`（未保全）、`archive-snapshot-invalid`（BLOB／構成不整合）、`archive-missing-recoverable`（DB 検証済みで ZIP 欠落）を区別して報告し、修復・移行・削除を行わない。
 
 §4／§5 補足: 整合 DB バックアップ（SQLite backup API 等で WAL も含む整合世代を取得）をアーカイブの回復単位とし、独立した障害領域に保管して復元試験を行う。旧 ZIP を検証して取り込めない過去データは保全未完了として記録する。「置き場所のない情報: なし」は取り込み完了範囲についてのみ成立する。文書参照と取得版を結ぶ artifact_versions は A-docs 待ちであり本実装には含めない。アーカイブ未収録文書と MewMew 全体の再生成について、FR-M02 全面達成を宣言しない。
+
+---
+## 追記（2026-11-15、A-DOCS）: 参照文書の内容版保存
+
+理由: 指示書・報告書の相対パスだけでは、ファイルの消失や採取後の変更から提出時の原文を回復できない。A-core の `archive_blobs` を共有し、schema_version 16（migration 0016）で次の表だけを追加する。文字コードの変換や改行の正規化をせず、採取時点の原バイトを保存する。
+
+```sql
+CREATE TABLE artifact_versions (
+    ref TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    blob_hash TEXT NOT NULL REFERENCES archive_blobs(hash),
+    size INTEGER NOT NULL,
+    captured_at TEXT NOT NULL,
+    captured_by TEXT NOT NULL,
+    source TEXT NOT NULL CHECK(source IN ('report','instruction','manual')),
+    PRIMARY KEY(ref, version)
+);
+```
+
+`ref` は MewMew 相対パスであり、絶対パス・トラバーサル・配下のシンボリックリンク経由の逸脱を許さない。内容 hash が同じでも ref ごとに独立した履歴を持つ。同一 ref の最新版と SHA-256 が同じなら既存版を返し、採取時刻・actor・source も変更しない。異なる場合だけ最大 version + 1 を追記する。過去版を変更しない。archive seq、report seq と文書 version は独立しており、例えば同一本文を複数回提出しても文書版は増えない。
+
+採取点は次のとおり。
+
+- `VerificationService.RegisterReport` は報告本文の内容版（source=`report`）、report 行、検証結果、イベントを共有 SQLite transaction に入れる。processed 遷移を伴う場合も同じ transaction に含める。欠落ファイルや BLOB hash 不一致で採取できない場合は、登録全体をロールバックする。CLI は提出ファイルをバイト単位で MewMew にコピーし、この配置済み本文を採取する。サービス直接呼び出し時の既定 root は workspace/MewMew、CLI は設定された MewMew root を明示する。
+- CLI `register` / `register-batch` は登録完了後、各 instruction_ref の実ファイルを source=`instruction` で採取する。採取不能でも登録は維持し、標準エラーに `document-uncaptured: <ref>: <理由>` を明示する。未指定の instruction_ref は採取対象外。後日ファイルを置いた場合は手動採取する。
+- `document capture <ref>` は source=`manual` の手動採取であり、同じ内容の再採取は冪等。実行 actor と時刻を記録し、新しい system actor は導入しない。
+
+復元例（通常の `--db` / `--actor` / `--workspace` / `--mew-mew` 指定を併用できる）。
+
+```text
+document capture Instructions/task.md
+document versions Instructions/task.md
+document restore Instructions/task.md --out recovered-task.md
+document restore Instructions/task.md --version 1 --out recovered-task-v1.md
+```
+
+`versions` は version、hash、size、captured_at、captured_by、source を返す。`restore` は指定版（省略時は最新）の BLOB の SHA-256・実サイズ・版台帳の size を検証した後、一時ファイルから no-overwrite rename で指定出力先へ原バイトを出力する。既存出力先には一致・不一致を問わず上書きしない。検証失敗や存在しない版では出力しない。workspace への自動書き戻しは行わず、`--out` の明示を必須とする。
+
+doctor は instruction_ref / body_ref の和集合について、内容版なしを `document-uncaptured`、最新版の BLOB 欠落・size/hash 不整合を `document-version-invalid`、現ファイルと最新版の差異を `document-diverged`（Warning）として区別する。実ファイル欠落は従来の `artifact-missing` で検出する。旧 schema に artifact_versions がなくても読み取り専用で未採取と診断し、移行・採取・修復・ファイル書換えを行わない。
+
+FR-M02 の DB 単独復元保証範囲は **採取済みアーカイブと参照文書（instruction_ref / body_ref）** とする。上記 A-core 追記の「artifact_versions は A-docs 待ち」は本追記により解消する。ContextFiles と未採取の作業ファイルは含めない。ContextFiles の鮮度・再生成は 0401 の生成スタンプと生成処理が別途担う。整合 DB バックアップを回復単位とする点は A-core と同じであり、未採取文書を参照だけから推測して復元しない。
