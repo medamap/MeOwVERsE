@@ -97,9 +97,13 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
             case ProjectInitStep.Remote:
                 if (Path.IsPathFullyQualified(plan.RemoteUrl))
                 {
+                    if (plan.ExistingCheckout && !Directory.Exists(plan.RemoteUrl))
+                        throw new InvalidOperationException("Existing checkout remote must already exist as a bare repository.");
                     if (!Directory.Exists(plan.RemoteUrl))
                         await Git(parent, "init", "--bare", "--initial-branch=" + plan.Strategy.Main, "--", plan.RemoteUrl);
                     await Git(plan.RemoteUrl, "rev-parse", "--git-dir");
+                    if (plan.ExistingCheckout && await Git(plan.RemoteUrl, "rev-parse", "--is-bare-repository") != "true")
+                        throw new InvalidOperationException("Existing checkout remote must be a bare repository.");
                 }
                 else
                 {
@@ -111,7 +115,7 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
                     var executable = plan.HostKind == "github" ? options.Github : options.Gitlab;
                     // Viewing first makes a retry after remote creation safe.
                     try { await Run(executable, parent, ["repo", "view", plan.RemoteUrl], cancellationToken); }
-                    catch (InvalidOperationException)
+                    catch (InvalidOperationException) when (!plan.ExistingCheckout)
                     {
                         await Run(executable, parent, plan.HostKind == "github"
                             ? ["repo", "create", uri.Host + "/" + repository, "--private"]
@@ -120,12 +124,17 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
                 }
                 break;
             case ProjectInitStep.Clone:
-                if (!Directory.Exists(Path.Combine(plan.LocalPath, ".git")))
+                var gitPath = Path.Combine(plan.LocalPath, ".git");
+                if (plan.ExistingCheckout && !Directory.Exists(gitPath) && !File.Exists(gitPath))
+                    throw new InvalidOperationException("Existing checkout requires .git; clone will not be performed.");
+                if (!plan.ExistingCheckout && !Directory.Exists(gitPath))
                     await Git(parent, "clone", "--", plan.RemoteUrl, plan.LocalPath);
-                if (await Git(plan.LocalPath, "remote", "get-url", "origin") != plan.RemoteUrl)
+                if (NormalizeRepositoryUrl(await Git(plan.LocalPath, "remote", "get-url", "origin")) != NormalizeRepositoryUrl(plan.RemoteUrl))
                     throw new InvalidOperationException("Clone origin does not match the project plan.");
                 break;
             case ProjectInitStep.Submodule:
+                if (plan.ExistingCheckout && NormalizeRepositoryUrl(await Git(plan.LocalPath, "remote", "get-url", "origin")) == NormalizeRepositoryUrl(plan.FrameworkUrl))
+                    throw new InvalidOperationException("自己ホスティングは INIT-EXISTING の対象外です。");
                 if (string.IsNullOrWhiteSpace(plan.FrameworkRef) || plan.FrameworkRef.StartsWith('-'))
                     throw new ArgumentException("A pinned submodule reference is required.");
                 if (!File.Exists(Path.Combine(plan.LocalPath, "MeOwVERsE", ".git")))
@@ -138,6 +147,14 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
                 await Git(plan.LocalPath, "add", "--", ".gitmodules", "MeOwVERsE");
                 break;
             case ProjectInitStep.Branches:
+                // Avoid even an optional index refresh when rejecting a dirty checkout.
+                if (plan.ExistingCheckout)
+                {
+                    var status = await Run(options.Git, plan.LocalPath,
+                        ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], cancellationToken, trimOutput: false);
+                    if (!HasOnlyProjectInitializationChanges(status, plan))
+                        throw new InvalidOperationException("Existing checkout Branches stage requires a clean working tree and index except for wizard-generated changes.");
+                }
                 var ignorePath = Path.Combine(plan.LocalPath, ".gitignore");
                 var ignore = File.Exists(ignorePath) ? await File.ReadAllTextAsync(ignorePath, cancellationToken) : "";
                 var block = $"# kk project data\n/{plan.Datastore}/\n/MewMew/\n/ContextFiles/\n";
@@ -155,7 +172,60 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
         }
     }
 
-    private static async Task<string> Run(string executable, string directory, string[] arguments, CancellationToken cancellationToken)
+    public static string NormalizeRepositoryUrl(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        string repository;
+        if (Path.IsPathFullyQualified(value)) repository = value;
+        else if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host))
+            repository = uri.Host.ToLowerInvariant() + uri.AbsolutePath;
+        else
+        {
+            // Git's scp-style SSH form: [user@]host:path.
+            var colon = value.IndexOf(':');
+            if (colon < 0) repository = value;
+            else
+            {
+                var host = value[..colon];
+                host = host[(host.LastIndexOf('@') + 1)..];
+                repository = host.ToLowerInvariant() + "/" + value[(colon + 1)..].TrimStart('/');
+            }
+        }
+        repository = repository.TrimEnd('/');
+        if (repository.EndsWith(".git", StringComparison.Ordinal)) repository = repository[..^4];
+        return repository.TrimEnd('/');
+    }
+
+    private static bool HasOnlyProjectInitializationChanges(string status, ProjectPlan plan)
+    {
+        // NUL-delimited paths avoid quoting and preserve whitespace and non-ASCII filenames.
+        var entries = status.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            if (entry.Length < 4 || entry[2] != ' ') return false;
+            var path = entry[3..];
+            if (entry.StartsWith("?? ", StringComparison.Ordinal))
+            {
+                if (!Within(path, plan.Datastore) && !Within(path, "MewMew") &&
+                    !Within(path, "ContextFiles") && !Within(path, ".context-generations")) return false;
+            }
+            else
+            {
+                // A staged wizard path is allowed only if its working tree is unchanged.
+                if (entry[0] == ' ' || entry[1] != ' ' || !WizardPath(path)) return false;
+                // In porcelain -z a rename/copy has a second field containing its source.
+                if (entry[0] is 'R' or 'C')
+                    if (++i >= entries.Length || !WizardPath(entries[i])) return false;
+            }
+        }
+        return true;
+
+        static bool Within(string path, string directory) => path == directory || path.StartsWith(directory + "/", StringComparison.Ordinal);
+        static bool WizardPath(string path) => path == ".gitmodules" || Within(path, "MeOwVERsE");
+    }
+
+    private static async Task<string> Run(string executable, string directory, string[] arguments, CancellationToken cancellationToken, bool trimOutput = true)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -178,6 +248,6 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
         var output = await stdout;
         var error = await stderr;
         if (process.ExitCode != 0) throw new InvalidOperationException($"VCS CLI {Path.GetFileName(executable)} exited {process.ExitCode}: {error.Trim()}");
-        return output.Trim();
+        return trimOutput ? output.Trim() : output;
     }
 }

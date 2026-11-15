@@ -28,8 +28,12 @@ public sealed class ProjectWorkspace(IActorRepository actors) : IProjectWorkspac
     public async Task CreateMewMewAsync(ProjectPlan plan, CancellationToken cancellationToken = default)
     {
         var mewMew = Path.Combine(plan.LocalPath, "MewMew");
+        var promptPath = Path.Combine(mewMew, "project-plan.md");
+        var preservePrompt = plan.ExistingCheckout && File.Exists(promptPath);
+        if (preservePrompt && await File.ReadAllTextAsync(promptPath, cancellationToken) != plan.Prompt)
+            throw new InvalidOperationException("Existing MewMew/project-plan.md differs from the project prompt; refusing to overwrite it.");
         foreach (var name in new[] { ".staging", "Archive", "Reports", "Instructions" }) Directory.CreateDirectory(Path.Combine(mewMew, name));
-        await File.WriteAllTextAsync(Path.Combine(mewMew, "project-plan.md"), plan.Prompt, cancellationToken);
+        if (!preservePrompt) await File.WriteAllTextAsync(promptPath, plan.Prompt, cancellationToken);
         var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(plan.LocalPath, plan.Datastore, "project.db"), Pooling = false }.ToString();
         var services = new ServiceCollection();
         services.AddContextFiles(connection, plan.LocalPath, mewMew);

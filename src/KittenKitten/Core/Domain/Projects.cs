@@ -3,7 +3,7 @@ namespace MeOwVERsE.KittenKitten.Core.Domain;
 public enum ProjectInitStep { Remote, Clone, Submodule, Datastore, MewMew, Branches, Complete }
 public sealed record ProjectPlan(string Name, string LocalPath, string RemoteUrl, string HostKind,
     string FrameworkUrl, string FrameworkRef, string Prompt, BranchStrategy Strategy,
-    string Datastore = "datastore", string TicketPrefix = "KKT-");
+    string Datastore = "datastore", string TicketPrefix = "KKT-", bool ExistingCheckout = false);
 public sealed record ProjectEntry(string ProjectId, string Name, string LocalPath, string RemoteUrl,
     string HostKind, BranchStrategy BranchStrategy, string DatastorePath, DateTimeOffset CreatedAt);
 public sealed record ProjectInitialization(string Id, ProjectPlan Plan, ProjectInitStep Step, DateTimeOffset CreatedAt);
