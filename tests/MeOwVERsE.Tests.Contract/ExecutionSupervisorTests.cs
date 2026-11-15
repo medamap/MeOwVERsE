@@ -21,6 +21,18 @@ public sealed class ExecutionSupervisorTests
     private static readonly ActorId Worker = new("fake-worker");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
+    [Fact]
+    public async Task SystemActorCannotSpawnAndAdmissionDoesNotWrite()
+    {
+        await using var env = await Environment.Create();
+        var ticket = env.Ready();
+        var before = env.Dump();
+        var result = await env.Supervisor.StartExecution(ticket, SystemActors.ZipDeKure, env.Request(ticket));
+        Assert.False(result.Succeeded);
+        Assert.Equal("actor_unavailable", result.Error!.Code);
+        Assert.Equal(before, env.Dump());
+    }
+
     [Theory(DisplayName = "T-REG01: ID capture failure never starts a ticket")]
     [InlineData("no-session-id")]
     [InlineData("garbled-session-id")]

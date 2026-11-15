@@ -10,6 +10,7 @@ public sealed class SqliteVerdictLedger(SqliteTicketingDatabase database) : IVer
     public RecordedVerdict Append(Verdict verdict) => database.Run(() =>
     {
         ArgumentNullException.ThrowIfNull(verdict);
+        database.RequireNonSystemActor(verdict.JudgeActorId);
         // BEGIN IMMEDIATE is owned by the shared DB, before any reads, even for direct port callers.
         var history = Read("ticket_id=$id", verdict.TicketId.Value);
         if (verdict.ReversesVerdictId is { } target && !history.Any(v => v.VerdictId == target))

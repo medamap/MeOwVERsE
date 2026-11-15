@@ -81,6 +81,26 @@ public sealed class DelegationTests : IAsyncLifetime
         provider.GetRequiredService<BossAcceptanceService>().Accept(ticket.Id, worker, "delegated acceptance", "accept-session", grant.Id, Repo);
     }
 
+    [Fact]
+    public void SystemActorCannotGrantRevokeUseDelegationOrAccept()
+    {
+        var ticket = Ticket();
+        var grant = Grant(DelegatedOperation.Acceptance, DelegatedOperation.Force);
+        var actor = SystemActors.ZipDeKure;
+        Assert.Throws<InvalidOperationException>(() => Delegations.Grant(actor, Repo, "DM5", [DelegatedOperation.Acceptance], clock.UtcNow.AddHours(1), "forbidden"));
+        Assert.Throws<InvalidOperationException>(() => Delegations.Revoke(grant.Id, actor));
+        Assert.Throws<InvalidOperationException>(() => Delegations.Validate(grant.Id, actor, Repo, "DM5", DelegatedOperation.Acceptance));
+        Commands.Force(ticket.Id, TicketStatus.InReview, worker, grant.Id, "review", Repo);
+        provider.GetRequiredService<JudgmentService>().RecordVerdict(new(Guid.NewGuid(), ticket.Id,
+            VerdictStage.FinalAudit, VerdictDecision.Accept, null, "audited", worker, "test", "audit-session", clock.UtcNow));
+        var before = Events.GetAll().Count;
+        var acceptance = provider.GetRequiredService<BossAcceptanceService>();
+        Assert.Throws<UnauthorizedAccessException>(() => acceptance.Accept(ticket.Id, actor, "forbidden", "session"));
+        Assert.Throws<InvalidOperationException>(() => acceptance.Accept(ticket.Id, actor, "forbidden", "session", grant.Id, Repo));
+        Assert.Equal(before, Events.GetAll().Count);
+        Assert.Equal(TicketStatus.InReview, provider.GetRequiredService<ITicketRepository>().Get(ticket.Id)!.Status);
+    }
+
     [Fact(DisplayName = "T-E2E05: delegation → audited acceptance → milestone rollback → durable lesson in next context/prompt")]
     public async Task FullWorkflowPreservesHistoryAndInjectsFailureLesson()
     {

@@ -26,7 +26,7 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
         staged.Publish();
         archives.Save(record);
         using (var zip = storage.OpenZip(record)) archives.Preserve(record, zip, staged.OpenStaged);
-        events.Append(new(Guid.NewGuid(), created, new ActorId("system:zipdekure"), ticketId,
+        events.Append(new(Guid.NewGuid(), created, SystemActors.ZipDeKure, ticketId,
             TicketEventKind.ArchiveBuilt, ArchiveId: record.ArchiveId));
         transaction.Commit();
         staged.Accept();

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using MeOwVERsE.KittenKitten.Core.Infrastructure;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Doctor.Domain;
 
 namespace MeOwVERsE.KittenKitten.Doctor.Infrastructure;
@@ -28,6 +29,11 @@ public sealed partial class SqliteDoctorSource(string connectionString, string w
     {
         using var connection = Open(); using var transaction = connection.BeginTransaction(deferred: true);
         var findings = new List<Diagnostic>();
+        var systemActor = Rows(connection, transaction, "SELECT actor_kind,is_boss,state FROM actors WHERE actor_id='" + SystemActors.ZipDeKure.Value + "'");
+        if (systemActor.Count == 0)
+            findings.Add(new("system-actor-missing", SystemActors.ZipDeKure.Value, "Required system actor is missing."));
+        else if (systemActor[0][0] != "system" || systemActor[0][1] != "0" || systemActor[0][2] != "active")
+            findings.Add(new("system-actor-invalid", SystemActors.ZipDeKure.Value, "System actor requires kind=system, is_boss=0 and state=active."));
         var stamp = Rows(connection, transaction, "SELECT COALESCE(MAX(event_id),'none'),COALESCE(MAX(rowid),0) FROM events")[0];
         var files = new Dictionary<string, string>();
         foreach (var name in Names)

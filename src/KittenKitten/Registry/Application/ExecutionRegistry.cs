@@ -10,7 +10,7 @@ public sealed class ExecutionRegistry(RegistryService registry) : IExecutionRegi
         var id = new ActorId(actorId);
         var actor = registry.GetActor(id);
         return actor is null ? null : new(actorId, actor.CliKind, registry.CanAssign(id),
-            actor.MaxConcurrency, actor.ProbeSnapshot);
+            actor.MaxConcurrency, actor.ProbeSnapshot, actor.ActorKind == Domain.ActorKind.System);
     }
 
     public void UpdateProbe(string actorId, ProbeResult probe) => registry.UpdateProbe(new(actorId), probe);

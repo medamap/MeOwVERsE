@@ -7,6 +7,7 @@ public sealed class SqliteTicketRepository(SqliteTicketingDatabase database) : I
 {
     public void Save(Ticket ticket) => database.Run(() =>
     {
+        if (ticket.Assignee is { } assignee) database.RequireNonSystemActor(assignee);
         database.Execute("""
             INSERT INTO tickets(ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,created_at,updated_at,baseline_json,milestone_id)
             VALUES($id,$title,$kind,$status,$previous,$assignee,$instruction,$created,$updated,$baseline,$milestone)

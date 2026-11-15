@@ -1,9 +1,10 @@
 namespace MeOwVERsE.Tests.Domain;
 
-// Historical migration fixtures must undo 0017 before simulating an older schema.
+// Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
     internal const string RestoreV16 = """
+        DELETE FROM actors WHERE actor_id='system:zipdekure';
         CREATE TABLE sessions_legacy (
             session_id TEXT PRIMARY KEY NOT NULL, external_session_id TEXT NOT NULL,
             ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
@@ -19,7 +20,7 @@ internal static class LegacySessionSchema
         CREATE UNIQUE INDEX sessions_external_session_id ON sessions(external_session_id) WHERE ended_at IS NULL;
         CREATE UNIQUE INDEX sessions_active_ticket ON sessions(ticket_id) WHERE ended_at IS NULL;
         CREATE INDEX sessions_actor ON sessions(worker_actor_id,ended_at);
-        DELETE FROM meta WHERE key='migration:0017';
+        DELETE FROM meta WHERE key IN ('migration:0017','migration:0018');
         UPDATE meta SET value='16' WHERE key='schema_version';
 
         """;

@@ -346,7 +346,41 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             size INTEGER NOT NULL, captured_at TEXT NOT NULL, captured_by TEXT NOT NULL,
             source TEXT NOT NULL CHECK(source IN ('report','instruction','manual')), PRIMARY KEY(ref,version));
         """,
-        SessionIdentitySchema];
+        SessionIdentitySchema,
+        """
+        -- A conflicting identity must fail instead of silently claiming an existing actor.
+        CREATE TEMP TABLE system_actor_seed_guard (valid INTEGER CHECK(valid=1));
+        INSERT INTO system_actor_seed_guard SELECT 0 FROM actors
+            WHERE actor_id='system:zipdekure' AND actor_kind<>'system';
+        DROP TABLE system_actor_seed_guard;
+        CREATE TABLE actors_v18 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual','system')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v18 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v18 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        INSERT INTO actors(actor_id,display_name,actor_kind,state,is_boss,created_at,updated_at)
+            VALUES('system:zipdekure','ZipDeKure (system)','system','active',0,
+                strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(actor_id) DO NOTHING;
+        """];
+
+
+    internal void RequireNonSystemActor(ActorId actor)
+    {
+        using var command = Command("SELECT COUNT(*) FROM actors WHERE actor_id=$id AND actor_kind='system'", ("$id", actor.Value));
+        if ((long)command.ExecuteScalar()! != 0)
+            throw new InvalidOperationException("System actors cannot perform authority operations.");
+    }
 
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);

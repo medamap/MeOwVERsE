@@ -32,7 +32,7 @@
 
 ### 1.4 Registry コンテキスト
 - **集約: Actor**（担当者）
-  - ActorId、DisplayName、ActorKind（human / cli / api / manual）、CliKind（codex / opencode / muse / none）、ExecutablePath、ProbeMethod、AllowedModels（実測スナップショット＋取得日時）、SkillTags、CostTier、MaxConcurrency、State（active / disabled / excluded）
+  - ActorId、DisplayName、ActorKind（human / cli / api / manual / system）、CliKind（codex / opencode / muse / none）、ExecutablePath、ProbeMethod、AllowedModels（実測スナップショット＋取得日時）、SkillTags、CostTier、MaxConcurrency、State（active / disabled / excluded）
   - boss は ActorKind=human の単一 Actor に BossFlag を持つ形で表現し、権限チェックはこのフラグでのみ行う（名前やラベルの文字列一致で判定しない）
 
 ### 1.5 Archive（MewMew）コンテキスト
@@ -64,7 +64,7 @@
 | tickets | ticket_id PK, title, kind, status, previous_status, assignee_actor_id FK, instruction_ref, baseline_json, reject_count, last_reject_reason_code, created_at, updated_at | status の現値キャッシュ。正は events |
 | ticket_relations | from_ticket_id, to_ticket_id, relation_kind, PK(from,to,kind) | 登録時に循環検出（アプリ層） |
 | sessions | session_id PK（内部ID）, external_session_id, ticket_id FK, worker_actor_id FK, cli_kind, model, started_at, ended_at, exit_code, error_kind, capture_provenance | external_session_id にユニーク索引 |
-| events | event_id PK, occurred_at, actor_id FK, ticket_id FK（NULL可）, event_kind, payload_json, is_manual, is_force | 追記専用。UPDATE/DELETE はアプリ層で禁止し、doctor が件数と連続性を検査 |
+| events | event_id PK, occurred_at, actor_id（actors FK なし）, ticket_id FK（NULL可）, event_kind, payload_json, is_manual, is_force | 追記専用。UPDATE/DELETE はアプリ層で禁止し、doctor が件数と連続性を検査 |
 | reports | report_id PK, ticket_id FK, seq, body_ref（MewMew パス）, claims_json, submitted_by FK, submitted_at | seq はチケット内で連番 |
 | verifications | verification_id PK, report_id FK, claim_index, result, actual_value, verified_at | claim 毎に1行 |
 | verdicts | verdict_id PK, ticket_id FK, stage, decision, reason_code, reason, judge_actor_id FK, model, session_ref, decided_at, reverses_verdict_id FK（NULL可）, prev_hash, entry_hash | 追記専用。entry_hash にユニーク索引。チェーン検証を doctor が行う |
@@ -230,3 +230,21 @@ FR-M02 の DB 単独復元保証範囲は **採取済みアーカイブと参照
 移行前後で全旧列と記録順、events／verdicts の全列・payload・判定チェーンのハッシュの完全一致を検証する。verdict・handoff の session_ref は別用途の参照であり、FK 化・書換え・推測リンク追加をしない。保守時には worker と旧バイナリの書込みを停止し、整合バックアップを取る。commit 後の復帰は新規書込み前のバックアップが基本であり、新しい試行が生じた後の自動 downgrade は提供しない。
 
 読取専用 `sessions` view は旧列を JOIN で再現し、本体 ID・試行番号等を加える。CLI show・Board・IPC は既存 `session_id` と外部 ID の意味を維持し、本体 ID と attempt_no を追加する。順序は view の暗黙 rowid に頼らず `recorded_order` を使う。doctor の滞留検査は試行を参照し、親子不一致・番号重複も診断する。未終了記録をプロセス生存の証明とはしない。MCP の権限・ツールは増やさない。実 CLI の会話消失／不在 ID 検証（SI-16）、複数ホスト予約・再起動復旧は別途受入対象とする。
+
+
+### 自動イベント主体の正式登録（SYSTEM-ACTOR / migration 0018）
+
+`ActorKind=system` は migration の seed のみで登録する。`system:zipdekure` は
+`display_name='ZipDeKure (system)'`, `state='active'`, `is_boss=0` とする。
+0018 は actors の CHECK を既存のテーブル再構築方式で拡張し、既存全列を保持する。
+同 ID・同 kind の seed は重複挿入せず、同 ID・異 kind は上書きせず移行全体をロールバックする。
+
+通常の Registry API は system の登録・state 変更・probe 更新を拒否する。
+削除 API は存在しない。system は boss、worker、チケット担当者、判定者、受理者、
+委任の付与・取消・行使主体になれない。相談・手動操作確認・VCS 等の通常の資格判定でも除外する。
+ZipDeKure の自動 `ArchiveBuilt` 追記は共有 ID `SystemActors.ZipDeKure` を使用して継続する。
+
+KKT-0201 の方針どおり、`events.actor_id` に actors FK は追加しない。
+履歴イベントは無効化・削除済み actor を参照しうるため、追記時の権限判定は各サービスが担う。
+system の正式登録は自動主体の身元を明示するもので、履歴の参照制約や操作権限の付与ではない。
+doctor は読み取り専用で必須 seed の存在・kind・boss フラグ・state を検査し、欠落・改変を報告する。

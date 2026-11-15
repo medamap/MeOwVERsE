@@ -32,7 +32,7 @@ public sealed class SqliteVcsStore(SqliteTicketingDatabase database) : IVcsStore
     }
     public void RequireActor(ActorId actor, bool boss = false) => database.Run(() =>
     {
-        using var command = database.Command("SELECT COUNT(*) FROM actors WHERE actor_id=$id AND state='active'" +
+        using var command = database.Command("SELECT COUNT(*) FROM actors WHERE actor_id=$id AND state='active' AND actor_kind<>'system'" +
             (boss ? " AND is_boss=1 AND actor_kind='human'" : ""), ("$id", actor.Value));
         if ((long)command.ExecuteScalar()! != 1) throw new InvalidOperationException(boss ? "An active boss must approve VCS operations." : "An active registered actor is required.");
         return true;

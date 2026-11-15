@@ -16,7 +16,7 @@ public sealed class ConsultService(ContextService context, IConsultStore store, 
     public const string TopLevelTag = "top-level";
     private void RequireTopLevel(ActorId actor)
     {
-        if (registry.GetActor(actor) is not { State: ActorState.Active } registered ||
+        if (registry.GetActor(actor) is not { State: ActorState.Active, ActorKind: not ActorKind.System } registered ||
             !registered.SkillTags.Contains(TopLevelTag, StringComparer.Ordinal))
             throw new UnauthorizedAccessException("An active top-level Actor is required.");
     }
@@ -74,7 +74,7 @@ public sealed class InstructionProposalService(IConsultStore store, RegistryServ
     public async Task<GeneratedPrompt> GeneratePromptAsync(ActorId actor, Guid proposal,
         CancellationToken cancellationToken = default)
     {
-        if (registry.GetActor(actor)?.State != ActorState.Active)
+        if (!registry.CanAssign(actor))
             throw new UnauthorizedAccessException("An active registered Actor is required.");
         var source = store.ListProposals().SingleOrDefault(p => p.ProposalId == proposal)
             ?? throw new KeyNotFoundException("Proposal does not exist.");

@@ -45,6 +45,19 @@ public sealed class ConsultTests : IDisposable
     }
 
     [Fact]
+    public async Task SystemCannotUseConsultMemoryOrInstructionIssuanceEvenWithTopLevelTag()
+    {
+        using var p = Provider();
+        var actor = SystemActors.ZipDeKure;
+        Sql("""UPDATE actors SET skill_tags_json='["top-level"]' WHERE actor_id='system:zipdekure'""");
+        var consult = p.GetRequiredService<ConsultService>();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => consult.PullContextAsync(actor));
+        Assert.Throws<UnauthorizedAccessException>(() => consult.AppendNote(actor, "forbidden", MemoryImportance.Normal));
+        Assert.Throws<UnauthorizedAccessException>(() => p.GetRequiredService<MemoryService>().AppendMemory(actor, "forbidden", MemoryImportance.Normal));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => p.GetRequiredService<InstructionProposalService>().GeneratePromptAsync(actor, Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task TopLevelRoundTripWithoutWorkerDispatch_T_E2E07()
     {
         await using var p = Provider();

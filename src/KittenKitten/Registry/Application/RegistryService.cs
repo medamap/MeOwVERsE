@@ -13,6 +13,7 @@ public sealed class RegistryService(IActorRepository repository, IClock clock, I
     public Actor RegisterActor(Actor actor) => Write(() =>
     {
         ArgumentNullException.ThrowIfNull(actor);
+        RequireMutable(actor);
         if (actor.State == ActorState.Active) actor.RequireActivation();
         RequireSingleBoss(actor);
         repository.Register(actor);
@@ -21,26 +22,39 @@ public sealed class RegistryService(IActorRepository repository, IClock clock, I
 
     public Actor UpdateProbe(ActorId actorId, ProbeResult probe) => Write(() =>
     {
-        var updated = Required(actorId).WithProbe(probe, clock.UtcNow);
+        var updated = Mutable(actorId).WithProbe(probe, clock.UtcNow);
         repository.Update(updated);
         return updated;
     });
 
     public Actor SetState(ActorId actorId, ActorState state) => Write(() =>
     {
-        var updated = Required(actorId).WithState(state, clock.UtcNow);
+        var updated = Mutable(actorId).WithState(state, clock.UtcNow);
         repository.Update(updated);
         return updated;
     });
 
     public Actor? GetActor(ActorId actorId) => repository.Get(actorId);
     public IReadOnlyList<Actor> ListActors() => repository.GetAll();
-    public bool CanAssign(ActorId actorId) => GetActor(actorId)?.State == ActorState.Active;
+    public bool CanAssign(ActorId actorId) => GetActor(actorId) is { State: ActorState.Active, ActorKind: not ActorKind.System };
     public bool IsBoss(ActorId actorId) => GetActor(actorId) is
         { IsBoss: true, ActorKind: ActorKind.Human, State: ActorState.Active };
     public void RequireBoss(ActorId actorId)
     {
         if (!IsBoss(actorId)) throw new UnauthorizedAccessException("An active human boss is required.");
+    }
+
+    private static void RequireMutable(Actor actor)
+    {
+        if (actor.ActorKind == ActorKind.System)
+            throw new InvalidOperationException("System actors are managed only by migrations.");
+    }
+
+    private Actor Mutable(ActorId id)
+    {
+        var actor = Required(id);
+        RequireMutable(actor);
+        return actor;
     }
 
     private Actor Required(ActorId actorId) => repository.Get(actorId) ??

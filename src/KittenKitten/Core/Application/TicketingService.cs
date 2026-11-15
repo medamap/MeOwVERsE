@@ -1,4 +1,5 @@
 using MessagePipe;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.Global.Application;
 using MeOwVERsE.Global.Domain;
 using MeOwVERsE.Common.Domain;
@@ -19,7 +20,7 @@ public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 
 public sealed class TicketingService(ITicketRepository repository, ITicketEventStore events,
     ITicketNumberIssuer numbers, IForceOperationStore forceOperations, IClock clock,
-    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null, IForceAuthorizationStore? authorizations = null, DelegationService? delegations = null)
+    TicketingOptions options, IPublisher<MvMessage> publisher, EnvelopeStamper stamper, ITicketingTransaction? transactions = null, IForceAuthorizationStore? authorizations = null, DelegationService? delegations = null, IExecutionRegistry? actorRegistry = null)
 {
     private readonly object gate = new();
     private static readonly MessageAddress Source = new(DomainGroup.KittenKitten, DomainRole.Ticketing);
@@ -48,6 +49,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             try
             {
                 _ = new ActorId(actor.Value);
+                if (actorRegistry?.GetExecutionActor(actor.Value)?.IsSystem == true)
+                    throw new InvalidOperationException("System actors cannot perform ticket operations.");
                 ArgumentNullException.ThrowIfNull(requests);
                 ArgumentNullException.ThrowIfNull(relations);
                 var existing = repository.GetAll();
@@ -59,7 +62,12 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     ArgumentException.ThrowIfNullOrWhiteSpace(request.Title);
                     if (!unique.Add(request.Key)) throw new ArgumentException("Batch keys must be unique and cannot shadow existing IDs.");
                     if (!Enum.IsDefined(request.Kind)) throw new ArgumentException("Unknown ticket kind.");
-                    if (request.Assignee is { } assignee) _ = new ActorId(assignee.Value);
+                    if (request.Assignee is { } assignee)
+                    {
+                        _ = new ActorId(assignee.Value);
+                        if (actorRegistry?.GetExecutionActor(assignee.Value)?.IsSystem == true)
+                            throw new InvalidOperationException("System actors cannot be ticket assignees.");
+                    }
                 }
                 var now = clock.UtcNow;
                 added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee, r.InstructionRef, r.Milestone)).ToList();
@@ -107,6 +115,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             try
             {
                 _ = new ActorId(actor.Value);
+                if (actorRegistry?.GetExecutionActor(actor.Value)?.IsSystem == true)
+                    throw new InvalidOperationException("System actors cannot perform ticket operations.");
                 var all = repository.GetAll().ToDictionary(t => t.Id);
                 if (!all.TryGetValue(from, out ticket!) || !all.ContainsKey(to)) throw new ArgumentException("Unknown relation endpoint.");
                 relation = new(from, to, kind);
@@ -182,6 +192,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             try
             {
                 _ = new ActorId(actor.Value);
+                if (actorRegistry?.GetExecutionActor(actor.Value)?.IsSystem == true)
+                    throw new InvalidOperationException("System actors cannot perform ticket operations.");
                 ticket = repository.Get(id) ?? throw new ArgumentException("Ticket not found.");
                 from = ticket.Status;
                 if (requireNew && from != TicketStatus.New) throw new InvalidOperationException("Ready requires a new ticket.");

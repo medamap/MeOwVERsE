@@ -40,7 +40,7 @@ public sealed class NyajestyPanelApi(ContextService context, IConsultStore store
                 break;
             default: throw new ArgumentException("Unknown panel.");
         }
-        return new(sections.ToArray(), registry.ListActors().Where(a => a.State == ActorState.Active)
+        return new(sections.ToArray(), registry.ListActors().Where(a => registry.CanAssign(a.ActorId))
             .Select(a => new PanelActor(a.ActorId.Value, a.DisplayName ?? a.ActorId.Value)).ToArray(), manual);
     }
     public async Task<string?> ExecuteAsync(string panel, IReadOnlyDictionary<string, string> fields, CancellationToken cancellationToken = default)
@@ -50,7 +50,7 @@ public sealed class NyajestyPanelApi(ContextService context, IConsultStore store
         if (panel == "consultation" && action == "regenerate")
         { await context.RegenerateAsync(cancellationToken); return null; }
         var actor = new ActorId(Get("actor"));
-        if (registry.GetActor(actor)?.State != ActorState.Active) throw new UnauthorizedAccessException("An active registered Actor is required.");
+        if (!registry.CanAssign(actor)) throw new UnauthorizedAccessException("An active registered Actor is required.");
         switch (panel, action)
         {
             case ("consultation", "append_note"):

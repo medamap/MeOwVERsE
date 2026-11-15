@@ -52,10 +52,11 @@ public static class Program
         if (r.Operation == "bootstrap")
         {
             using var transaction = provider.GetRequiredService<ITicketingTransaction>().Begin();
-            // Schema migration seeds these two excluded CLI actors even in a fresh DB.
-            if (registry.ListActors().Any(a => a.ActorId.Value is not ("gemini" or "claude-code") ||
-                a.State != ActorState.Excluded || a.IsBoss))
-                throw new InvalidOperationException("Bootstrap requires an unconfigured Actor registry (only built-in excluded actors allowed).");
+            // A fresh DB contains the two excluded CLI actors and the automatic archive actor.
+            if (registry.ListActors().Any(a => !(a.ActorId == SystemActors.ZipDeKure &&
+                a.ActorKind == ActorKind.System && a.State == ActorState.Active && !a.IsBoss) &&
+                (a.ActorId.Value is not ("gemini" or "claude-code") || a.State != ActorState.Excluded || a.IsBoss)))
+                throw new InvalidOperationException("Bootstrap requires an unconfigured Actor registry (only built-in actors allowed).");
             if (r.Actor != "boss") throw new ArgumentException("Bootstrap actor must be boss.");
             // One installation transaction owns all three registrations. Registry's normal
             // DI instance starts its own transaction, so use its supported external-tx form.
