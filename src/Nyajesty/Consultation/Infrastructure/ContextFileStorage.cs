@@ -5,7 +5,7 @@ using MeOwVERsE.Nyajesty.Consultation.Domain;
 namespace MeOwVERsE.Nyajesty.Consultation.Infrastructure;
 
 /// <summary>Immutable generations and an atomic symlink rename on the same filesystem.</summary>
-internal sealed class ContextFileStorage(string workspace) : IContextStorage
+internal sealed partial class ContextFileStorage(string workspace) : IContextStorage, IContextGenerationCollector
 {
     private readonly string root = Path.GetFullPath(workspace);
     private string Target => Path.Combine(root, "ContextFiles");
@@ -13,6 +13,9 @@ internal sealed class ContextFileStorage(string workspace) : IContextStorage
 
     private FileStream Lock()
     {
+        if (new DirectoryInfo(Generations).LinkTarget is not null ||
+            new FileInfo(Path.Combine(Generations, ".lock")).LinkTarget is not null)
+            throw new IOException("Context generation directory and lock must not be symbolic links.");
         Directory.CreateDirectory(Generations);
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (true)

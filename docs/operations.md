@@ -101,3 +101,33 @@ dotnet "$MEOWVERSE_SOURCE/src/Host/bin/Release/net10.0/MeOwVERsE.Host.dll" \
 バイナリ版は `host/MeOwVERsE.Host` に同じ引数を渡す。`http://localhost:5044/` でボードを開く。外部公開用サーバーではない。
 
 Doctor は文脈・DB・参照ファイルの整合、孤児、CLI probe、滞留、未確認の手動操作、未終端 intent、委任・節目等の検査結果を返す。CLI の `doctor` は read-only で、移行・文脈再生成・ファイル修復・孤児削除・委任の再評価・intent の補完を行わない。終了0は診断処理の成功であり、指摘0件という意味ではない。severity / code / evidence と個々の所見を読む。文脈は `context` または相談パネルで再生成し、再診断する。手動操作の確認は内容を読んでから行う。
+
+## ContextFiles 世代の明示 GC
+
+`kk context gc --actor <登録済みactor>` は旧世代だけを明示的に整理する。
+自動削除は行わず、doctor も読み取り専用のまま維持する。先に
+`kk context gc --actor <登録済みactor> --dry-run` で保持・削除予定一覧を確認できる。
+`--dry-run` は trash を含め削除せず、監査イベントも追加しない。
+
+保持条件は current symlink の参照先、最新 `--keep` 件（既定 5、最小 1）、
+最終更新から `--min-age-hours` 時間未満（既定 24）のいずれか。
+生成順は storage のディレクトリ作成時刻 UTC の降順、同時刻は名前の ordinal 降順。
+最終更新にはディレクトリと内部ファイルの更新時刻の最大値を使う。
+`--min-age-hours 0` を明示すると時間の保護を無効化する。
+この猶予は symlink 解決済みの読み手への時間的余裕であり、読み手が絶対にいないことの証明ではない。
+長時間利用する読み手がいる場合は猶予を延ばすか、GC をその読み取り終了後に実行する。
+
+GC は公開と同じ `.context-generations/.lock`（FileShare.None）を保持し、
+領域を全検査してから、前回の trash を回収し、対象世代を
+`.gc-trash-<id>-<ticks>` へ rename して再帰削除する。
+途中で停止しても本名の世代が部分削除状態になることはない。
+doctor の Warning `context-gc-trash-leftover` は次回の明示 GC で回収する。
+未知の項目、世代を装った symlink、内部の symlink やサブディレクトリがあれば、
+何も削除せず対象パスを報告して停止する。symlink 自体や `.lock` は削除しない。
+
+成功した実行は ticket_id=NULL の workspace イベント `ContextGenerationsPruned`
+（DB 上の event_kind は `context_generations_pruned`）を events に追記する。
+actor と時刻、保持・削除した世代 ID、回収した trash 名を記録する。
+`payload_json` の Reason は実行結果の JSON。削除と DB 追記は別資源のため、
+削除後のプロセス停止や DB 書込み失敗では完了イベントが残らない場合がある。
+DB 追記失敗はコマンドを失敗にし、残った trash は doctor と次回 GC で確認・回収できる。

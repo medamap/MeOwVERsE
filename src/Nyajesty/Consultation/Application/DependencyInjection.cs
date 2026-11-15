@@ -50,7 +50,10 @@ public static class DependencyInjection
         services.TryAddSingleton<IClock, SystemClock>();
         services.AddSingleton<IContextSource>(p => new SqliteContextSource(connectionString, workspace, mewMew,
             p.GetService<MeOwVERsE.KittenKitten.Core.Application.DelegationService>()));
-        services.AddSingleton<IContextStorage>(new ContextFileStorage(workspace));
+        services.AddSingleton(new ContextFileStorage(workspace));
+        services.AddSingleton<IContextStorage>(p => p.GetRequiredService<ContextFileStorage>());
+        services.AddSingleton<IContextGenerationCollector>(p => p.GetRequiredService<ContextFileStorage>());
+        services.AddSingleton<ContextGcService>();
         services.AddSingleton<ContextService>();
         services.AddSingleton<IHandoffSource>(new SqliteHandoffSource(connectionString, mewMew));
         services.AddSingleton<HandoffService>();

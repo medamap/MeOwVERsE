@@ -115,7 +115,9 @@ public sealed partial class SqliteDoctorSource
         var current = context.Exists ? context.ResolveLinkTarget(true)?.FullName : null;
         if (Directory.Exists(generations))
             foreach (var directory in Directory.EnumerateDirectories(generations).Where(d => Path.GetFullPath(d) != current))
-                findings.Add(new("context-generation-remnant", directory, "Inactive ContextFiles generation remains; readers may still use it.", DiagnosticSeverity.Warning));
+                findings.Add(Path.GetFileName(directory).StartsWith(".gc-trash-", StringComparison.Ordinal)
+                    ? new("context-gc-trash-leftover", directory, "Interrupted context GC trash remains; explicit context gc can recover it.", DiagnosticSeverity.Warning)
+                    : new("context-generation-remnant", directory, "Inactive ContextFiles generation remains; readers may still use it.", DiagnosticSeverity.Warning));
         var config = Path.Combine(workspace, ".mewmew", "doctor.json");
         if (!File.Exists(config)) return;
         try
