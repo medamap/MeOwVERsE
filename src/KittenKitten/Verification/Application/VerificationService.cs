@@ -1,4 +1,5 @@
 using MeOwVERsE.Common.Domain;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Verification.Domain;
@@ -7,17 +8,15 @@ namespace MeOwVERsE.KittenKitten.Verification.Application;
 
 public sealed class VerificationService(ITicketRepository tickets, IReportRepository reports,
     ITicketEventStore events, IEnumerable<IClaimVerifier> verifiers, IClock clock,
-    ITicketingTransaction transactions, TicketingService ticketing)
+    ITicketingTransaction transactions, TicketingService ticketing, DocumentVersionStore documents)
 {
     private readonly IReadOnlyDictionary<ClaimKind, IClaimVerifier> verifiers = verifiers.ToDictionary(v => v.Kind);
 
     public async Task<Report> RegisterReport(TicketId ticketId, ActorId submittedBy, string bodyRef,
-        IReadOnlyList<Claim> claims, string workspaceRoot, CancellationToken cancellationToken = default, bool markProcessed = false)
+        IReadOnlyList<Claim> claims, string workspaceRoot, CancellationToken cancellationToken = default, bool markProcessed = false, string? mewMewRoot = null)
     {
         _ = new ActorId(submittedBy.Value);
-        ArgumentException.ThrowIfNullOrWhiteSpace(bodyRef);
-        if (Path.IsPathRooted(bodyRef) || bodyRef.Replace('\\', '/').Split('/').Contains(".."))
-            throw new ArgumentException("BodyRef must be a MewMew relative path.", nameof(bodyRef));
+        DocumentSnapshotStore.ValidateRef(bodyRef);
         ArgumentNullException.ThrowIfNull(claims);
         // JSON roundtrip freezes caller-owned arrays (including set expectations) before verification.
         var frozen = ClaimsJson.Deserialize(ClaimsJson.Serialize(claims));
@@ -39,6 +38,7 @@ public sealed class VerificationService(ITicketRepository tickets, IReportReposi
         void Save()
         {
             ValidateTicket(ticketId, frozen.Count);
+            documents.Capture(bodyRef, mewMewRoot ?? Path.Combine(workspaceRoot, "MewMew"), submittedBy, "report");
             var now = clock.UtcNow;
             report = reports.Save(new(Guid.NewGuid(), ticketId, 0, bodyRef, frozen, submittedBy, now), results);
             events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.ReportRegistered, ReportId: report.ReportId));

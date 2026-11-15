@@ -78,15 +78,14 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     public async Task<object> Report(TicketId id, ActorId actor, string file, string? claims)
     {
         Required(id);
-        var body = File.ReadAllText(file);
         var parsed = claims is null ? Array.Empty<Claim>() : ClaimsJson.Deserialize(File.ReadAllText(claims));
         var relative = $"Reports/{id.Value}/{Guid.NewGuid():N}.md";
         var target = Path.Combine(paths.MewMew, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.WriteAllText(target, body);
+        File.Copy(file, target, overwrite: false);
         try
         {
-            var report = await verification.RegisterReport(id, actor, relative, parsed, paths.Workspace, markProcessed: true);
+            var report = await verification.RegisterReport(id, actor, relative, parsed, paths.Workspace, markProcessed: true, mewMewRoot: paths.MewMew);
             return new { report, verifications = reports.GetResults(report.ReportId), verified = verification.IsVerified(report.ReportId) };
         }
         catch { File.Delete(target); throw; }

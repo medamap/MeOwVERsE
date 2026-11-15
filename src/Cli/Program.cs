@@ -87,7 +87,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -179,6 +179,14 @@ public static class Program
                 if (json) Emit(TicketView(ticket));
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
+            var documents = provider.GetRequiredService<DocumentVersionStore>();
+            void CaptureInstruction(Ticket ticket)
+            {
+                if (ticket.InstructionRef is null) return;
+                try { documents.Capture(ticket.InstructionRef, mewMew, actor, "instruction"); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or SqliteException)
+                { error.WriteLine($"document-uncaptured: {ticket.InstructionRef}: {ex.Message}"); }
+            }
             var app = ConsoleApp.Create();
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
@@ -265,7 +273,9 @@ public static class Program
                 void Add(string[]? targets, RelationKind relation) => relations.AddRange(
                     (targets ?? []).Select(target => new TicketRelationRequest("ticket", target, relation)));
                 Add(blocks, RelationKind.Blocks); Add(requiresInfo, RelationKind.RequiresInfo); Add(relates, RelationKind.Relates);
-                EmitTicket(commands.Register([request], relations, actor)[0]);
+                var ticket = commands.Register([request], relations, actor)[0];
+                CaptureInstruction(ticket);
+                EmitTicket(ticket);
             });
             app.Add("register-batch", ([Argument] string file) =>
             {
@@ -278,6 +288,7 @@ public static class Program
                     t.Assignee is null ? null : new ActorId(t.Assignee), t.InstructionRef, t.Milestone)).ToArray();
                 var relations = (batch.Relations ?? []).Select(r => new TicketRelationRequest(r.From, r.To, Parse<RelationKind>(r.Kind))).ToArray();
                 var tickets = commands.Register(requests, relations, actor);
+                foreach (var ticket in tickets) CaptureInstruction(ticket);
                 if (json) Emit(tickets.Select(TicketView)); else foreach (var ticket in tickets) EmitTicket(ticket);
             });
             app.Add("list", (string? status = null, string? assignee = null, string? milestone = null) =>
@@ -334,6 +345,11 @@ public static class Program
             });
             app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
                 Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
+            app.Add("document capture", ([Argument] string reference) =>
+                Emit(documents.Capture(reference, mewMew, actor, "manual")));
+            app.Add("document versions", ([Argument] string reference) => Emit(documents.Versions(reference)));
+            var documentCommands = new DocumentCommands(documents, workspace, Emit);
+            app.Add("document restore", documentCommands.Restore);
             app.Add("archive restore", ([Argument] string id) => Emit(workflow.RestoreArchive(Guid.Parse(id), actor)));
             app.Add("archive preserve", ([Argument] string id) => Emit(workflow.PreserveArchive(Guid.Parse(id), actor)));
             app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Archive(new(id), action, files)));
