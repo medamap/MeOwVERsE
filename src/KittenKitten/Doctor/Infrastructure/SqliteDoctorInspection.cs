@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 using MeOwVERsE.KittenKitten.Doctor.Domain;
 
 namespace MeOwVERsE.KittenKitten.Doctor.Infrastructure;
@@ -18,10 +19,34 @@ public sealed partial class SqliteDoctorSource
         if (Directory.Exists(mewMew))
             foreach (var path in Directory.EnumerateFiles(mewMew, "*", SearchOption.AllDirectories).Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
                 if (!tracked.Contains(Path.GetFullPath(path))) findings.Add(new("orphan-zip", path, "Zip has no archive ledger record."));
+        var snapshots = new ArchiveSnapshotStore(sql =>
+        {
+            var command = connection.CreateCommand(); command.Transaction = transaction; command.CommandText = sql; return command;
+        });
+        // An old DB remains diagnosable without migration on this read-only connection.
+        var available = Rows(connection, transaction, "SELECT name FROM sqlite_master WHERE type='table' AND name='archive_snapshots'").Count != 0;
         foreach (var row in records)
         {
+            var preserved = false;
+            if (!available || !snapshots.Exists(row[0]))
+                findings.Add(new("archive-legacy", row[0], "Archive is not preserved (legacy); DB-only regeneration unavailable."));
+            else
+            {
+                try
+                {
+                    snapshots.Validate(new(row[0], row[1], int.Parse(row[2], CultureInfo.InvariantCulture), row[3], row[4], row[5], row[6], DateTimeOffset.Parse(row[7], CultureInfo.InvariantCulture)));
+                    preserved = true;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or SqliteException or ArgumentException or OverflowException or NotSupportedException)
+                { findings.Add(new("archive-snapshot-invalid", row[0], "Snapshot BLOB/manifest/entry validation failed.", Evidence: ex.Message)); }
+            }
             var path = Path.GetFullPath(row[4], mewMew);
-            if (!File.Exists(path)) { findings.Add(new("archive-missing", row[0], "Archive ledger zip is missing.", Evidence: path)); continue; }
+            if (!File.Exists(path))
+            {
+                findings.Add(new("archive-missing", row[0], "Archive ledger zip is missing.", Evidence: path));
+                if (preserved) findings.Add(new("archive-missing-recoverable", row[0], "ZIP missing; validated DB snapshot can restore it.", Evidence: path));
+                continue;
+            }
             try
             {
                 using var stream = File.OpenRead(path);

@@ -200,6 +200,31 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Equal(session.GetProperty("external_session_id").GetString(), show.GetProperty("sessions")[0].GetProperty("external_session_id").GetString());
     }
 
+    [Fact]
+    public void ArchiveRestoreAndPreserveCliKeepIdentityAndEnforceActorAndNoOverwrite()
+    {
+        var ticket = Ok("operator", "register", "--title", "restore-cli").GetProperty("id").GetString()!;
+        var archive = Ok("operator", "archive", ticket, "--action", "report", "--files", "report.md");
+        var id = archive.GetProperty("archive_id").GetString()!;
+        var path = Path.Combine(MewMew, archive.GetProperty("zip_path").GetString()!); var bytes = File.ReadAllBytes(path);
+        using (var c = new SqliteConnection(Connection))
+        {
+            c.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "DELETE FROM archive_snapshots; DELETE FROM archive_entries; DELETE FROM archive_blobs"; cmd.ExecuteNonQuery();
+        }
+        Fails("operator", "archive", "restore", id);
+        Fails("unknown", "archive", "preserve", id);
+        Ok("operator", "archive", "preserve", id); Ok("operator", "archive", "preserve", id);
+        File.Delete(path); Fails("unknown", "archive", "restore", id);
+        var restored = Ok("operator", "archive", "restore", id);
+        Assert.Equal(id, restored.GetProperty("archive_id").GetString()); Assert.Equal(bytes, File.ReadAllBytes(path));
+        Ok("operator", "archive", "restore", id); File.WriteAllText(path, "conflict");
+        Fails("operator", "archive", "restore", id); Assert.Equal("conflict", File.ReadAllText(path));
+        var events = Show(ticket).GetProperty("events").EnumerateArray().ToArray();
+        Assert.Single(events, e => e.GetProperty("event_kind").GetString() == "archive_built");
+        Assert.Single(events, e => e.GetProperty("event_kind").GetString() == "archive_preserved");
+        Assert.Equal(2, events.Count(e => e.GetProperty("event_kind").GetString() == "archive_restored"));
+    }
+
     private static string Read(ZipArchiveEntry entry) { using var reader = new StreamReader(entry.Open()); return reader.ReadToEnd(); }
 
     [Fact]

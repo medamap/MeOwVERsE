@@ -150,3 +150,26 @@ ContextFiles/
 ## 追記（2026-11-11、KKT-0203 監査者決定）: sessions の一意性
 
 KKT-0203 の実装で、§2 の「external_session_id にユニーク索引」と「resume は記録済みセッションへの継続」という運用が、無条件の一意性では両立しないことが判明した。次のとおり確定する: sessions の各行は外部セッションそのものではなく、その**実行試行**を表す。external_session_id の一意性は**未終了行（ended_at IS NULL）に対してのみ**課す（部分ユニーク索引）。同一外部セッションへの resume は新しい行を作り、終了済みの履歴行は保持する。チケットについても未終了行は最大1つとする。この読み替えにより §2 の索引指定と FR-S02 の resume 運用が両立する。
+
+---
+## 追記（2026-11-15、ARCHIVE-REBUILD 案A採択）: アーカイブの DB 単独復元（A-core）
+
+理由: §2 の archives の参照・ハッシュは失われた本文の代替にならない。原 ZIP と同じバイト列を復元するため、既存 archives 列を変更せず、schema_version 15 で次の内容台帳をプロジェクト DB に加える。
+
+§1.5／§2 補足: ArchiveSnapshot は既存アーカイブの ID・採取時刻・連番を維持した不変スナップショットである。
+
+| 表 | 保存内容・制約 |
+|---|---|
+| archive_blobs | hash（小文字 SHA-256、PK）、size（実バイト数）、data（BLOB）。本文・manifest 原文・完成 ZIP をストリームで保存。同一 hash の再登録は size と全バイトを照合し、不一致なら上書きせず失敗 |
+| archive_entries | archive_id（archives FK）、path（ZIP entry 名）、ordinal（Ordinal パス順、0始まり）、blob_hash（archive_blobs FK）、size。PK は (archive_id,path)、(archive_id,ordinal) は一意。manifest 自身はこの集合に含めない |
+| archive_snapshots | archive_id（PK／archives FK）、manifest_blob_hash／zip_blob_hash（archive_blobs FK）、format_version（manifest 形式版、現行は1）、recipe_version（採取時 manifest の generator 文字列）、content_set_hash |
+
+content_set_hash v1 は本文 entry を path の StringComparer.Ordinal 順に並べ、各行の `UTF8(path) + NUL + ASCII(小文字SHA-256) + NUL + ASCII(sizeのInvariantCulture十進表現) + LF` を連結したバイト列の SHA-256（小文字、BOMなし）と定義する。空集合は空バイト列の SHA-256。path は NUL・改行を含む制御文字、絶対パス、トラバーサル等を許さない。manifest と ZIP 自体は集合に含めず、それぞれ独立した BLOB 参照で照合する。
+
+参照先の存在・hash・size・パス集合・順序・manifest メタデータ・原文・ZIP 内の全内容を照合してから確定する。新規構築は従来の「同一 transaction 内で seq／時刻確定→staging→ZIP→配置→台帳・BLOB 取り込み→commit」を維持し、commit 前に参照閉包を検証する。予約 transaction／DB commit 後の初回配置方式への変更は今回採用しない。
+
+§3.1 補足: 保全済み MewMew ZIP は DB から出力する従属ファイルである。`archive restore <archive-id>` は BLOB／entries／manifest／ZIP の検証後、原 ZIP を一時出力して記録済みの MewMew 相対 zip_path に no-overwrite rename する。再圧縮や manifest の再生成はしない。archive_id・seq・created・zip_hash を変更せず、実行 actor の ArchiveRestored イベントを追記する。正常 ZIP が既存なら何も変更せず成功、不一致 ZIP が既存なら上書き・隔離せず失敗し doctor の診断対象とする。復元イベントの追記に失敗した場合、ファイル配置と DB commit は単一の原子操作ではないため、配置済みの正常 ZIP が残る場合がある。再実行で検証・履歴記録できる。
+
+`archive preserve <archive-id>` は既存の実 ZIP を zip_hash・manifest・全 entry で検証し、正常な旧 archive のみ同じ ID／seq で取り込む。初回のみ実行 actor の ArchivePreserved イベントを追加し、再実行は実 ZIP と DB snapshot の検証のみ。snapshot のない行は legacy 未保全であり、欠落 ZIP を推測で作らない。doctor は `archive-legacy`（未保全）、`archive-snapshot-invalid`（BLOB／構成不整合）、`archive-missing-recoverable`（DB 検証済みで ZIP 欠落）を区別して報告し、修復・移行・削除を行わない。
+
+§4／§5 補足: 整合 DB バックアップ（SQLite backup API 等で WAL も含む整合世代を取得）をアーカイブの回復単位とし、独立した障害領域に保管して復元試験を行う。旧 ZIP を検証して取り込めない過去データは保全未完了として記録する。「置き場所のない情報: なし」は取り込み完了範囲についてのみ成立する。文書参照と取得版を結ぶ artifact_versions は A-docs 待ちであり本実装には含めない。アーカイブ未収録文書と MewMew 全体の再生成について、FR-M02 全面達成を宣言しない。

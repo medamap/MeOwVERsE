@@ -7,6 +7,15 @@ namespace MeOwVERsE.KittenKitten.Archive.Infrastructure;
 
 public sealed class SqliteArchiveRepository(SqliteTicketingDatabase database) : IArchiveRepository
 {
+    private ArchiveSnapshotStore Snapshots => new(sql => database.Command(sql));
+    private static ArchiveSnapshotStore.Identity Identity(ArchiveRecord r) => new(r.ArchiveId.ToString("D"), r.TicketId.Value,
+        r.Seq, r.ActionKind, r.ZipPath, r.ZipHash, r.ManifestRef, r.CreatedAt);
+    public bool HasSnapshot(Guid id) => database.Run(() => Snapshots.Exists(id.ToString("D")));
+    public void Preserve(ArchiveRecord record, Stream zip, Func<string, Stream>? staged = null) => database.Run(() =>
+    { Snapshots.Preserve(Identity(record), zip, staged); return true; });
+    public void ValidateSnapshot(ArchiveRecord record) => database.Run(() => { Snapshots.Validate(Identity(record)); return true; });
+    public void CopyZip(ArchiveRecord record, Stream destination) => database.Run(() => { Snapshots.CopyZip(Identity(record), destination); return true; });
+
     public void Save(ArchiveRecord record) => database.Run(() =>
     {
         database.Execute("""

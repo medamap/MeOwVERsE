@@ -111,6 +111,9 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         return new BossAcceptanceService(registry, judgment, verdicts, clock, delegations).Accept(id, actor, reason, session, authorization, paths.Workspace);
     }
 
+    public ArchiveRecord RestoreArchive(Guid id, ActorId actor) => archives.RestoreArchive(id, actor);
+    public ArchiveRecord PreserveArchive(Guid id, ActorId actor) => archives.PreserveArchive(id, actor);
+
     public ArchiveRecord Archive(TicketId id, string action, string[] files)
     {
         if (files.Length == 0) throw new ArgumentException("Archive requires files.");
