@@ -248,3 +248,53 @@ KKT-0201 の方針どおり、`events.actor_id` に actors FK は追加しない
 履歴イベントは無効化・削除済み actor を参照しうるため、追記時の権限判定は各サービスが担う。
 system の正式登録は自動主体の身元を明示するもので、履歴の参照制約や操作権限の付与ではない。
 doctor は読み取り専用で必須 seed の存在・kind・boss フラグ・state を検査し、欠落・改変を報告する。
+
+## TRUST-ANCHOR 第1段（2026-11-15）
+
+採択範囲はローカルの追記型チェックポイントと doctor の照合までとする。DB 単独の改変・末尾削除・DB+ZIP の協調改変は、アンカーファイルが無事なら検出できる。DB とアンカーの両方を支配する攻撃者への耐性は主張しない。初回観測前・未確定区間の整合改変も保証しない。hash は復旧資料ではなく、この機能は DB や ZIP を復旧しない。
+
+`anchor init --actor <登録済みactor>` は `<workspace>/.mewmew-anchor/config.json` と空の `anchors.jsonl` を新規作成する。通常のグローバル `--db`、`--workspace`、`--json` を利用できる。設定は DB 外に置き、`project_id`（生成 GUID）、`epoch=1`、`format=1`、`latest_seq=0` を持つ。既存設定・世代ファイルを上書きしない。checkpoint 後の `latest_seq` は世代末尾削除の検出用のローカル high-water mark である。再初期化や epoch 更新による自動 baseline 化は実装しない。実行 actor は active な登録済み非 system actor を要求するが、計算は機械処理で、boss 権限や受理・承認を消費しない。新しい system actor は作らない。
+
+`anchor checkpoint --actor <登録済みactor>` は SQLite backup API で一つの整合コピーを一時ファイルへ取得し、以後の全計算をその読取専用コピーから行う。元 DB の migration、書込み、イベント生成、ContextFiles 生成を行わない。コピーは処理後に削除し、永続 backup としては保存しない。schema 18 と対象表の固定列順を明示的に検証し、未知版・欠落表・追加列を無視しない。
+
+対象は以下の履歴に限る。「snapshot 全状態」（tickets の状態、actors、reports、権限、VCS、session、全 meta 等の全業務表）は第1段では対象外である。ただし判定0件の ticket も ticket ID の集合に含める。
+
+| 対象 | 順序・拘束する情報 |
+|---|---|
+| verdicts | rowid 順の全列 root、全体件数・ID 順、ticket 別件数・ID 順・末尾 VerdictId / EntryHash・全列 root |
+| events | rowid 順の全列 root、件数、末尾 event_id。payload_json は原 TEXT のまま |
+| archives | archive_id の BINARY 順、全8列、全 key と行 digest |
+| archive_snapshots | archive_id の BINARY 順、全列、全 key と行 digest |
+| archive_entries | archive_id の BINARY 順・ordinal 数値順、全列、(archive_id,path) key と行 digest |
+| archive_blobs | hash の BINARY 順、全 hash key・size・実 bytes の SHA-256。未参照 BLOB も含む |
+| artifact_versions | ref の BINARY 順・version 数値順、全列、(ref,version) key と行 digest。未参照 ref・旧版も含む |
+
+符号化 F は null=`00`、文字列=`01 || uint64_be(UTF8 byte長) || UTF8`、整数=`02 || int64_be`、bytes=`03 || uint64_be(長さ) || bytes`、生リスト=`04 || uint64_be(要素数) || 各要素のF`。UTF-8 は厳密に検証し、不正 UTF-8、非整数、int64 範囲外、未対応型はエラー。NULL/空文字を区別し、日時・Unicode・TEXT JSON を正規化しない。SQLite TEXT を bytes として取得してから復号するため、不正文字を置換して成功させない。既存 verdict-v1 と content_set_hash は変更しない。
+
+テーブル root は `SHA256(F(["trust-anchor-table-v1", table, columns, orderedRows]))`。BLOB の root 列は `[hash,size,actual_sha256]`（data の実測 hash に置換）、ticket 別 root の table は `verdicts`。rowid は順序の観測に使い、数値自体は拘束しない。key は固定 key 列リストの F の SHA-256、行 digest は固定全列リストの F の SHA-256 とする。
+
+世代は JSON 1行で、末尾 LF 必須。digest 本体は以下の固定順リストの F の SHA-256（小文字 hex）であり、JSON のプロパティ順や空白に依存しない。
+
+```
+["trust-anchor-generation-v1", project_id, epoch, format, seq,
+ prev_anchor_digest, created_at, schema_version,
+ [[name, columns, count, root, [[key,digest],...], tail_id, tail_hash],...]]
+```
+
+対象配列の順は上表の順、続いて ticket ID の BINARY 順の `verdicts/ticket/<ID>`。seq は1から連番、最初の prev は空文字、created_at は UTC の O 形式。前世代 digest、project/epoch/format/schema、各世代 digest を全行で検証する。空行・不正 JSON・部分末尾を読み飛ばさない。
+
+checkpoint は世代ファイルを排他で開き、全行検証、最新世代との prefix 照合、新規1行追記、`Flush(true)` の順で実施する。不一致は追記を拒否する。続いて設定の latest_seq を fsync 済み一時ファイルから置換する。追記成功後・設定更新前に停止した場合、完全な新世代を次回そのまま検証できる。部分行は `anchor-invalid` とし、自動切詰めや修復をしない。ローカル設定とファイルを同時に巻き戻す攻撃、親ディレクトリやディスクの全損に対する独立した最新性・耐久性は保証しない。
+
+prefix 照合は、verdicts 全体と ticket 別・events の先頭 N 件の全列 root、ID 順、末尾を旧世代と比較する。発生時刻が古い event の追記も rowid では新しい suffix となる。他表は旧 key が全て存在し、その全列 digest が不変かを比較する。新 key の追加や新 ticket は許容し、未確定と表示する。可変の業務状態を旧 root と等置しない。
+
+| doctor Code | Severity / 条件 |
+|---|---|
+| anchor-unconfigured | Warning：設定なし。未導入を正常と同一視せず、全プロジェクト未導入の現状で Error にしないという段階採択の判断 |
+| anchor-invalid | Error：設定・世代形式・seq・prev・digest・部分行・対応 schema/列・snapshot 読取の異常 |
+| anchor-prefix-mismatch | Error：確定 prefix / 旧 key・内容不一致。Evidence に対象、seq、期待/実件数・root・末尾・key/digest 集合 hash |
+| anchor-rollback | Error：設定 latest_seq より短い世代ファイル、または DB に確定済み key/件数が不足。後者は prefix-mismatch も併記。履歴削除と古い DB の復元の原因判別はしない |
+| anchor-uncovered | Warning：初期化済みで未発行、または prefix 正常で追加あり。追加行数と新 ticket ID 件数の合計を表示し、重複する ticket 別判定集計は加算しない |
+
+doctor はアンカーを発行・修復せず、CLI とパネルが同じ診断を使う。既存の内部整合性検査を併記する。アンカーの検証用一時コピー以外に永続データを書き込まない。
+
+第2段に残すのは独立保管 B3（保管主体・基盤は boss 判断）、常駐 collector、CAS receipt、Git 自動投影、全業務状態と復旧用整合 backup、独立した最新 seq/epoch 確認・保持/復旧方針・epoch 遷移である。第1段で独立保管済み・自動保全済み・復旧可能とは表示しない。復旧時の承認や受理、remote 操作は自動実行しない。

@@ -80,6 +80,22 @@ public sealed class TicketCliTests : IDisposable
     }
 
     [Fact]
+    public void AnchorCliRequiresRegisteredActorAndAvoidsOrdinaryStartup()
+    {
+        Fails("missing", "--workspace", directory, "anchor", "init");
+        var config = Ok("--workspace", directory, "anchor", "init");
+        Assert.True(Guid.TryParse(config.GetProperty("project_id").GetString(), out _));
+        Fails("boss", "--workspace", directory, "anchor", "init");
+        var before = File.ReadAllBytes(db);
+        var generation = Call("worker", "--workspace", directory, "anchor", "checkpoint");
+        Assert.Equal(0, generation.Code);
+        Assert.Equal(1, generation.Json.GetProperty("seq").GetInt32());
+        Assert.Equal(before, File.ReadAllBytes(db));
+        Assert.False(Directory.Exists(Path.Combine(directory, "ContextFiles")));
+        Fails("disabled", "--workspace", directory, "anchor", "checkpoint");
+    }
+
+    [Fact]
     public void DoctorCliSharesFindingsAndDoesNotMigrateRegenerateOrReconcile()
     {
         var context = Path.Combine(directory, "ContextFiles");
