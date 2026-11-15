@@ -87,7 +87,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["anchor", "doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["anchor", "doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -341,6 +341,16 @@ public static class Program
                 Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));
             app.Add("resume", async ([Argument] string id) => Emit(await workflow.Resume(new(id), actor)));
             app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Interrupt(new(id))));
+            var supervisor = provider.GetRequiredService<ExecutionSupervisor>();
+            app.Add("execution show", ([Argument] string id) => Emit(supervisor.GetIntent(id) ?? throw new ArgumentException("Intent not found.")));
+            app.Add("execution reconcile", () => Emit(new { recoveryRequired = supervisor.ReconcileExecution() }));
+            app.Add("execution resolve", ([Argument] string id, int version, string kind, string reason, string evidence,
+                bool executionAbsent = false, int? exitCode = null, DateTimeOffset? processExitObservedAt = null) =>
+                Emit(supervisor.ResolveExecution(id, version, actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
+
+            app.Add("execution resolve-legacy", ([Argument] string id, string kind, string reason, string evidence,
+                bool executionAbsent = false, int? exitCode = null, DateTimeOffset? processExitObservedAt = null) =>
+                Emit(supervisor.ResolveLegacyExecution(Guid.Parse(id), actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
             app.Add("report", async ([Argument] string id, string file, string? claims = null) =>
                 Emit(await workflow.Report(new(id), actor, file, claims)));
             app.Add("review", ([Argument] string id, string model = "human", string? session = null, string reason = "Stage 1 reviewed") =>

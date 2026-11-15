@@ -112,7 +112,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             var g = JsonSerializer.Deserialize<Generation>(line, Json) ?? throw new InvalidDataException("Empty anchor line.");
             if (g.Domain != "trust-anchor-generation-v1" || g.ProjectId != config.ProjectId || g.Epoch != config.Epoch || g.Format != 1 ||
                 g.Seq != result.Count + 1L || g.PrevAnchorDigest != (result.LastOrDefault()?.AnchorDigest ?? "") ||
-                g.SchemaVersion != 18 || !ValidTables(g.Tables) ||
+                g.SchemaVersion is not (18 or 19) || !ValidTables(g.Tables) ||
                 !DateTimeOffset.TryParseExact(g.CreatedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) || Digest(g) != g.AnchorDigest)
                 throw new InvalidDataException($"Invalid anchor chain at seq={g.Seq}.");
             result.Add(g);
@@ -172,7 +172,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()); c.Open();
             snapshotReady?.Invoke();
             using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-            if (cmd.ExecuteScalar() is not string version || version != "18") throw new InvalidDataException("Unsupported anchor schema version.");
+            if (cmd.ExecuteScalar() is not string version || version is not ("18" or "19")) throw new InvalidDataException("Unsupported anchor schema version.");
             var rows = Definitions.ToDictionary(d => d.Name, d => ReadRows(c, d), StringComparer.Ordinal);
             var proofs = Definitions.Select(d => Proof(d, rows[d.Name])).ToList();
             cmd.CommandText = "SELECT CAST(ticket_id AS BLOB) FROM tickets ORDER BY ticket_id COLLATE BINARY";
@@ -182,7 +182,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
                 var ticket = Utf8.GetString((byte[])reader.GetValue(0));
                 proofs.Add(Proof(Definitions[0], rows["verdicts"].Where(r => (string?)r[1] == ticket).ToList(), "verdicts/ticket/" + ticket));
             }
-            return new(18, rows, proofs.ToArray());
+            return new(long.Parse(version, CultureInfo.InvariantCulture), rows, proofs.ToArray());
         }
         finally { File.Delete(path); }
     }

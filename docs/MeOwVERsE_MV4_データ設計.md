@@ -255,7 +255,7 @@ doctor は読み取り専用で必須 seed の存在・kind・boss フラグ・s
 
 `anchor init --actor <登録済みactor>` は `<workspace>/.mewmew-anchor/config.json` と空の `anchors.jsonl` を新規作成する。通常のグローバル `--db`、`--workspace`、`--json` を利用できる。設定は DB 外に置き、`project_id`（生成 GUID）、`epoch=1`、`format=1`、`latest_seq=0` を持つ。既存設定・世代ファイルを上書きしない。checkpoint 後の `latest_seq` は世代末尾削除の検出用のローカル high-water mark である。再初期化や epoch 更新による自動 baseline 化は実装しない。実行 actor は active な登録済み非 system actor を要求するが、計算は機械処理で、boss 権限や受理・承認を消費しない。新しい system actor は作らない。
 
-`anchor checkpoint --actor <登録済みactor>` は SQLite backup API で一つの整合コピーを一時ファイルへ取得し、以後の全計算をその読取専用コピーから行う。元 DB の migration、書込み、イベント生成、ContextFiles 生成を行わない。コピーは処理後に削除し、永続 backup としては保存しない。schema 18 と対象表の固定列順を明示的に検証し、未知版・欠落表・追加列を無視しない。
+`anchor checkpoint --actor <登録済みactor>` は SQLite backup API で一つの整合コピーを一時ファイルへ取得し、以後の全計算をその読取専用コピーから行う。元 DB の migration、書込み、イベント生成、ContextFiles 生成を行わない。コピーは処理後に削除し、永続 backup としては保存しない。schema 18/19（SUPERVISOR-RECOVERY で 19 を追加）と対象表の固定列順を明示的に検証し、未知版・欠落表・追加列を無視しない。
 
 対象は以下の履歴に限る。「snapshot 全状態」（tickets の状態、actors、reports、権限、VCS、session、全 meta 等の全業務表）は第1段では対象外である。ただし判定0件の ticket も ticket ID の集合に含める。
 
@@ -298,3 +298,36 @@ prefix 照合は、verdicts 全体と ticket 別・events の先頭 N 件の全�
 doctor はアンカーを発行・修復せず、CLI とパネルが同じ診断を使う。既存の内部整合性検査を併記する。アンカーの検証用一時コピー以外に永続データを書き込まない。
 
 第2段に残すのは独立保管 B3（保管主体・基盤は boss 判断）、常駐 collector、CAS receipt、Git 自動投影、全業務状態と復旧用整合 backup、独立した最新 seq/epoch 確認・保持/復旧方針・epoch 遷移である。第1段で独立保管済み・自動保全済み・復旧可能とは表示しない。復旧時の承認や受理、remote 操作は自動実行しない。
+
+### 起動前 intent・実行所有と復旧（SUPERVISOR-RECOVERY / migration 0019）
+
+2026-11-15 の監査者判断により研究案 R を採用する。単一ホスト・ローカル FS・同一 project DB の対応入口が協調する範囲の保証である。記録なしで再起動する窓を、未確定予約が残り停止する窓へ変える。複数ホストの安全性、外部作用の exactly-once、自動配送・daemon・監視再接続は保証しない。旧バイナリ、adapter 直接呼出、他ツールによる手動実行、新旧 writer 混在は対象外。更新前に旧 writer と worker の停止を確認し、整合バックアップを取得する。自動 downgrade は提供しない。
+
+0019 は既存の本体・試行・events・署名を変更せず、`execution_intents` と追記専用 `execution_intent_events` を追加する。intent は project DB の canonical path、固定 workspace、ticket、worker、CLI、operation、request schema/JSON/hash（指示・prompt 参照を含む）、予約時 ticket 更新時刻、owner nonce/host/PID/OS 開始時刻、将来の `proposed_attempt_id` を持つ。boot・子 PID/開始時刻・process group は取得不能なら NULL。確定 `attempt_id` は UNIQUE FK で受理前 NULL。未確定の外部 ID を本体・試行へ捏造しない。観測した raw ID・capture 根拠・各観測時刻・completion/解決証拠を台帳へ保存する。
+
+state は reserved / launching / accepted / stopping / uncertain / finished / abandoned。非終端 5 state に対する project 部分 UNIQUE で一枠を保ち、version と owner nonce の CAS で遷移する。events は旧/新 state・version・観測時刻・判断 actor・理由・根拠を追記し、UPDATE/DELETE を trigger で拒否する。`intent_id` を指定した共通サービスへの同一要求の再送は既存状態/試行を返し、再 launch しない。異なる request によるキー再利用は拒否する。
+
+DB の symlink と親ディレクトリの alias を解決したパスに `.execution.lock` を付けたファイルを、`FileShare.None` の非継承 handle で admission 前から終了 DB 確定まで保持する。ファイルの存在を所有証明に使わず、解放時に unlink/再作成しない。後発は別 ticket でも baseline/adapter 前に `supervisor_busy` となる。管理者による DB/lockfile 差替、hardlink alias、非ローカル FS は保証外。`*.execution.lock` は実行制御用の予約名であり、baseline のファイル内容 hash 対象から除外する。show/doctor はこのロックを取得しない。interrupt は既存の所有者 IPC に依頼し、所有者が stopping を先に commit して正確な Run だけを停止する。
+
+開始時は lock → 復旧 → BEGIN IMMEDIATE 内で admission 再検査/reserved → baseline 準備値を intent に保存 → launching CAS commit → adapter → ID 観測 commit → 受理 transaction の順。受理 transaction は actor・ticket 状態/更新時刻・未終了・workspace・既存本体 ID を再検査し、本体/試行/baseline/業務遷移/event/accepted をまとめて確定する。保存拒否後は後発の所有 Run だけを停止し、Completion を確認して abandoned にする。停止確認不能、adapter の失敗だけで launch 有無を証明できない場合、Completion 観測/保存失敗は uncertain として残す。この間の所有 handle は supervisor の shutdown/dispose まで保持し、shutdown 後も durable intent が新規実行を遮断する。commit 後の通知例外は、transaction が unwind してから台帳を再読込して判定する。
+
+**監査者による契約改訂（研究 §8.5、boss は覆せる）**: 旧「実在確認失敗時に DB 全体が不変」を、「tickets/baseline/本体/試行/既存 events/actors/既存 meta の業務データは不変。ただし execution 制御台帳には予約・拒否・放棄・不確定の履歴が追記され得る」へ改訂する。起動前 durable 予約と全 DB 不変は両立しないためである。`InvalidResumeLeavesEntireDatabaseUnchanged` は `InvalidResumePreservesBusinessDataAndAppendsControlHistory` に改名し、両方を明示検証する。研究 §8.6 に従い spawn baseline は受理時に反映する。`FailedCaptureLeavesReadyWithoutSession` の失敗時 baseline は NULL のまま、準備値は intent に残る。先行 baseline commit を廃止した変更であり、旧テストの黙示的緩和ではない。`DuplicateAdmissionAndConcurrencyLimitAreSerialized` は、より早い project 所有拒否 `supervisor_busy` を検証する。
+
+復旧は最初の起動要求または `execution reconcile` でロックを取得した後に行う。reserved は同一 host の PID/OS 開始時刻による旧 owner 消失が確認できる場合だけ abandoned にできる。その他の reserved、launching/accepted/stopping は uncertain とし、旧 phase を event に残す。legacy 未終了試行は intent を backfill せず、intent_id=NULL/attempt_id 付き `legacy_unowned` 観測を一度記録する。未終了 legacy または非終端 intent がある間は `recovery_required`。TTL による解放、自動 launch/resume/kill/成功確定、processed/accept への進行は行わない。
+
+手動操作は次の CLI で行う（通常の `--db` / `--actor` / `--json` を利用）。
+
+```text
+execution reconcile
+execution show <intent-id>
+execution resolve <intent-id> --version <現在版> --kind <種別> --reason <理由> --evidence <根拠参照/観測> --execution-absent
+execution resolve-legacy <attempt-id> --kind <種別> --reason <理由> --evidence <根拠参照/観測> --execution-absent
+```
+
+登録済み非 system actor、空でない理由と根拠、operator が正確な worker/子孫/実行要求の不在を調べた明示確認が必要である。`--execution-absent` は事実確認の表明であり、コマンドが OS の生存を自動検証するという意味ではない。生存不明のまま解放する force はない。project lock と transaction/CAS の下で uncertain・現 version・本体/試行結合・ticket 状態を再検査する。未受理は `not_started`（未起動の根拠）または `stopped_before_accept`（停止/隔離と不在の根拠）で abandoned、受理済み/legacy は `result_unknown` または `completed_with_evidence` で finished/試行終了とする。completed は `--exit-code` と `--process-exit-observed-at` が必要であり、正確な要求/試行との結合を根拠に含める。正常完了なら ticket は in_progress を保つ。
+
+result_unknown は exit_code/error_kind=NULL、outcome=unknown。ended_at/resolved_at は解決確定時刻であり、実プロセスの終了時刻を表さない。理由コード `recovery_execution_absent_result_unknown` と actor/根拠を event に残し、`process_exit_observed_at` は未知なら NULL。完了証拠の実観測時刻は別列/証拠 JSON に保持する。解決後の再実行は新しい明示要求である。
+
+doctor は pending / stale / recovery-required / unowned-attempt / intent-inconsistent / result-unknown を診断する。stale は reserved/launching 最終観測から 5 分超のみ Warning。常駐しないため研究案の heartbeat は導入しない。lookup/attach unsupported、liveness unknown と表示し、死亡推定・修復・migration を行わない。旧 schema では表存在分岐で従来の診断を続ける。trust anchor は既存の固定対象表と旧世代の署名を維持したまま schema 18/19 を受け入れる。実行制御台帳は従来 anchor の対象表に追加しない。
+
+現ソースの Nyajesty Board/Consultation は worker dispatch を公開していないため、その権限を新設しない。CLI の spawn/resume と所有者 IPC の interrupt は共通 ExecutionSupervisor を通る。将来 Nyajesty に dispatch を公開する場合も同サービスを必須とする。MCP の dispatch 非公開も維持する。

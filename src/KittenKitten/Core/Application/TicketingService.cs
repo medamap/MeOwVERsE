@@ -154,8 +154,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
 
     /// <summary>Enlists a related persistence write in the same status/event transaction.</summary>
     public TicketingResult<Ticket> TransitionWithPersistence(TicketId id, TicketStatus to, ActorId actor,
-        Action persistenceChange, string? reason = null, string? sessionRef = null, bool isManual = false) =>
-        ChangeStatus(id, to, actor, reason, isManual, sessionRef, null, null, false, persistenceChange);
+        Action persistenceChange, string? reason = null, string? sessionRef = null, bool isManual = false, string? baselineJson = null) =>
+        ChangeStatus(id, to, actor, reason, isManual, sessionRef, null, null, false, persistenceChange, baselineJson: baselineJson);
 
     public TicketingResult<Ticket> ForceTransition(TicketId id, TicketStatus to, ActorId actor,
         string? authorizationRef, ActorId? approvedBy, string? reason, bool isManual = false) =>
@@ -181,7 +181,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         ChangeStatus(id, default, actor, reason, false, null, null, null, false, restorePrevious: true);
 
     private TicketingResult<Ticket> ChangeStatus(TicketId id, TicketStatus to, ActorId actor, string? reason,
-        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null, bool requireGrant = false, bool restorePrevious = false, bool requireNew = false, string? delegationProject = null)
+        bool isManual, string? sessionRef, string? authorizationRef, ActorId? approvedBy, bool force, Action? persistenceChange = null, bool requireGrant = false, bool restorePrevious = false, bool requireNew = false, string? delegationProject = null, string? baselineJson = null)
     {
         lock (gate)
         {
@@ -204,6 +204,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     to = previous;
                 }
                 now = clock.UtcNow;
+                if (baselineJson is not null) ticket.RecordBaseline(baselineJson, now);
                 if (force)
                 {
                     ArgumentException.ThrowIfNullOrWhiteSpace(authorizationRef);

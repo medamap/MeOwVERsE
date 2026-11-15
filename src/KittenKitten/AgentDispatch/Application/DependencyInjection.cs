@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddTicketingSqlite(connectionString);
         services.AddAgentDispatch();
         services.TryAddSingleton<ISessionRepository, SqliteSessionRepository>();
+        services.TryAddSingleton<IExecutionIntentStore, SqliteExecutionIntentStore>();
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
         services.TryAddSingleton<CodexWorkerAdapter>();

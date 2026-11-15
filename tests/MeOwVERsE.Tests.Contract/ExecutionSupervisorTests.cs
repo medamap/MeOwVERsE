@@ -45,7 +45,8 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(ErrorKind.unknown, result.Error!.Kind);
         Assert.Equal(TicketStatus.Ready, env.Ticket(id).Status);
         Assert.Empty(env.Sessions.GetByTicket(id));
-        Assert.NotNull(env.Ticket(id).BaselineJson);
+        // Auditor-approved §8.5: failed launch preserves the business baseline.
+        Assert.Null(env.Ticket(id).BaselineJson);
     }
 
     [Fact]
@@ -103,7 +104,7 @@ public sealed class ExecutionSupervisorTests
     [Theory]
     [InlineData("broken-session-id")]
     [InlineData("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")]
-    public async Task InvalidResumeLeavesEntireDatabaseUnchanged(string externalId)
+    public async Task InvalidResumePreservesBusinessDataAndAppendsControlHistory(string externalId)
     {
         await using var env = await Environment.Create();
         var id = env.Ready();
@@ -112,9 +113,11 @@ public sealed class ExecutionSupervisorTests
         Assert.True(env.Ticketing.Transition(id, TicketStatus.Interrupted, Worker, "test interruption").Success);
         env.Execute("UPDATE external_sessions SET external_session_id='" + externalId + "'");
         var before = env.Dump();
+        var controlBefore = env.Dump("execution_intents", "execution_intent_events");
         var result = await env.Supervisor.ResumeExecution(id, Worker).WaitAsync(Timeout);
         Assert.False(result.Succeeded);
         Assert.Equal(before, env.Dump());
+        Assert.NotEqual(controlBefore, env.Dump("execution_intents", "execution_intent_events"));
         Assert.Equal(TicketStatus.Interrupted, env.Ticket(id).Status);
         Assert.Single(env.Sessions.GetByTicket(id));
     }
@@ -196,9 +199,9 @@ public sealed class ExecutionSupervisorTests
         var second = env.Ready();
         var results = await Task.WhenAll(env.Start(first), env.Start(first));
         var started = Assert.Single(results, r => r.Succeeded);
-        Assert.Single(results, r => r.Error?.Code == "ticket_already_running" || r.Error?.Code == "invalid_status");
+        Assert.Single(results, r => r.Error?.Code == "supervisor_busy" || r.Error?.Code == "invalid_status");
         var refused = await env.Start(second);
-        Assert.Equal("max_concurrency", refused.Error!.Code);
+        Assert.Equal("supervisor_busy", refused.Error!.Code);
         Assert.Equal(1, env.Adapter.SpawnCalls);
         Assert.True((await env.Supervisor.InterruptExecution(first)).Succeeded);
         await started.Completion!.WaitAsync(Timeout);
@@ -454,6 +457,295 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(new[] { 1, 2 }, history.Select(s => s.AttemptNo));
         Assert.All(history, s => { Assert.NotNull(s.EndedAt); Assert.Equal("interrupted", s.Outcome); });
         Assert.Equal("resume", history[1].Operation);
+    }
+
+    [Fact]
+    public async Task ProjectOwnerRejectsAnotherHandleBeforeAdapterOrBaseline()
+    {
+        await using var env = await Environment.Create("interruptible");
+        var first = env.Ready(); var second = env.Ready();
+        var started = await env.Start(first);
+        using var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        var ledger = new SqliteExecutionIntentStore(db);
+        Assert.Null(ledger.TryAcquire());
+        var blocked = await env.Start(second);
+        Assert.Equal("supervisor_busy", blocked.Error!.Code);
+        Assert.Null(env.Ticket(second).BaselineJson);
+        Assert.Equal(1, env.Adapter.SpawnCalls);
+        Assert.True((await env.Supervisor.InterruptExecution(first)).Succeeded);
+        await started.Completion!.WaitAsync(Timeout);
+        using var acquired = ledger.TryAcquire(); Assert.NotNull(acquired);
+    }
+
+    [Theory]
+    [InlineData("reserved", "abandoned")]
+    [InlineData("launching", "uncertain")]
+    [InlineData("stopping", "uncertain")]
+    public async Task RecoveryNeverRedispatchesOrUsesAgeToRelease(string phase, string expected)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString))
+        {
+            var store = new SqliteExecutionIntentStore(db);
+            store.Reserve("crashed", id, Worker, "fake", "spawn", env.Directory, "{}", "now", null, null, DateTimeOffset.UtcNow);
+        }
+        env.Execute($"UPDATE execution_intents SET state='{phase}',owner_pid=2147483647,updated_at='2000-01-01'");
+        var result = await env.Start(id);
+        if (expected == "uncertain")
+        {
+            Assert.Equal("recovery_required", result.Error!.Code); Assert.Equal(0, env.Adapter.SpawnCalls);
+        }
+        else { Assert.True(result.Succeeded); await result.Completion!.WaitAsync(Timeout); }
+        using var c = env.Open(); using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT state FROM execution_intents WHERE intent_id='crashed'";
+        Assert.Equal(expected, cmd.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData("reserved", false, false, false)]
+    [InlineData("launching", false, false, false)]
+    [InlineData("adapter_returned", true, false, false)]
+    [InlineData("id_observed", true, true, false)]
+    [InlineData("accepted", true, true, false)]
+    [InlineData("adapter_returned", true, false, true)]
+    [InlineData("id_observed", true, true, true)]
+    [InlineData("stopping", true, true, false)]
+    [InlineData("stop_observed", true, true, false)]
+    [InlineData("completion_observed", true, true, true)]
+    [InlineData("finished", true, true, true)]
+    public async Task OwnerProcessKillLeavesDurableBoundaryAndNeverRedispatches(string boundary, bool launched, bool observed, bool childExits)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child");
+        using var owner = LaunchFixture(env, id, boundary, marker, childExits);
+        try
+        {
+            string? signal;
+            do { signal = await owner.StandardOutput.ReadLineAsync().WaitAsync(Timeout); } while (signal?.StartsWith("result:", StringComparison.Ordinal) == true);
+            Assert.Equal("barrier:" + boundary, signal);
+            Assert.Equal(launched, File.Exists(marker));
+            owner.Kill(); await owner.WaitForExitAsync().WaitAsync(Timeout);
+            var terminal = boundary is "reserved" or "finished";
+            Assert.Equal(!terminal, env.Supervisor.ReconcileExecution());
+            using var c = env.Open(); using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT intent_id,state,observed_external_id,attempt_id FROM execution_intents";
+            string intentId; string state; bool idStored; bool accepted;
+            using (var r = cmd.ExecuteReader())
+            { Assert.True(r.Read()); intentId = r.GetString(0); state = r.GetString(1); idStored = !r.IsDBNull(2); accepted = !r.IsDBNull(3); }
+            Assert.Equal(boundary == "reserved" ? "abandoned" : boundary == "finished" ? "finished" : "uncertain", state);
+            Assert.Equal(observed, idStored);
+            Assert.Equal(boundary is "accepted" or "stopping" or "stop_observed" or "completion_observed" or "finished", accepted);
+            if (!terminal)
+            {
+                var blocked = await env.Start(id);
+                Assert.Equal("recovery_required", blocked.Error!.Code); Assert.Equal(0, env.Adapter.SpawnCalls);
+                StopFixtureChild(marker);
+                var pending = env.Supervisor.GetIntent(intentId)!;
+                var replay = await env.Supervisor.StartExecution(id, Worker, env.Request(id), intentId: intentId);
+                Assert.False(replay.Succeeded); Assert.Equal("uncertain", replay.Intent!.State);
+                Assert.Equal(0, env.Adapter.SpawnCalls);
+                Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(intentId, pending.Version, Worker,
+                    new("result_unknown", "unknown", "fixture", false)));
+                var kind = accepted ? "result_unknown" : launched ? "stopped_before_accept" : "not_started";
+                var resolved = env.Supervisor.ResolveExecution(intentId, pending.Version, Worker,
+                    new(kind, "Fixture process was positively stopped", "fixture PID and OS start matched; killed and waited", true));
+                Assert.Equal(accepted ? "finished" : "abandoned", resolved.State);
+                if (accepted)
+                {
+                    var attempt = env.Sessions.Get(resolved.AttemptId!.Value)!;
+                    Assert.Equal("unknown", attempt.Outcome); Assert.Null(attempt.ExitCode);
+                    Assert.NotNull(attempt.EndedAt); Assert.Equal(TicketStatus.Interrupted, env.Ticket(id).Status);
+                }
+                Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(intentId, pending.Version, Worker,
+                    new(kind, "duplicate", "fixture", true)));
+            }
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    private static Process LaunchFixture(Environment env, TicketId id, string boundary, string marker, bool childExits = false)
+    {
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var runner = Path.GetFullPath($"../../../../MeOwVERsE.ExecutionFixture/bin/{configuration}/net10.0/MeOwVERsE.Tests.ExecutionFixture.dll", AppContext.BaseDirectory);
+        var info = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var value in new[] { runner, env.DatabaseConnectionString, env.Directory, id.Value, boundary, marker, childExits.ToString() }) info.ArgumentList.Add(value);
+        return Process.Start(info)!;
+    }
+
+    private static void StopFixtureChild(string marker)
+    {
+        if (!File.Exists(marker)) return;
+        var identity = File.ReadAllLines(marker);
+        try
+        {
+            using var child = Process.GetProcessById(int.Parse(identity[0]));
+            if (child.StartTime.ToUniversalTime().ToString("O") != identity[1]) return;
+            child.Kill(entireProcessTree: true); child.WaitForExit(5000);
+        }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    [Fact]
+    public async Task IntentReplayAndStaleCasNeverLaunchAgain()
+    {
+        await using var env = await Environment.Create("interruptible"); var id = env.Ready();
+        const string key = "stable-request";
+        var first = await env.Supervisor.StartExecution(id, Worker, env.Request(id), intentId: key);
+        var replay = await env.Supervisor.StartExecution(id, Worker, env.Request(id), intentId: key);
+        Assert.True(replay.Succeeded); Assert.Equal(first.Session!.SessionId, replay.Session!.SessionId);
+        Assert.Equal("accepted", replay.Intent!.State);
+        var mismatch = await env.Supervisor.StartExecution(id, Worker, env.Request(id) with { Model = "different" }, intentId: key);
+        Assert.Equal("intent_request_mismatch", mismatch.Error!.Code);
+        using var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        var store = new SqliteExecutionIntentStore(db); var current = store.Get(key)!;
+        Assert.Throws<InvalidOperationException>(() => store.Change(current with { Version = current.Version - 1 }, "stopping", DateTimeOffset.UtcNow, "stale"));
+        Assert.Equal(1, env.Adapter.SpawnCalls);
+        Assert.True((await env.Supervisor.InterruptExecution(id)).Succeeded); await first.Completion!.WaitAsync(Timeout);
+        Assert.True((await env.Supervisor.StartExecution(id, Worker, env.Request(id), intentId: key)).Succeeded);
+        Assert.Equal(1, env.Adapter.SpawnCalls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OtherProcessOwnerBlocksSameOrDifferentTicketBeforeExternalCall(bool differentTicket, bool differentActor)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready(); var target = differentTicket ? env.Ready() : id;
+        var actor = Worker;
+        if (differentActor)
+        {
+            actor = new("other-worker");
+            env.Registry.RegisterActor(new(actor, "Other", ActorKind.Cli, DateTimeOffset.UtcNow, CliKind.Fake, "fake-cli.sh", "probe"));
+            env.Registry.UpdateProbe(actor, env.Registry.GetActor(Worker)!.ProbeSnapshot!);
+            env.Registry.SetState(actor, ActorState.Active);
+        }
+        var marker = Path.Combine(env.Directory, "fixture-child");
+        using var owner = LaunchFixture(env, id, "adapter_returned", marker);
+        try
+        {
+            Assert.Equal("barrier:adapter_returned", await owner.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+            var before = env.Dump(); var result = await env.Supervisor.StartExecution(target, actor, env.Request(target));
+            Assert.Equal("supervisor_busy", result.Error!.Code); Assert.Equal(before, env.Dump());
+            Assert.Equal(0, env.Adapter.SpawnCalls); Assert.True(File.Exists(marker)); Assert.Single(File.ReadAllLines(marker + ".launches"));
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact]
+    public async Task CompletedEvidenceRequiresActorReasonEvidenceAbsenceAndCurrentVersion()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            Assert.Equal("barrier:accepted", await owner.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+            owner.Kill(); await owner.WaitForExitAsync(); StopFixtureChild(marker);
+            Assert.True(env.Supervisor.ReconcileExecution());
+            using var c = env.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT intent_id FROM execution_intents";
+            var key = (string)cmd.ExecuteScalar()!; var pending = env.Supervisor.GetIntent(key)!;
+            var resolution = new ExecutionResolution("completed_with_evidence", "verified result", "fixture result bound to request and attempt", true, 0, DateTimeOffset.UtcNow);
+            Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(key, pending.Version, new("missing"), resolution));
+            Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(key, pending.Version, SystemActors.ZipDeKure, resolution));
+            Assert.Throws<ArgumentException>(() => env.Supervisor.ResolveExecution(key, pending.Version, Worker, resolution with { Reason = "" }));
+            Assert.Throws<ArgumentException>(() => env.Supervisor.ResolveExecution(key, pending.Version, Worker, resolution with { Evidence = "" }));
+            Assert.Throws<ArgumentException>(() => env.Supervisor.ResolveExecution(key, pending.Version, Worker, resolution with { ExitCode = null }));
+            Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(key, pending.Version - 1, Worker, resolution));
+            var resolved = env.Supervisor.ResolveExecution(key, pending.Version, Worker, resolution);
+            Assert.Equal("finished", resolved.State); Assert.Equal("succeeded", env.Sessions.Get(resolved.AttemptId!.Value)!.Outcome);
+            Assert.Equal(TicketStatus.InProgress, env.Ticket(id).Status);
+            cmd.CommandText = "SELECT actor_id || ':' || reason || ':' || evidence FROM execution_intent_events WHERE reason='completed_with_evidence'";
+            var decision = (string)cmd.ExecuteScalar()!;
+            Assert.Contains(Worker.Value, decision); Assert.Contains(resolution.Reason, decision); Assert.Contains(resolution.Evidence, decision);
+            env.Execute("CREATE TEMP TABLE dummy(x)");
+            Assert.Throws<SqliteException>(() => env.Execute("DELETE FROM execution_intent_events"));
+            Assert.Throws<SqliteException>(() => env.Execute("UPDATE execution_intent_events SET reason='changed'"));
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact]
+    public async Task Schema18MigrationPreservesBusinessRowsAndBlocksLegacyWithoutInventingIntent()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
+        await started.Completion!.WaitAsync(Timeout);
+        env.Execute("DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        var business = env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events");
+        using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
+        Assert.Equal(business, env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events"));
+        Assert.True(env.Supervisor.ReconcileExecution()); Assert.True(env.Supervisor.ReconcileExecution());
+        var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(env.DatabaseConnectionString, env.Directory, env.Directory);
+        var controlBefore = env.Dump("execution_intents", "execution_intent_events");
+        Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-unowned-attempt");
+        Assert.Equal(controlBefore, env.Dump("execution_intents", "execution_intent_events"));
+        using var c = env.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT count(*) FROM execution_intents";
+        Assert.Equal(0L, cmd.ExecuteScalar()); cmd.CommandText = "SELECT count(*) FROM execution_intent_events WHERE reason='legacy_unowned'";
+        Assert.Equal(1L, cmd.ExecuteScalar());
+        Assert.Equal("recovery_required", (await env.Start(env.Ready())).Error!.Code);
+        var resolved = env.Supervisor.ResolveLegacyExecution(started.Session!.SessionId, Worker,
+            new("result_unknown", "legacy fixture is absent", "fixture completion was already awaited", true));
+        Assert.Equal("unknown", resolved.Outcome); Assert.NotNull(resolved.EndedAt);
+        Assert.False(env.Supervisor.ReconcileExecution());
+        Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-result-unknown");
+    }
+
+    [Fact]
+    public async Task DoctorReadsPendingStaleUncertainInconsistentLegacyAndUnknownWithoutWriting()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        using var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        var store = new SqliteExecutionIntentStore(db);
+        var intent = store.Reserve("diagnose", id, Worker, "fake", "spawn", env.Directory, "{}", "now", null, null, DateTimeOffset.UtcNow.AddMinutes(-6));
+        var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(env.DatabaseConnectionString, env.Directory, env.Directory);
+        var before = env.Dump("execution_intents", "execution_intent_events");
+        var pending = source.Diagnose(DateTimeOffset.UtcNow);
+        Assert.Contains(pending, d => d.Code == "execution-intent-pending"); Assert.Contains(pending, d => d.Code == "execution-intent-stale");
+        Assert.Equal(before, env.Dump("execution_intents", "execution_intent_events"));
+        store.Change(intent, "uncertain", DateTimeOffset.UtcNow, "test");
+        Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-recovery-required");
+        env.Execute("UPDATE execution_intents SET state='accepted'");
+        Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-intent-inconsistent");
+        env.Execute("UPDATE execution_intents SET state='abandoned'");
+        var started = await env.Start(id); await started.Completion!.WaitAsync(Timeout);
+        env.Execute("UPDATE execution_intents SET resolution_kind='recovery_execution_absent_result_unknown' WHERE state='finished'");
+        Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-result-unknown");
+        env.Execute("DROP TABLE execution_intent_events; DROP TABLE execution_intents; UPDATE session_attempts SET ended_at=NULL");
+        // Older schemas retain the existing diagnostics and never migrate during doctor.
+        before = env.Dump(); _ = source.Diagnose(DateTimeOffset.UtcNow); Assert.Equal(before, env.Dump());
+    }
+
+    [Fact]
+    public async Task CanonicalDbAliasUsesSamePersistentLockAndWorkspaceBinding()
+    {
+        await using var env = await Environment.Create();
+        var alias = Path.Combine(env.Directory, "alias.db");
+        var original = new SqliteConnectionStringBuilder(env.DatabaseConnectionString).DataSource;
+        File.CreateSymbolicLink(alias, original);
+        using var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        using var aliasDb = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(new SqliteConnectionStringBuilder { DataSource = alias, Pooling = false }.ToString());
+        var first = new SqliteExecutionIntentStore(db); var second = new SqliteExecutionIntentStore(aliasDb);
+        using (var held = first.TryAcquire()) { Assert.NotNull(held); Assert.Null(second.TryAcquire()); }
+        using (var held = second.TryAcquire()) { Assert.NotNull(held); Assert.Null(first.TryAcquire()); }
+        var id = env.Ready(); var reserved = first.Reserve("binding", id, Worker, "fake", "spawn", env.Directory, "{}", "now", null, null, DateTimeOffset.UtcNow);
+        first.Change(reserved, "abandoned", DateTimeOffset.UtcNow, "never_launched");
+        var wrongWorkspace = Path.Combine(env.Directory, "other"); Directory.CreateDirectory(wrongWorkspace);
+        Assert.Throws<InvalidOperationException>(() => second.Reserve("wrong", id, Worker, "fake", "spawn", wrongWorkspace, "{}", "now", null, null, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public async Task Migration19FailureRollsBackDdlAndMetadata()
+    {
+        await using var env = await Environment.Create(); env.Ready();
+        env.Execute("DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        var before = env.Dump();
+        Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
+        Assert.Equal(before, env.Dump());
+        using var c = env.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT count(*) FROM sqlite_master WHERE name='execution_intents'";
+        Assert.Equal(0L, cmd.ExecuteScalar());
+        env.Execute("DROP TABLE execution_intent_events");
+        using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("19", cmd.ExecuteScalar());
     }
 
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter

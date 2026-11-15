@@ -79,6 +79,7 @@ public sealed partial class SqliteDoctorSource(string connectionString, string w
         InspectArchives(connection, transaction, findings);
         InspectVerdicts(connection, transaction, findings);
         InspectSessionIdentity(connection, transaction, findings);
+        InspectExecution(connection, transaction, findings, now);
         InspectProjectFiles(findings);
         foreach (var anchor in new TrustAnchorStore(connectionString, workspace).Inspect())
             findings.Add(new(anchor.Code, anchor.Subject, "Trust anchor verification.",
