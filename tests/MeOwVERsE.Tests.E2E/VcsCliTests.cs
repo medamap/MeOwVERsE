@@ -111,6 +111,26 @@ public sealed class VcsCliTests : IDisposable
         Assert.True(result.Code == 0, result.Json.ToString());
         return result.Json;
     }
+    [Fact]
+    public void MilestoneNoteCommandPersistsProgressFieldsInListJsonAndEventHistory()
+    {
+        var initial = Assert.Single(Ok("milestone", "list").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, initial.GetProperty("progress_note").ValueKind);
+        var updated = Ok("milestone", "note", "DM5", "  Display work is nearly done.  ");
+        Assert.Equal("Display work is nearly done.", updated.GetProperty("progress_note").GetString());
+        Assert.Equal("boss", updated.GetProperty("progress_note_by").GetString());
+        Assert.True(updated.GetProperty("progress_note_at").TryGetDateTimeOffset(out _));
+        var listed = Assert.Single(Ok("milestone", "list").EnumerateArray());
+        Assert.Equal(updated.GetRawText(), listed.GetRawText());
+        Ok("milestone", "note", "DM5", "Only Vulkan remains.");
+        Assert.Equal("Only Vulkan remains.", Assert.Single(Ok("milestone", "list").EnumerateArray()).GetProperty("progress_note").GetString());
+        var services = new ServiceCollection();
+        services.AddTicketingSqlite(connection);
+        using var provider = services.BuildServiceProvider();
+        var history = provider.GetRequiredService<ITicketEventStore>().GetAll()
+            .Where(e => e.EventKind == TicketEventKind.MilestoneProgressNoteUpdated).ToArray();
+        Assert.Equal(new[] { "Display work is nearly done.", "Only Vulkan remains." }, history.Select(e => e.Guidance!.Body));
+    }
     private string Branch(string host = "github")
     {
         var ticket = Ok("register", "--title", "VCS", "--milestone", "DM5").GetProperty("id").GetString()!;

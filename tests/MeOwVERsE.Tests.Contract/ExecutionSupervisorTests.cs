@@ -670,7 +670,7 @@ public sealed class ExecutionSupervisorTests
     {
         await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
-        env.Execute("DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key='migration:0020'; DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
         var business = env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events");
         using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
         Assert.Equal(business, env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events"));
@@ -737,7 +737,7 @@ public sealed class ExecutionSupervisorTests
     public async Task Migration19FailureRollsBackDdlAndMetadata()
     {
         await using var env = await Environment.Create(); env.Ready();
-        env.Execute("DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key='migration:0020'; DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
         var before = env.Dump();
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
         Assert.Equal(before, env.Dump());
@@ -745,7 +745,7 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(0L, cmd.ExecuteScalar());
         env.Execute("DROP TABLE execution_intent_events");
         using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
-        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("19", cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("20", cmd.ExecuteScalar());
     }
 
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter

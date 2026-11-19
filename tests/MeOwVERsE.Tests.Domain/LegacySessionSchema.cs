@@ -3,7 +3,13 @@ namespace MeOwVERsE.Tests.Domain;
 // Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
-    internal const string RestoreV16 = """
+    internal const string RestoreV19 = """
+        ALTER TABLE dev_milestones DROP COLUMN progress_note;
+        ALTER TABLE dev_milestones DROP COLUMN progress_note_at;
+        ALTER TABLE dev_milestones DROP COLUMN progress_note_by;
+        DELETE FROM meta WHERE key='migration:0020';
+        """;
+    internal const string RestoreV16 = RestoreV19 + """
         DELETE FROM actors WHERE actor_id='system:zipdekure';
         CREATE TABLE sessions_legacy (
             session_id TEXT PRIMARY KEY NOT NULL, external_session_id TEXT NOT NULL,
