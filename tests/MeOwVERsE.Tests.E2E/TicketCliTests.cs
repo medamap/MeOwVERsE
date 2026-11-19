@@ -49,10 +49,7 @@ public sealed class TicketCliTests : IDisposable
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = Program.Run(["--db", db, "--actor", actor, "--json", .. args], output, error);
-        if (args.Contains("register") || args.Contains("register-batch"))
-            Assert.All(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                line => Assert.StartsWith("document-uncaptured: ", line));
-        else Assert.Equal("", error.ToString());
+        Assert.Equal("", error.ToString());
         // Parsing the entire output also rejects multiple JSON documents or incidental logs.
         using var document = JsonDocument.Parse(output.ToString());
         return (code, document.RootElement.Clone());
@@ -130,13 +127,16 @@ public sealed class TicketCliTests : IDisposable
     [Fact(DisplayName = "T-E2E01: CLI batch → ready → hold/unhold → cancel, list/show JSON")]
     public void LifecycleAndFiltering()
     {
+        var mew = Path.Combine(directory, "MewMew");
+        Directory.CreateDirectory(Path.Combine(mew, "instructions"));
+        File.WriteAllText(Path.Combine(mew, "instructions/one.md"), "Implement first.");
         var batch = Batch("""
             {"tickets":[
               {"key":"one","title":"first","kind":"implement","assignee":"worker","instruction_ref":"instructions/one.md","milestone":"DM2"},
               {"key":"two","title":"second","kind":"survey","milestone":"DM3"}],
              "relations":[{"from":"one","to":"two","kind":"requires_info"},{"from":"two","to":"one","kind":"relates"}]}
             """);
-        var tickets = Ok("register-batch", batch);
+        var tickets = Ok("--mew-mew", mew, "register-batch", batch);
         var id = tickets[0].GetProperty("id").GetString()!;
         Assert.Equal("new", tickets[0].GetProperty("status").GetString());
         Assert.Equal("ready", Ok("ready", id).GetProperty("status").GetString());

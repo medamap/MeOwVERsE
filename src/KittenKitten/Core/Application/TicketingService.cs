@@ -38,7 +38,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
     }
 
     public TicketingResult<IReadOnlyList<Ticket>> RegisterTickets(IReadOnlyList<TicketRegistration> requests,
-        IReadOnlyList<TicketRelationRequest> relations, ActorId actor)
+        IReadOnlyList<TicketRelationRequest> relations, ActorId actor, Action? persistenceChange = null)
     {
         lock (gate)
         {
@@ -89,6 +89,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             { return TicketingResult<IReadOnlyList<Ticket>>.Fail(ex.Message); }
 
             // Validation is complete before any repository/event/message mutation.
+            // Related writes enlist in this transaction and must succeed before registration is committed.
+            persistenceChange?.Invoke();
             foreach (var ticket in all.Values.Where(t => added.Any(a => a.Id == t.Id) || pendingEvents.Any(e => e.Relation?.From == t.Id)))
                 repository.Save(ticket);
             foreach (var ticketEvent in pendingEvents) events.Append(ticketEvent);

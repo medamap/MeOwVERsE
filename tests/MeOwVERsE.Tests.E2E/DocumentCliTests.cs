@@ -32,22 +32,122 @@ public sealed class DocumentCliTests : IDisposable
         var r = Call(args); Assert.True(r.Code == 0, r.Body.ToString() + r.Error); Assert.Equal("", r.Error); return r.Body;
     }
     [Fact]
-    public void RegisterAndBatchCaptureInstructionsAndExplicitlyWarnForMissingFiles()
+    public void RegisterAndBatchCaptureInstructions()
     {
         File.WriteAllBytes(Path.Combine(Mew, "instruction.md"), [239, 187, 191, 0, 255]);
         Ok("register", "--title", "present", "--instruction", "instruction.md");
         var first = Assert.Single(Ok("document", "versions", "instruction.md").EnumerateArray());
         Assert.Equal("instruction", first.GetProperty("source").GetString()); Assert.Equal(1, first.GetProperty("version").GetInt32());
-        var missing = Call("register", "--title", "missing", "--instruction", "later.md");
-        Assert.Equal(0, missing.Code); Assert.Contains("document-uncaptured: later.md", missing.Error);
-        Assert.Empty(Ok("document", "versions", "later.md").EnumerateArray());
         File.WriteAllText(Path.Combine(Mew, "batch.md"), "batch");
         var batch = Path.Combine(root, "batch.json");
-        File.WriteAllText(batch, """{"tickets":[{"key":"a","title":"a","kind":"survey","instruction_ref":"batch.md"},{"key":"b","title":"b","kind":"survey","instruction_ref":"absent.md"}]}""");
+        File.WriteAllText(batch, """{"tickets":[{"key":"a","title":"a","kind":"survey","instruction_ref":"batch.md"},{"key":"b","title":"b","kind":"survey"}]}""");
         var result = Call("register-batch", batch); Assert.Equal(0, result.Code); Assert.Equal(2, result.Body.GetArrayLength());
-        Assert.Contains("document-uncaptured: absent.md", result.Error); Assert.Single(Ok("document", "versions", "batch.md").EnumerateArray());
+        Assert.Equal("", result.Error); Assert.Single(Ok("document", "versions", "batch.md").EnumerateArray());
         File.WriteAllText(Path.Combine(Mew, "later.md"), "later");
         Assert.Equal("manual", Ok("document", "capture", "later.md").GetProperty("source").GetString());
+    }
+    [Theory]
+    [InlineData("missing.md")]
+    [InlineData("unreadable.md")]
+    [InlineData("../invalid.md")]
+    [InlineData("/absolute.md")]
+    [InlineData("")]
+    public void FailedInstructionCaptureLeavesNoTicketRelationsEventsOrNumber(string reference)
+    {
+        Directory.CreateDirectory(Path.Combine(Mew, "unreadable.md"));
+        var existing = Ok("register", "--title", "existing").GetProperty("id").GetString()!;
+        var result = Call("register", "--title", "failed", "--instruction", reference, "--relates", existing);
+        Assert.NotEqual(0, result.Code); Assert.Equal("", result.Error);
+        var error = result.Body.GetProperty("error").GetString()!;
+        Assert.Contains("Instruction capture failed", error); Assert.Contains($"({reference}): ", error);
+        Assert.Single(Ok("list").EnumerateArray());
+        Assert.NotEqual(0, Call("show", "KKT-0002").Code);
+        Assert.Empty(Ok("show", existing).GetProperty("relations").EnumerateArray());
+        AssertCounts(1, 0, 1, 0, 0);
+        Assert.Equal("KKT-0002", Ok("register", "--title", "without instruction").GetProperty("id").GetString());
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedBatchInstructionCaptureRollsBackWholeBatchIncludingCapturedDocuments(bool storageFailure)
+    {
+        File.WriteAllText(Path.Combine(Mew, "good.md"), "good");
+        File.WriteAllText(Path.Combine(Mew, "bad.md"), "bad");
+        if (storageFailure)
+        {
+            using var c = new SqliteConnection("Data Source=" + Db); c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER fail_capture BEFORE INSERT ON artifact_versions WHEN NEW.ref='bad.md' BEGIN SELECT RAISE(ABORT, 'capture storage failure'); END";
+            cmd.ExecuteNonQuery();
+        }
+        else File.Delete(Path.Combine(Mew, "bad.md"));
+        var batch = Path.Combine(root, "batch.json");
+        File.WriteAllText(batch, """{"tickets":[{"key":"good","title":"good","instruction_ref":"good.md"},{"key":"bad","title":"bad","instruction_ref":"bad.md"},{"key":"plain","title":"plain"}],"relations":[{"from":"good","to":"bad","kind":"relates"}]}""");
+        var result = Call("register-batch", batch);
+        Assert.NotEqual(0, result.Code); Assert.Equal("", result.Error);
+        var error = result.Body.GetProperty("error").GetString()!;
+        Assert.Contains("ticket 'bad' (bad.md): ", error);
+        if (storageFailure) Assert.Contains("capture storage failure", error);
+        Assert.Empty(Ok("list").EnumerateArray());
+        foreach (var id in new[] { "KKT-0001", "KKT-0002", "KKT-0003" }) Assert.NotEqual(0, Call("show", id).Code);
+        Assert.Empty(Ok("document", "versions", "good.md").EnumerateArray());
+        Assert.Empty(Ok("document", "versions", "bad.md").EnumerateArray());
+        AssertCounts(0, 0, 0, 0, 0);
+        // Retrying the same batch succeeds with the original IDs once capture can succeed.
+        if (storageFailure)
+        {
+            using var c = new SqliteConnection("Data Source=" + Db); c.Open();
+            using var cmd = c.CreateCommand(); cmd.CommandText = "DROP TRIGGER fail_capture"; cmd.ExecuteNonQuery();
+        }
+        else File.WriteAllText(Path.Combine(Mew, "bad.md"), "bad");
+        var tickets = Ok("register-batch", batch);
+        Assert.Equal(3, tickets.GetArrayLength()); Assert.Equal("KKT-0001", tickets[0].GetProperty("id").GetString());
+        AssertCounts(3, 1, 4, 2, 2);
+    }
+    [Fact]
+    public void FailedTicketWriteAlsoRollsBackCapturedInstruction()
+    {
+        File.WriteAllText(Path.Combine(Mew, "instruction.md"), "instruction");
+        using (var c = new SqliteConnection("Data Source=" + Db))
+        {
+            c.Open(); using var cmd = c.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER fail_registration BEFORE INSERT ON tickets BEGIN SELECT RAISE(ABORT, 'ticket storage failure'); END";
+            cmd.ExecuteNonQuery();
+        }
+        var result = Call("register", "--title", "failed", "--instruction", "instruction.md");
+        Assert.NotEqual(0, result.Code);
+        Assert.Contains("ticket storage failure", result.Body.GetProperty("error").GetString());
+        Assert.Empty(Ok("list").EnumerateArray());
+        AssertCounts(0, 0, 0, 0, 0);
+    }
+    [Fact]
+    public async Task MissingInstructionReturnsProcessFailureAndHumanReadableError()
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            WorkingDirectory = root
+        };
+        foreach (var arg in new[] { typeof(Program).Assembly.Location, "--db", Db, "--workspace", root,
+            "--mew-mew", Mew, "--actor", "operator", "register", "--title", "failed", "--instruction", "missing.md" })
+            start.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotEqual(0, process.ExitCode); Assert.Equal("", await stdout);
+        Assert.Contains("Instruction capture failed for ticket 'ticket' (missing.md): ", await stderr);
+        Assert.Empty(Ok("list").EnumerateArray());
+        Assert.NotEqual(0, Call("show", "KKT-0001").Code);
+        AssertCounts(0, 0, 0, 0, 0);
+    }
+    private void AssertCounts(int tickets, int relations, int events, int versions, int blobs)
+    {
+        using var c = new SqliteConnection("Data Source=" + Db); c.Open();
+        foreach (var (table, expected) in new[] { ("tickets", tickets), ("ticket_relations", relations), ("events", events), ("artifact_versions", versions), ("archive_blobs", blobs) })
+        {
+            using var cmd = c.CreateCommand(); cmd.CommandText = $"SELECT COUNT(*) FROM {table}";
+            Assert.Equal((long)expected, (long)cmd.ExecuteScalar()!);
+        }
     }
     [Fact]
     public void ManualCaptureVersionsAndRestoreUseExactBytesAndRejectCorruptionAndOverwrite()

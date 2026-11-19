@@ -213,12 +213,12 @@ public static class Program
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
             var documents = provider.GetRequiredService<DocumentVersionStore>();
-            void CaptureInstruction(Ticket ticket)
+            void CaptureInstruction(TicketRegistration request)
             {
-                if (ticket.InstructionRef is null) return;
-                try { documents.Capture(ticket.InstructionRef, mewMew, actor, "instruction"); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or SqliteException)
-                { error.WriteLine($"document-uncaptured: {ticket.InstructionRef}: {ex.Message}"); }
+                if (request.InstructionRef is null) return;
+                try { documents.Capture(request.InstructionRef, mewMew, actor, "instruction"); }
+                catch (Exception ex)
+                { throw new InvalidOperationException($"Instruction capture failed for ticket '{request.Key}' ({request.InstructionRef}): {ex.Message}", ex); }
             }
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
@@ -308,8 +308,7 @@ public static class Program
                 void Add(string[]? targets, RelationKind relation) => relations.AddRange(
                     (targets ?? []).Select(target => new TicketRelationRequest("ticket", target, relation)));
                 Add(blocks, RelationKind.Blocks); Add(requiresInfo, RelationKind.RequiresInfo); Add(relates, RelationKind.Relates);
-                var ticket = commands.Register([request], relations, actor)[0];
-                CaptureInstruction(ticket);
+                var ticket = commands.Register([request], relations, actor, () => CaptureInstruction(request))[0];
                 EmitTicket(ticket);
             });
             app.Add("register-batch", ([Argument] string file) =>
@@ -322,8 +321,10 @@ public static class Program
                 var requests = batch.Tickets.Select(t => new TicketRegistration(t.Key, t.Title, Parse<TicketKind>(t.Kind),
                     t.Assignee is null ? null : new ActorId(t.Assignee), t.InstructionRef, t.Milestone)).ToArray();
                 var relations = (batch.Relations ?? []).Select(r => new TicketRelationRequest(r.From, r.To, Parse<RelationKind>(r.Kind))).ToArray();
-                var tickets = commands.Register(requests, relations, actor);
-                foreach (var ticket in tickets) CaptureInstruction(ticket);
+                var tickets = commands.Register(requests, relations, actor, () =>
+                {
+                    foreach (var request in requests) CaptureInstruction(request);
+                });
                 if (json) Emit(tickets.Select(TicketView)); else foreach (var ticket in tickets) EmitTicket(ticket);
             });
             app.Add("list", (string? status = null, string? assignee = null, string? milestone = null) =>

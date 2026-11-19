@@ -47,25 +47,28 @@ public sealed class ProjectDiscoveryTests : IDisposable
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        var warnings = await stderr;
-        if (args.Contains("register"))
-            Assert.All(warnings.Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                line => Assert.StartsWith("document-uncaptured: Instructions/task.md: ", line));
-        else Assert.Equal("", warnings);
+        Assert.Equal("", await stderr);
         using var document = JsonDocument.Parse(await stdout);
         return (process.ExitCode, document.RootElement.Clone());
     }
 
     private async Task AssertPaths(string cwd, string workspace, string mewMew, string[] options,
-        Dictionary<string, string>? environment = null)
+        Dictionary<string, string>? environment = null, bool instruction = true)
     {
-        var registered = await Invoke(cwd, [.. options, "register", "--title", "Discovered ticket", "--instruction", "Instructions/task.md"], environment);
+        if (instruction)
+        {
+            Directory.CreateDirectory(Path.Combine(mewMew, "Instructions"));
+            File.WriteAllText(Path.Combine(mewMew, "Instructions", "task.md"), "Discovered instruction.");
+        }
+        var registered = await Invoke(cwd, [.. options, "register", "--title", "Discovered ticket",
+            .. (instruction ? new[] { "--instruction", "Instructions/task.md" } : Array.Empty<string>())], environment);
         Assert.True(registered.Code == 0, registered.Json.ToString());
         var context = await Invoke(cwd, [.. options, "context"], environment);
         Assert.True(context.Code == 0, context.Json.ToString());
         Assert.Contains("Discovered ticket", File.ReadAllText(Path.Combine(workspace, "ContextFiles", "10_status.md")));
-        Assert.Contains(Path.Combine(mewMew, "Instructions", "task.md"),
-            File.ReadAllText(Path.Combine(workspace, "ContextFiles", "30_open_items.md")));
+        if (instruction)
+            Assert.Contains(Path.Combine(mewMew, "Instructions", "task.md"),
+                File.ReadAllText(Path.Combine(workspace, "ContextFiles", "30_open_items.md")));
     }
 
     [Theory]
@@ -158,7 +161,8 @@ public sealed class ProjectDiscoveryTests : IDisposable
     {
         var db = Path.Combine(root, "explicit.db");
         Seed(db);
-        await AssertPaths(Deep, Deep, Path.Combine(Deep, ".mewmew"), ["--db", db]);
+        // Creating an instruction under .mewmew would itself enable project discovery.
+        await AssertPaths(Deep, Deep, Path.Combine(Deep, ".mewmew"), ["--db", db], instruction: false);
     }
 
     [Fact]
