@@ -1,0 +1,227 @@
+using System.Text.Json;
+using System.Diagnostics;
+using MeOwVERsE.Cli;
+using MeOwVERsE.Cli.Infrastructure;
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
+using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace MeOwVERsE.Tests.E2E;
+
+public sealed class SnapshotCliTests : IDisposable
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "snapshot-" + Guid.NewGuid().ToString("N"));
+    private string Db => Path.Combine(root, "datastore", "project.db");
+    private string Mew => Path.Combine(root, "MewMew");
+    private string Out => Path.Combine(root, "viewer.json");
+    private string Connection => new SqliteConnectionStringBuilder { DataSource = Db, Pooling = false }.ToString();
+    private readonly ServiceProvider provider;
+    private readonly DateTimeOffset at = DateTimeOffset.Parse("2026-11-20T00:00:00Z");
+    public SnapshotCliTests()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Db)!); Directory.CreateDirectory(Mew);
+        var services = new ServiceCollection(); services.AddTicketingSqlite(Connection, "SBX-").AddRegistrySqlite(Connection);
+        provider = services.BuildServiceProvider();
+        provider.GetRequiredService<RegistryService>().RegisterActor(new(new("boss"), "Boss", ActorKind.Human, at, state: ActorState.Active, isBoss: true));
+    }
+    private void Sql(string sql)
+    {
+        using var connection = new SqliteConnection(Connection); connection.Open(); using var command = connection.CreateCommand();
+        command.CommandText = sql; command.ExecuteNonQuery();
+    }
+    private JsonElement Call(params string[] args)
+    {
+        using var output = new StringWriter(); using var error = new StringWriter();
+        var code = Program.Run(["--db", Db, "--workspace", root, "--mew-mew", Mew, "--json", "snapshot", "--out", Out, .. args], output, error);
+        Assert.True(code == 0, output.ToString() + error);
+        Assert.Equal("", error.ToString());
+        return JsonSerializer.Deserialize<JsonElement>(output.ToString());
+    }
+    private JsonElement Read() => JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Out));
+    private Ticket Register(string title, string? instruction = null, string? milestone = "DM1")
+    {
+        var ticket = provider.GetRequiredService<TicketingService>().RegisterTicket(title, new("boss"), instructionRef: instruction, assignee: new ActorId("boss")).Value!;
+        if (milestone is not null) Sql($"UPDATE tickets SET milestone_id='{milestone}' WHERE ticket_id='{ticket.Id}'");
+        return ticket;
+    }
+    private void Event(TicketEventKind kind, GuidanceEvidence? guidance = null) =>
+        provider.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), at, new("boss"), default, kind, Guidance: guidance));
+
+    [Fact]
+    public void ProjectsTicketsHistoryAndDiagnosticsAreProjectedWithoutChangingProjectFiles()
+    {
+        var store = provider.GetRequiredService<IGuidanceStore>();
+        store.SaveMilestone(new("DM1", "Active", root, "milestone/DM1", "active", at, ProgressNote: "Seven done", ProgressNoteAt: at, ProgressNoteBy: "boss"));
+        store.SaveMilestone(new("DM2", "Closed", root, "milestone/DM2", "closed", at, at));
+        File.WriteAllText(Path.Combine(Mew, "instruction.md"), "\n\n  First non-empty line\n\n" + new string('猫', 250));
+        File.WriteAllText(Path.Combine(Mew, "project-plan.md"), "Project prompt");
+        foreach (var status in Enum.GetValues<TicketStatus>())
+        {
+            var ticket = Register(status.ToString(), status == TicketStatus.Accepted ? "instruction.md" : "missing.md", status == TicketStatus.New ? null : "DM1");
+            Sql($"UPDATE tickets SET status='{status.ToWireName()}' WHERE ticket_id='{ticket.Id}'");
+        }
+        Sql("""
+            INSERT INTO ticket_relations VALUES('SBX-0001','SBX-0002','blocks'),('SBX-0001','SBX-0006','blocks'),
+                ('SBX-0001','SBX-0007','blocks'),('SBX-0001','SBX-0011','blocks'),('SBX-0001','SBX-0003','requires_info'),('SBX-0001','SBX-0004','relates');
+            INSERT INTO verdicts VALUES('reject1','SBX-0006','final_audit','reject',NULL,'retry',NULL,'boss','model','session','2026-11-18',NULL,'','hash1');
+            INSERT INTO verdicts VALUES('reject2','SBX-0006','final_audit','reject',NULL,'retry',NULL,'boss','model','session','2026-11-19',NULL,'hash1','hash2');
+            INSERT INTO verdicts VALUES('accept','SBX-0006','final_audit','accept',NULL,'done',NULL,'boss','model','session','2026-11-17',NULL,'hash2','hash3');
+            INSERT INTO external_sessions(external_session_pk,ticket_id,owner_actor_id,cli_kind,external_session_id,first_observed_at,recorded_at)
+                VALUES('body','SBX-0006','boss','codex','external','2026-11-19','2026-11-19'),
+                    ('older-body','SBX-0006','boss','gemini','older-external','2026-11-18','2026-11-18');
+            INSERT INTO session_attempts(attempt_id,external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,capture_provenance,operation,outcome,recorded_order)
+                VALUES('attempt1','older-body',1,'SBX-0006','boss','gemini','model','2026-11-19','2026-11-19','test','spawn','failed',1),
+                ('attempt2','body',1,'SBX-0006','boss','codex','model','2026-11-20','2026-11-20','test','resume','succeeded',2);
+            """);
+        var events = provider.GetRequiredService<ITicketEventStore>();
+        var presented = new TicketEvent(Guid.NewGuid(), at, new("boss"), default, TicketEventKind.WizardPresented, Guidance: new(JunctureId: "init", MilestoneId: "DM1"));
+        events.Append(presented);
+        Event(TicketEventKind.WizardCompleted, new(PresentationId: presented.EventId));
+        Event(TicketEventKind.WizardPresented, new(JunctureId: "still-pending"));
+        Event(TicketEventKind.MilestoneProgressNoteUpdated, new(MilestoneId: "DM1"));
+        var files = Directory.GetFiles(root, "*", SearchOption.AllDirectories).ToDictionary(p => p, p => (Bytes: File.ReadAllBytes(p), Mtime: File.GetLastWriteTimeUtc(p)));
+        Assert.Equal("written", Call().GetProperty("result").GetString());
+        foreach (var (path, before) in files) { Assert.Equal(before.Bytes, File.ReadAllBytes(path)); Assert.Equal(before.Mtime, File.GetLastWriteTimeUtc(path)); }
+        Assert.Equal(files.Keys.Append(Out).Order(), Directory.GetFiles(root, "*", SearchOption.AllDirectories).Order());
+        var snapshot = Read(); Assert.Equal(1, snapshot.GetProperty("format").GetInt32());
+        Assert.Equal(TimeSpan.Zero, snapshot.GetProperty("generated_at").GetDateTimeOffset().Offset);
+        var project = snapshot.GetProperty("project"); Assert.Equal(JsonValueKind.Null, project.GetProperty("id").ValueKind);
+        Assert.Equal(new DirectoryInfo(root).Name, project.GetProperty("name").GetString());
+        Assert.Equal("SBX-", project.GetProperty("ticket_prefix").GetString()); Assert.Equal("Project prompt", project.GetProperty("summary").GetString());
+        Assert.Equal(20, project.GetProperty("db_schema_version").GetInt32());
+        var milestones = snapshot.GetProperty("milestones"); Assert.Equal(2, milestones.GetArrayLength());
+        Assert.Equal("Seven done", milestones[0].GetProperty("progress_note").GetString());
+        Assert.Equal(at, milestones[0].GetProperty("progress_note_at").GetDateTimeOffset()); Assert.Equal("boss", milestones[0].GetProperty("progress_note_by").GetString());
+        Assert.Equal(10, milestones[0].GetProperty("ticket_counts").GetProperty("total").GetInt32());
+        Assert.Equal(1, milestones[0].GetProperty("ticket_counts").GetProperty("completed").GetInt32());
+        Assert.Equal(1, milestones[0].GetProperty("ticket_counts").GetProperty("failed").GetInt32());
+        Assert.Equal(1, milestones[0].GetProperty("ticket_counts").GetProperty("cancelled").GetInt32());
+        Assert.Equal("closed", milestones[1].GetProperty("state").GetString()); Assert.Equal(at, milestones[1].GetProperty("closed_at").GetDateTimeOffset());
+        Assert.All(milestones[1].GetProperty("ticket_counts").EnumerateObject(), count => Assert.Equal(0, count.Value.GetInt32()));
+        var tickets = snapshot.GetProperty("tickets"); Assert.Equal(11, tickets.GetArrayLength());
+        foreach (var ticket in tickets.EnumerateArray())
+        {
+            var state = ticket.GetProperty("status").GetString();
+            Assert.Equal(state == "accepted", ticket.GetProperty("is_completed").GetBoolean());
+            Assert.Equal(state == "failed", ticket.GetProperty("is_failed").GetBoolean());
+            Assert.Equal(state == "cancelled", ticket.GetProperty("is_cancelled").GetBoolean());
+            Assert.Equal("boss", ticket.GetProperty("assignee").GetString()); Assert.Equal("implement", ticket.GetProperty("kind").GetString());
+            Assert.True(ticket.GetProperty("updated_at").GetDateTimeOffset() >= ticket.GetProperty("created_at").GetDateTimeOffset());
+        }
+        Assert.Equal(JsonValueKind.Null, tickets[0].GetProperty("milestone").ValueKind);
+        Assert.Equal("New", tickets[0].GetProperty("summary").GetString());
+        Assert.Equal(new[] { "SBX-0002", "SBX-0007" }, tickets[0].GetProperty("blocked_by_open").EnumerateArray().Select(v => v.GetString()));
+        Assert.Equal(4, tickets[0].GetProperty("blocks").GetArrayLength());
+        Assert.Equal("SBX-0003", tickets[0].GetProperty("requires_info")[0].GetString()); Assert.Equal("SBX-0004", tickets[0].GetProperty("relates")[0].GetString());
+        Assert.Equal(JsonValueKind.Null, tickets[0].GetProperty("last_operator").ValueKind); Assert.Equal(JsonValueKind.Null, tickets[0].GetProperty("last_verdict").ValueKind);
+        Assert.Equal(200, tickets[5].GetProperty("summary").GetString()!.Length); Assert.StartsWith("First non-empty line 猫", tickets[5].GetProperty("summary").GetString());
+        Assert.Equal(2, tickets[5].GetProperty("reject_count").GetInt32()); Assert.Equal("codex", tickets[5].GetProperty("last_operator").GetString()); Assert.Equal("accept", tickets[5].GetProperty("last_verdict").GetString());
+        Assert.Equal(1, snapshot.GetProperty("pending_presentations").GetInt32());
+        var recent = snapshot.GetProperty("recent_events"); Assert.Equal("MilestoneProgressNoteUpdated", recent[0].GetProperty("kind").GetString());
+        Assert.Equal("DM1", recent[0].GetProperty("milestone").GetString()); Assert.Equal(JsonValueKind.Null, recent[0].GetProperty("ticket").ValueKind);
+        Assert.Equal(snapshot.GetProperty("watermark").GetProperty("max_event_sequence").GetInt64(), recent[0].GetProperty("sequence").GetInt64());
+        Assert.True(snapshot.GetProperty("doctor").GetProperty("errors").GetInt32() > 0); Assert.True(snapshot.GetProperty("doctor").GetProperty("warnings").GetInt32() > 0);
+        Assert.True(snapshot.GetProperty("doctor").GetProperty("checked_at").TryGetDateTimeOffset(out _));
+    }
+
+    [Fact]
+    public void SmartDiffFullAndRecentEventLimit()
+    {
+        Assert.Equal(0, Call().GetProperty("watermark").GetInt64());
+        var bytes = File.ReadAllBytes(Out); var mtime = File.GetLastWriteTimeUtc(Out);
+        Assert.Equal("unchanged", Call().GetProperty("result").GetString()); Assert.Equal(bytes, File.ReadAllBytes(Out)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Out));
+        Assert.Equal("written", Call("--full").GetProperty("result").GetString()); Assert.NotEqual(bytes, File.ReadAllBytes(Out));
+        for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
+        Assert.Equal(55, Call().GetProperty("watermark").GetInt64());
+        var recent = Read().GetProperty("recent_events"); Assert.Equal(50, recent.GetArrayLength());
+        Assert.Equal(Enumerable.Range(6, 50).Reverse().Select(i => (long)i), recent.EnumerateArray().Select(e => e.GetProperty("sequence").GetInt64()));
+        File.WriteAllText(Out, "invalid JSON"); Assert.Equal("written", Call().GetProperty("result").GetString());
+    }
+
+    [Fact]
+    public void DoctorExceptionsAreContainedAtExporterCompositionBoundary()
+    {
+        new SnapshotExporter(Connection, root, Mew, diagnose: () => throw new IOException("diagnostic failure")).Export(Out);
+        Assert.Equal(JsonValueKind.Null, Read().GetProperty("doctor").ValueKind); Assert.Equal("diagnostic failure", Read().GetProperty("doctor_error").GetString());
+    }
+
+    [Fact]
+    public void InvalidOutputOrMissingDatabaseDoesNotCreateOrMutateProjectData()
+    {
+        Assert.Throws<ArgumentException>(() => new SnapshotExporter(Connection, root, Mew).Export(Db));
+        Assert.Throws<ArgumentException>(() => new SnapshotExporter(Connection, root, Mew).Export(Path.Combine(Mew, "snapshot.json")));
+        using var output = new StringWriter(); using var error = new StringWriter();
+        Assert.NotEqual(0, Program.Run(["--db", Db, "snapshot"], output, error));
+        var missing = Path.Combine(root, "absent.db");
+        Assert.NotEqual(0, Program.Run(["--db", missing, "snapshot", "--out", Out], output, error)); Assert.False(File.Exists(missing));
+        Assert.False(File.Exists(Out));
+        var alias = Path.Combine(root, "mew-alias"); Directory.CreateSymbolicLink(alias, Mew);
+        Assert.Throws<ArgumentException>(() => new SnapshotExporter(Connection, root, Mew).Export(Path.Combine(alias, "snapshot.json")));
+    }
+    [Fact]
+    public void RegistryRoutingIsReadOnlyAndExplicitDbTakesPrecedence()
+    {
+        var registryPath = Path.Combine(root, "registry.db");
+        var registryConnection = new SqliteConnectionStringBuilder { DataSource = registryPath, Pooling = false }.ToString();
+        using (var database = new SqliteTicketingDatabase(registryConnection))
+        {
+            var store = new SqliteProjectStore(database);
+            var plan = new ProjectPlan("Named project", root, "remote", "github", "framework", "main", "Plan prompt", new(), TicketPrefix: "REG-");
+            store.Save(new("project-1", plan, ProjectInitStep.Complete, at));
+            store.Register(new("project-1", "Named project", root, "remote", "github", new(), Db, at));
+            store.Select("project-1");
+        }
+        var registryBytes = File.ReadAllBytes(registryPath); var registryTime = File.GetLastWriteTimeUtc(registryPath);
+        var dbBytes = File.ReadAllBytes(Db); var dbTime = File.GetLastWriteTimeUtc(Db);
+        using var output = new StringWriter(); using var error = new StringWriter();
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "snapshot", "--out", Out], output, error));
+        Assert.Equal("", error.ToString());
+        var project = Read().GetProperty("project");
+        Assert.Equal("project-1", project.GetProperty("id").GetString()); Assert.Equal("Named project", project.GetProperty("name").GetString());
+        Assert.Equal("Plan prompt", project.GetProperty("summary").GetString()); Assert.Equal("REG-", project.GetProperty("ticket_prefix").GetString());
+        Assert.Equal(registryBytes, File.ReadAllBytes(registryPath)); Assert.Equal(registryTime, File.GetLastWriteTimeUtc(registryPath));
+        Assert.Equal(dbBytes, File.ReadAllBytes(Db)); Assert.Equal(dbTime, File.GetLastWriteTimeUtc(Db));
+        var absentRegistry = Path.Combine(root, "absent-registry.db");
+        Assert.Equal(0, Program.Run(["--registry-db", absentRegistry, "--db", Db, "--workspace", root, "snapshot", "--out", Out, "--full"], output, error));
+        Assert.False(File.Exists(absentRegistry)); Assert.Equal(JsonValueKind.Null, Read().GetProperty("project").GetProperty("id").ValueKind);
+    }
+
+    [Fact]
+    public async Task DiscoveryFromNestedDirectoryUsesProjectPathsWithoutActor()
+    {
+        var discoveredDb = Path.Combine(root, ".mewmew", "project.db"); Directory.CreateDirectory(Path.GetDirectoryName(discoveredDb)!);
+        File.Copy(Db, discoveredDb);
+        File.WriteAllText(Path.Combine(Mew, "project-plan.md"), "Discovered prompt");
+        var nested = Path.Combine(root, "src", "deep"); Directory.CreateDirectory(nested);
+        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = nested, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        start.ArgumentList.Add(typeof(Program).Assembly.Location);
+        foreach (var arg in new[] { "kk", "snapshot", "--out", Out }) start.ArgumentList.Add(arg);
+        foreach (var name in new[] { "MEOWVERSE_DB", "MEOWVERSE_REGISTRY_DB", "MEOWVERSE_WORKSPACE", "MEOWVERSE_MEW_MEW" }) start.Environment.Remove(name);
+        var bytes = File.ReadAllBytes(discoveredDb); var mtime = File.GetLastWriteTimeUtc(discoveredDb);
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, process.ExitCode); Assert.Equal("", await stderr);
+        Assert.Equal("written", JsonSerializer.Deserialize<JsonElement>(await stdout).GetProperty("result").GetString());
+        Assert.Equal("Discovered prompt", Read().GetProperty("project").GetProperty("summary").GetString());
+        Assert.Equal(bytes, File.ReadAllBytes(discoveredDb)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(discoveredDb));
+    }
+
+    [Fact]
+    public void ExistingSchemaVersionIsNotMigratedAndMalformedWatermarkIsReplaced()
+    {
+        Sql("UPDATE meta SET value='19' WHERE key='schema_version'");
+        var bytes = File.ReadAllBytes(Db); var mtime = File.GetLastWriteTimeUtc(Db);
+        File.WriteAllText(Out, """{"watermark":{"max_event_sequence":"invalid"}}""");
+        Assert.Equal("written", Call().GetProperty("result").GetString());
+        Assert.Equal(19, Read().GetProperty("project").GetProperty("db_schema_version").GetInt32());
+        Assert.Equal(bytes, File.ReadAllBytes(Db)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Db));
+    }
+
+    public void Dispose() { provider.Dispose(); SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
+}
