@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed, ProjectStarted, MilestoneStarted, MilestoneClosed, MilestoneAssigned, BranchStrategyDefined, DeliveryPrepared, WizardPresented, WizardCompleted, ProjectInitializationStarted, ProjectStepCompleted, ProjectStepFailed, ProjectInitializationCompleted, ProjectSwitched, DelegationGranted, DelegationRevoked, FailureLessonRecorded, RollbackStarted, RollbackCompleted, RollbackFailed, ArchiveRestored, ArchivePreserved, ContextGenerationsPruned, MilestoneProgressNoteUpdated, ProjectInitializationAbandoned }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed, ProjectStarted, MilestoneStarted, MilestoneClosed, MilestoneAssigned, BranchStrategyDefined, DeliveryPrepared, WizardPresented, WizardCompleted, ProjectInitializationStarted, ProjectStepCompleted, ProjectStepFailed, ProjectInitializationCompleted, ProjectSwitched, DelegationGranted, DelegationRevoked, FailureLessonRecorded, RollbackStarted, RollbackCompleted, RollbackFailed, ArchiveRestored, ArchivePreserved, ContextGenerationsPruned, MilestoneProgressNoteUpdated, ProjectInitializationAbandoned, RelationRemoved }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -142,6 +142,14 @@ public sealed class Ticket
         if (!Enum.IsDefined(relation.Kind)) throw new ArgumentOutOfRangeException(nameof(relation));
         if (relations.Contains(relation)) throw new InvalidOperationException("Relation already exists.");
         relations.Add(relation); UpdatedAt = now;
+    }
+
+    internal void RemoveRelation(TicketRelation relation, DateTimeOffset now)
+    {
+        if (relation.From != Id) throw new ArgumentException("Relation belongs to another ticket.", nameof(relation));
+        if (!Enum.IsDefined(relation.Kind)) throw new ArgumentOutOfRangeException(nameof(relation));
+        if (!relations.Remove(relation)) throw new InvalidOperationException("Relation does not exist.");
+        UpdatedAt = now;
     }
 
     // Persistence reconstitution preserves state without performing new domain operations.

@@ -247,6 +247,34 @@ public abstract class TicketingTestsBase(bool sqlite)
     }
 
     [Fact]
+    public void RelationRemovalRoundTripsAndInvalidEditsPreserveState()
+    {
+        using var f = new Fixture(sqlite);
+        var a = f.Register("dependent");
+        var b = f.Register("blocker");
+        var initial = f.Repository.Get(a)!;
+        Assert.True(f.Service.AddRelation(a, b, RelationKind.Blocks, Actor).Success);
+        Assert.False(f.Service.Ready(a, Actor).Success);
+        var before = f.Events.GetAll().Count;
+        var cycle = f.Service.AddRelation(b, a, RelationKind.Blocks, Actor);
+        Assert.False(cycle.Success);
+        Assert.Contains(a.Value, cycle.Error);
+        Assert.Contains(b.Value, cycle.Error);
+        Assert.False(f.Service.RemoveRelation(b, a, RelationKind.Blocks, Actor).Success);
+        Assert.False(f.Service.RemoveRelation(a, new("KKT-9999"), RelationKind.Blocks, Actor).Success);
+        Assert.False(f.Service.AddRelation(a, b, RelationKind.Blocks, Actor).Success);
+        Assert.Equal(before, f.Events.GetAll().Count);
+        Assert.Single(f.Repository.Get(a)!.Relations);
+        Assert.Empty(f.Repository.Get(b)!.Relations);
+        Assert.True(f.Service.RemoveRelation(a, b, RelationKind.Blocks, Actor).Success);
+        Assert.Empty(f.Repository.Get(a)!.Relations);
+        Assert.Equal(initial.Status, f.Repository.Get(a)!.Status);
+        Assert.Equal(2, f.Events.GetAll().Count(e => e.EventKind == TicketEventKind.RelationAdded));
+        Assert.Equal(2, f.Events.GetAll().Count(e => e.EventKind == TicketEventKind.RelationRemoved));
+        Assert.True(f.Service.Ready(a, Actor).Success);
+    }
+
+    [Fact]
     public void InvalidBatchDoesNotSaveEarlierValidTickets()
     {
         using var f = new Fixture(sqlite);

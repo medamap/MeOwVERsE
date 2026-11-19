@@ -83,7 +83,7 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     all[from].AddRelation(edge, now);
                     pendingEvents.Add(new(Guid.NewGuid(), now, actor, from, TicketEventKind.RelationAdded, Relation: edge));
                 }
-                if (HasBlocksCycle(all.Values)) throw new InvalidOperationException("Blocks cycle detected; batch was not registered.");
+                RequireAcyclicBlocks(all.Values);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             { return TicketingResult<IReadOnlyList<Ticket>>.Fail(ex.Message); }
@@ -107,6 +107,12 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
     }
 
     public TicketingResult<Ticket> AddRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)
+        => EditRelation(from, to, kind, actor, remove: false);
+
+    public TicketingResult<Ticket> RemoveRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)
+        => EditRelation(from, to, kind, actor, remove: true);
+
+    private TicketingResult<Ticket> EditRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor, bool remove)
     {
         lock (gate)
         {
@@ -123,13 +129,17 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                 if (!all.TryGetValue(from, out ticket!) || !all.ContainsKey(to)) throw new ArgumentException("Unknown relation endpoint.");
                 relation = new(from, to, kind);
                 now = clock.UtcNow;
-                ticket.AddRelation(relation, now);
-                if (HasBlocksCycle(all.Values)) throw new InvalidOperationException("Blocks cycle detected.");
+                if (remove) ticket.RemoveRelation(relation, now);
+                else ticket.AddRelation(relation, now);
+                RequireAcyclicBlocks(all.Values);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             { return TicketingResult<Ticket>.Fail(ex.Message); }
             repository.Save(ticket);
-            events.Append(new(Guid.NewGuid(), now, actor, from, TicketEventKind.RelationAdded, Relation: relation));
+            var eventKind = remove ? TicketEventKind.RelationRemoved : TicketEventKind.RelationAdded;
+            // Both endpoints are affected planning data; keep the edit visible in either ticket's history.
+            foreach (var id in new[] { from, to }.Distinct())
+                events.Append(new(Guid.NewGuid(), now, actor, id, eventKind, Relation: relation));
             transaction?.Commit();
             return TicketingResult<Ticket>.Ok(ticket.Snapshot());
         }
@@ -256,19 +266,41 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
         }
     }
 
-    private static bool HasBlocksCycle(IEnumerable<Ticket> tickets)
+    private static void RequireAcyclicBlocks(IEnumerable<Ticket> tickets)
     {
         var graph = tickets.ToDictionary(t => t.Id, t => t.Relations.Where(r => r.Kind == RelationKind.Blocks).Select(r => r.To).ToArray());
-        var degrees = graph.Keys.ToDictionary(id => id, _ => 0);
-        foreach (var target in graph.Values.SelectMany(edges => edges)) degrees[target]++;
-        var queue = new Queue<TicketId>(degrees.Where(p => p.Value == 0).Select(p => p.Key));
-        var visited = 0;
-        while (queue.TryDequeue(out var id))
+        var complete = new HashSet<TicketId>();
+        var active = new Dictionary<TicketId, int>();
+        var path = new List<TicketId>();
+        // Iterative DFS avoids exhausting the call stack on long dependency chains.
+        foreach (var root in graph.Keys)
         {
-            visited++;
-            foreach (var target in graph[id]) if (--degrees[target] == 0) queue.Enqueue(target);
+            if (complete.Contains(root)) continue;
+            var stack = new Stack<(TicketId Id, int Next)>();
+            active.Add(root, path.Count);
+            path.Add(root);
+            stack.Push((root, 0));
+            while (stack.TryPop(out var frame))
+            {
+                var edges = graph[frame.Id];
+                if (frame.Next == edges.Length)
+                {
+                    complete.Add(frame.Id);
+                    active.Remove(frame.Id);
+                    path.RemoveAt(path.Count - 1);
+                    continue;
+                }
+                stack.Push((frame.Id, frame.Next + 1));
+                var target = edges[frame.Next];
+                if (active.TryGetValue(target, out var start))
+                    throw new InvalidOperationException("Blocks cycle detected: " +
+                        string.Join(" -> ", path.Skip(start).Append(target).Select(id => id.Value)) + ".");
+                if (complete.Contains(target)) continue;
+                active.Add(target, path.Count);
+                path.Add(target);
+                stack.Push((target, 0));
+            }
         }
-        return visited != graph.Count;
     }
 }
 
