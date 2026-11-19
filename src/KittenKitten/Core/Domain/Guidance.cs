@@ -2,7 +2,8 @@ namespace MeOwVERsE.KittenKitten.Core.Domain;
 
 public enum JunctureKind { ProjectStart, MilestoneStart, MilestoneEnd, TicketStart, TicketComplete, BeforeMerge, BeforeDelivery }
 public sealed record DevelopmentMilestone(string Id, string Name, string Repository, string Branch,
-    string State, DateTimeOffset CreatedAt, DateTimeOffset? ClosedAt = null);
+    string State, DateTimeOffset CreatedAt, DateTimeOffset? ClosedAt = null,
+    string? ProgressNote = null, DateTimeOffset? ProgressNoteAt = null, string? ProgressNoteBy = null);
 public sealed record BranchStrategy(string Main = "main", string Develop = "develop",
     string MilestonePattern = "milestone/<id>", string TicketPattern = "ticket/<ticket-id>");
 public sealed record PromptTemplate(string Id, JunctureKind Kind, string Version, string Body);

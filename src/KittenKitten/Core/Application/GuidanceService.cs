@@ -47,6 +47,17 @@ public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tick
         store.SaveMilestone(milestone); Record(actor, TicketEventKind.MilestoneClosed, new(MilestoneId: id));
         tx.Commit(); delegations?.Reconcile(); return milestone;
     }
+    public DevelopmentMilestone UpdateProgressNote(string id, string note, ActorId actor)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(note);
+        var trimmedNote = note.Trim();
+        if (trimmedNote.Length > 2000) throw new ArgumentException("Progress note must not exceed 2000 characters.", nameof(note));
+        using var tx = transactions.Begin(); store.RequireActor(actor);
+        var milestone = Active(id) with { ProgressNote = trimmedNote, ProgressNoteAt = clock.UtcNow, ProgressNoteBy = actor.Value };
+        store.SaveMilestone(milestone);
+        Record(actor, TicketEventKind.MilestoneProgressNoteUpdated, new(MilestoneId: id, Body: trimmedNote));
+        tx.Commit(); return milestone;
+    }
     public Ticket Assign(string id, TicketId ticketId, ActorId actor)
     {
         using var tx = transactions.Begin(); store.RequireActor(actor); _ = Active(id);

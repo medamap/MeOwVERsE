@@ -374,7 +374,12 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             VALUES('system:zipdekure','ZipDeKure (system)','system','active',0,
                 strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             ON CONFLICT(actor_id) DO NOTHING;
-        """, ExecutionIntentSchema];
+        """, ExecutionIntentSchema,
+        """
+        ALTER TABLE dev_milestones ADD COLUMN progress_note TEXT;
+        ALTER TABLE dev_milestones ADD COLUMN progress_note_at TEXT;
+        ALTER TABLE dev_milestones ADD COLUMN progress_note_by TEXT;
+        """];
 
 
     internal void RequireNonSystemActor(ActorId actor)

@@ -26,20 +26,24 @@ public sealed class SqliteGuidanceStore(SqliteTicketingDatabase database) : IGui
     });
     public IReadOnlyList<DevelopmentMilestone> Milestones() => database.Run(() =>
     {
-        using var command = database.Command("SELECT milestone_id,name,repo_ref,branch_name,state,created_at,closed_at FROM dev_milestones ORDER BY rowid");
+        using var command = database.Command("SELECT milestone_id,name,repo_ref,branch_name,state,created_at,closed_at,progress_note,progress_note_at,progress_note_by FROM dev_milestones ORDER BY rowid");
         using var reader = command.ExecuteReader();
         List<DevelopmentMilestone> result = [];
         while (reader.Read()) result.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-            reader.GetString(4), Time(reader.GetString(5)), Optional(reader, 6) is { } at ? Time(at) : null));
+            reader.GetString(4), Time(reader.GetString(5)), Optional(reader, 6) is { } at ? Time(at) : null,
+            Optional(reader, 7), Optional(reader, 8) is { } noteAt ? Time(noteAt) : null, Optional(reader, 9)));
         return result;
     });
     public void SaveMilestone(DevelopmentMilestone milestone) => database.Run(() =>
     {
         database.Execute("""
-            INSERT INTO dev_milestones VALUES($id,$name,$repo,$branch,$state,$created,$closed)
-            ON CONFLICT(milestone_id) DO UPDATE SET state=excluded.state,closed_at=excluded.closed_at
+            INSERT INTO dev_milestones VALUES($id,$name,$repo,$branch,$state,$created,$closed,$note,$note_at,$note_by)
+            ON CONFLICT(milestone_id) DO UPDATE SET state=excluded.state,closed_at=excluded.closed_at,
+                progress_note=excluded.progress_note,progress_note_at=excluded.progress_note_at,progress_note_by=excluded.progress_note_by
             """, ("$id", milestone.Id), ("$name", milestone.Name), ("$repo", milestone.Repository), ("$branch", milestone.Branch),
-            ("$state", milestone.State), ("$created", Utc(milestone.CreatedAt)), ("$closed", milestone.ClosedAt is { } at ? Utc(at) : null));
+            ("$state", milestone.State), ("$created", Utc(milestone.CreatedAt)), ("$closed", milestone.ClosedAt is { } at ? Utc(at) : null),
+            ("$note", milestone.ProgressNote), ("$note_at", milestone.ProgressNoteAt is { } noteAt ? Utc(noteAt) : null),
+            ("$note_by", milestone.ProgressNoteBy));
         return true;
     });
     public PromptTemplate? GetTemplate(JunctureKind kind) => database.Run(() =>

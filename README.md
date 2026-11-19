@@ -110,7 +110,7 @@ kk --actor operator --json doctor
 | 文脈・交代 | `context`, `context gc`, `handoff`, `handoff-confirm`, `handoff-status` |
 | 信頼アンカー・診断 | `anchor init`, `anchor checkpoint`, `doctor` |
 | プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project switch` |
-| 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone assign`, `milestone tickets` |
+| 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone note <id> <note>`, `milestone assign`, `milestone tickets` |
 | 節目 | `wizard list`, `wizard show`, `wizard complete`, `wizard prepare-delivery`, `wizard template`, `wizard set-template` |
 | 委任・補償 | `delegation grant`, `delegation list`, `delegation revoke`, `rollback` |
 | VCS | `vcs branch`, `vcs list`, `vcs approve`, `vcs push`, `vcs create`, `vcs status`, `vcs merge` |

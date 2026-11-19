@@ -241,6 +241,7 @@ public static class Program
             app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Create(id, name, workspace, actor)));
             app.Add("milestone list", () => Emit(guidance.Milestones()));
             app.Add("milestone close", ([Argument] string id) => Emit(guidance.Close(id, actor)));
+            app.Add("milestone note", ([Argument] string id, [Argument] string note) => Emit(guidance.UpdateProgressNote(id, note, actor)));
             app.Add("milestone assign", ([Argument] string id, string ticket) => EmitTicket(guidance.Assign(id, Required(ticket).Id, actor)));
             app.Add("milestone tickets", ([Argument] string id) => Emit(guidance.Members(id).Select(TicketView)));
             app.Add("wizard list", (bool missing = false) => Emit(guidance.Detect(missing)));
