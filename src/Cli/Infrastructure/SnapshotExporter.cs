@@ -120,7 +120,10 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
                 tickets.Any(other => other[0] == r[1] && !Completed(other) && !Cancelled(other))).Select(r => r[1]).ToArray(),
             last_operator = attempts.FirstOrDefault(a => a[0] == t[0])?[1], last_verdict = verdicts.FirstOrDefault(v => v[0] == t[0])?[1]
         }).ToArray();
-        var milestones = Rows("SELECT milestone_id,name,state,created_at,closed_at,progress_note,progress_note_at,progress_note_by FROM dev_milestones ORDER BY rowid")
+        var milestoneColumns = Rows("PRAGMA table_info(dev_milestones)").Select(column => column[1]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var progressColumns = string.Join(",", new[] { "progress_note", "progress_note_at", "progress_note_by" }
+            .Select(column => milestoneColumns.Contains(column) ? column : "NULL"));
+        var milestones = Rows("SELECT milestone_id,name,state,created_at,closed_at," + progressColumns + " FROM dev_milestones ORDER BY rowid")
             .Select(m => new
             {
                 id = m[0], name = m[1], state = m[2], created_at = m[3], closed_at = m[4], progress_note = m[5], progress_note_at = m[6], progress_note_by = m[7],
