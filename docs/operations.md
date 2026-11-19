@@ -49,6 +49,8 @@ Branches 段は `git status --porcelain` を検査し、ウィザード由来の
 
 `resume <ticket>` は rejected / interrupted から、DB に保存した external_session_id を再利用する。差し戻しと報告の参照を再開文脈に含む。推測 ID や `--last` を使わない。`interrupt <ticket>` は別 CLI から待機中の実行へ中断要求を送る。モデル変更や force でエラーを隠さない。
 
+worker が正常終了して ticket が in_progress のままでも、その ticket に外部セッション本体の記録が一つ以上あれば、登録済みの非 system actor（operator 等）は `transition <ticket> --to interrupted --reason '中断理由'` で再開待ちにできる。セッションの状態は問わず、操作 actor と理由を従来どおり記録する。これは supervisor 管理の実行中にも同じ条件で適用され、プロセス停止が必要なら `interrupt` を使う。他の手動 transition は引き続き boss 専用で、cancel の boss 制限と accept の最終受理経路は変わらない。
+
 表外の状態修復には boss の理由付き `force-grant --reason ...` が発行する一回限りの承認、または範囲の合う有効な委任を使う。`force <ticket> --to <state> --reason <reason> --auth <authorization-id>` は理由と承認者・実行者を記録する。
 
 ## Handoff と理解度確認

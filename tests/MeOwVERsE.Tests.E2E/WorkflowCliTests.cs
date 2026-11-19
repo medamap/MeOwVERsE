@@ -275,6 +275,36 @@ public sealed class WorkflowCliTests : IDisposable
     private static string Read(ZipArchiveEntry entry) { using var reader = new StreamReader(entry.Open()); return reader.ReadToEnd(); }
 
     [Fact]
+    public void OperatorBridgesCleanWorkerExitAndResumesSavedSession()
+    {
+        // The operator also owns the fake worker session: resume retains its actor/CLI ownership gate.
+        using (var p = Provider())
+        {
+            var registry = p.GetRequiredService<RegistryService>();
+            registry.RegisterActor(new(new("cli-operator"), "CLI operator", ActorKind.Cli, DateTimeOffset.UtcNow,
+                CliKind.Fake, Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh"), "probe",
+                registry.GetActor(new("worker"))!.ProbeSnapshot, state: ActorState.Active));
+        }
+        var id = New();
+        var original = Ok("cli-operator", "spawn", id).GetProperty("external_session_id").GetString();
+        Status(id, "in_progress");
+        var first = Show(id).GetProperty("sessions")[0];
+        Assert.Equal("succeeded", first.GetProperty("outcome").GetString());
+        Assert.Equal(0, first.GetProperty("exit_code").GetInt32());
+        Assert.Equal(JsonValueKind.String, first.GetProperty("ended_at").ValueKind);
+        Ok("cli-operator", "transition", id, "--to", "interrupted", "--reason", "ambiguity needs judgment");
+        Status(id, "interrupted");
+        var resumed = Ok("cli-operator", "resume", id);
+        Assert.Equal(original, resumed.GetProperty("external_session_id").GetString());
+        Status(id, "in_progress");
+        var attempts = Show(id).GetProperty("sessions");
+        Assert.Equal(2, attempts.GetArrayLength());
+        Assert.Equal(attempts[0].GetProperty("external_session_pk").GetString(),
+            attempts[1].GetProperty("external_session_pk").GetString());
+        Assert.Equal(2, attempts[1].GetProperty("attempt_no").GetInt32());
+    }
+
+    [Fact]
     public void T_E2E02_RejectionResumesRecordedSessionWithReportAndReasonContext()
     {
         var id = New();
