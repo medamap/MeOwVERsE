@@ -15,6 +15,8 @@ using ConsoleAppFramework;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 using MeOwVERsE.KittenKitten.Verification.Application;
@@ -87,7 +89,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["snapshot", "anchor", "doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["snapshot", "anchor", "doctor", "actor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -198,6 +200,48 @@ public static class Program
             await using var provider = services.BuildServiceProvider();
             var commands = provider.GetRequiredService<TicketCommandService>();
             var actor = help ? default : commands.RequireActor(actorName!);
+            var registryService = provider.GetRequiredService<RegistryService>();
+            object ActorView(Actor registered) => new
+            {
+                id = registered.ActorId.Value, registered.DisplayName, kind = registered.ActorKind,
+                registered.CliKind, registered.State, registered.IsBoss,
+                has_authenticated_probe = registered.ProbeSnapshot is { IsAuthenticated: true, Error: null }
+            };
+            app.Add("actor register", ([Argument] string id, string kind, string? cli = null, string? displayName = null) =>
+            {
+                registryService.RequireBoss(actor);
+                var actorKind = Parse<ActorKind>(kind);
+                var cliKind = cli is null ? (CliKind?)null : Parse<CliKind>(cli);
+                var worker = actorKind is ActorKind.Cli or ActorKind.Api;
+                if (worker && cliKind is null) throw new ArgumentException("CLI and API actors require --cli <cli-kind>.");
+                if (!worker && cliKind is not null) throw new ArgumentException("Only CLI and API actors may carry --cli.");
+                // Match the executable selected by the existing adapter composition. Workers
+                // remain disabled until a boss observes a successful persisted probe.
+                var executable = cliKind switch
+                {
+                    CliKind.Fake => Path.GetFullPath(fakeScript),
+                    CliKind.Codex => "codex",
+                    CliKind.OpenCode => "opencode",
+                    _ => cli
+                };
+                var registered = registryService.RegisterActor(new(new(id), displayName ?? id, actorKind,
+                    provider.GetRequiredService<IClock>().UtcNow, cliKind, executable,
+                    worker ? "probe" : null, state: worker ? ActorState.Disabled : ActorState.Active));
+                Emit(ActorView(registered));
+            });
+            app.Add("actor probe", async ([Argument] string id) =>
+            {
+                registryService.RequireBoss(actor);
+                var target = new ActorId(id);
+                var probe = await provider.GetRequiredService<ExecutionSupervisor>().ProbeActor(target);
+                var registered = registryService.GetActor(target)!;
+                if (probe is { IsAuthenticated: true, Error: null } && registered.State == ActorState.Disabled)
+                    registryService.SetState(target, ActorState.Active);
+                // ProbeResult deliberately ignores Error and IsAuthenticated in its persisted
+                // contract. Surface both explicitly without changing that contract.
+                Emit(new { snapshot = probe, is_authenticated = probe.IsAuthenticated, error = probe.Error });
+            });
+            app.Add("actor list", () => Emit(registryService.ListActors().Select(ActorView).ToArray()));
             var ticketing = provider.GetRequiredService<TicketingService>();
             if (!help && !projectCommand && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
             {

@@ -120,6 +120,87 @@ public sealed class WorkflowCliTests : IDisposable
         return probe;
     }
 
+    [Fact]
+    public void ActorOnboardingPersistsProbeActivatesAndPassesSpawnAdmission()
+    {
+        var registered = Ok("boss", "actor", "register", "new-worker", "--kind", "cli", "--cli", "fake",
+            "--display-name", "New worker");
+        Assert.Equal("new-worker", registered.GetProperty("id").GetString());
+        Assert.Equal("disabled", registered.GetProperty("state").GetString());
+        Assert.Equal("cli", registered.GetProperty("kind").GetString());
+        Assert.Equal("fake", registered.GetProperty("cli_kind").GetString());
+        Assert.False(registered.GetProperty("has_authenticated_probe").GetBoolean());
+        JsonElement Listed() => Ok("operator", "actor", "list").EnumerateArray()
+            .Single(a => a.GetProperty("id").GetString() == "new-worker");
+        Assert.Equal("New worker", Listed().GetProperty("display_name").GetString());
+        Assert.False(Listed().GetProperty("has_authenticated_probe").GetBoolean());
+        var probe = Ok("boss", "actor", "probe", "new-worker");
+        Assert.True(probe.GetProperty("is_authenticated").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, probe.GetProperty("error").ValueKind);
+        Assert.Equal("valid", probe.GetProperty("snapshot").GetProperty("authStatus").GetString());
+        using (var p = Provider())
+        {
+            var stored = p.GetRequiredService<RegistryService>().GetActor(new("new-worker"))!;
+            Assert.Equal(probe.GetProperty("snapshot").GetProperty("probedAt").GetDateTimeOffset(), stored.ProbeSnapshot!.ProbedAt);
+            Assert.Equal("fake-model", stored.AllowedModels[0]);
+            Assert.Equal(ActorState.Active, stored.State);
+        }
+        Assert.True(Listed().GetProperty("has_authenticated_probe").GetBoolean());
+        Assert.Equal("active", Listed().GetProperty("state").GetString());
+        var id = Ok("operator", "register", "--title", "Onboarded worker", "--instruction", "instruction.md",
+            "--assignee", "new-worker").GetProperty("id").GetString()!;
+        Ok("operator", "ready", id);
+        var spawned = Ok("new-worker", "spawn", id);
+        Assert.Equal("new-worker", spawned.GetProperty("worker_actor_id").GetProperty("value").GetString());
+        Status(id, "in_progress"); // Real SpawnAsync traverses CheckAdmission, including the probe gate.
+    }
+
+    [Theory]
+    [InlineData("auth-error", "auth")]
+    [InlineData("network-error", "network")]
+    public void ActorProbeFailuresAreDiagnosticsAndPersistWithoutActivating(string scenario, string kind)
+    {
+        Ok("boss", "actor", "register", "unready", "--kind", "cli", "--cli", "fake");
+        var result = Ok("boss", "actor", "probe", "unready", "--fake-scenario", scenario);
+        Assert.False(result.GetProperty("is_authenticated").GetBoolean());
+        Assert.Equal(kind, result.GetProperty("error").GetProperty("kind").GetString());
+        var listed = Ok("boss", "actor", "list").EnumerateArray().Single(a => a.GetProperty("id").GetString() == "unready");
+        Assert.Equal("disabled", listed.GetProperty("state").GetString());
+        Assert.False(listed.GetProperty("has_authenticated_probe").GetBoolean());
+        using var p = Provider();
+        var stored = p.GetRequiredService<RegistryService>().GetActor(new("unready"))!;
+        Assert.NotNull(stored.ProbeSnapshot);
+        Assert.False(stored.ProbeSnapshot.IsAuthenticated);
+        Assert.Equal(result.GetProperty("snapshot").GetProperty("probedAt").GetDateTimeOffset(), stored.ProbeSnapshot.ProbedAt);
+    }
+
+    [Fact]
+    public void ActorCommandsEnforceAuthorityKindsAndRegistryProtections()
+    {
+        Assert.Contains("boss", Fails("operator", "actor", "register", "denied", "--kind", "manual").GetProperty("error").GetString());
+        Fails("unregistered", "actor", "list");
+        Fails("operator", "actor", "probe", "worker");
+        Assert.Contains("not registered", Fails("boss", "actor", "probe", "missing").GetProperty("error").GetString());
+        Assert.Contains("migrations", Fails("boss", "actor", "register", "new-system", "--kind", "system").GetProperty("error").GetString());
+        Fails("boss", "actor", "register", "bad-kind", "--kind", "worker");
+        Fails("boss", "actor", "register", "bad-cli", "--kind", "cli", "--cli", "999");
+        Fails("boss", "actor", "register", "missing-cli", "--kind", "cli");
+        Fails("boss", "actor", "register", "wrong-cli", "--kind", "human", "--cli", "fake");
+        var human = Ok("boss", "actor", "register", "human", "--kind", "human");
+        Assert.False(human.GetProperty("is_boss").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, human.GetProperty("cli_kind").ValueKind);
+        Assert.Equal("active", human.GetProperty("state").GetString());
+        Fails("boss", "actor", "register", "human", "--kind", "human");
+        Fails("boss", "actor", "register", "second-boss", "--kind", "human", "--is-boss");
+        using var p = Provider();
+        var registry = p.GetRequiredService<RegistryService>();
+        Assert.Throws<InvalidOperationException>(() => registry.RegisterActor(new(new("second-boss"), "Second boss",
+            ActorKind.Human, DateTimeOffset.UtcNow, state: ActorState.Active, isBoss: true)));
+        Assert.Single(registry.ListActors(), a => a.IsBoss);
+        Assert.Null(registry.GetActor(new("denied")));
+        Assert.Null(registry.GetActor(new("new-system")));
+    }
+
     private ServiceProvider Provider()
     {
         var services = new ServiceCollection();
