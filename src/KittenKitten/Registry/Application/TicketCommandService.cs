@@ -28,6 +28,18 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
         return Value(ticketing.RegisterTickets(tickets, relations, actor, persistenceChange));
     }
 
+    public Ticket AddRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)
+    {
+        RequireActor(actor.Value);
+        return Value(ticketing.AddRelation(from, to, kind, actor));
+    }
+
+    public Ticket RemoveRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)
+    {
+        RequireActor(actor.Value);
+        return Value(ticketing.RemoveRelation(from, to, kind, actor));
+    }
+
     public Ticket Cancel(TicketId id, ActorId actor, string reason)
     {
         registry.RequireBoss(actor);

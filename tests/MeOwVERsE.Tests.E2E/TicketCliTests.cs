@@ -234,7 +234,7 @@ public sealed class TicketCliTests : IDisposable
     public void BlockingPredecessorMustBeAcceptedAndOrdinaryEdgeForcedIsAudited()
     {
         var predecessor = Ok("register", "--title", "predecessor").GetProperty("id").GetString()!;
-        var id = Ok("register", "--title", "dependent", "--blocks", predecessor).GetProperty("id").GetString()!;
+        var id = Ok("register", "--title", "dependent", "--blocked-by", predecessor).GetProperty("id").GetString()!;
         Fails("boss", "ready", id);
         var auth = Ok("force-grant", "--reason", "accept prerequisite").GetProperty("authorization_id").GetString()!;
         Ok("force", predecessor, "--to", "accepted", "--reason", "accept", "--auth", auth);
@@ -244,8 +244,137 @@ public sealed class TicketCliTests : IDisposable
         Assert.True(show.GetProperty("events").EnumerateArray().Last().GetProperty("is_force").GetBoolean());
         Assert.Single(show.GetProperty("force_operations").EnumerateArray());
         Fails("boss", "ready", id);
-        var another = Ok("register", "--title", "another dependent", "--blocks", predecessor).GetProperty("id").GetString()!;
+        var another = Ok("register", "--title", "another dependent", "--blocked-by", predecessor).GetProperty("id").GetString()!;
         Assert.Equal("ready", Ok("ready", another).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void RegistrationDirectionsMatchTheSameStoredEdgeAndHelpExplainsThem()
+    {
+        var first = Ok("register", "--title", "first").GetProperty("id").GetString()!;
+        var second = Ok("register", "--title", "second", "--blocked-by", first).GetProperty("id").GetString()!;
+        using (var provider = Provider())
+            Assert.Equal(new TicketRelation(new(second), new(first), RelationKind.Blocks),
+                Assert.Single(provider.GetRequiredService<ITicketRepository>().Get(new(second))!.Relations));
+        var third = Ok("register", "--title", "third", "--blocks", second, "--blocked-by", first).GetProperty("id").GetString()!;
+        using (var provider = Provider())
+        {
+            var repository = provider.GetRequiredService<ITicketRepository>();
+            Assert.Contains(new TicketRelation(new(second), new(third), RelationKind.Blocks), repository.Get(new(second))!.Relations);
+            Assert.Equal(new TicketRelation(new(third), new(first), RelationKind.Blocks), Assert.Single(repository.Get(new(third))!.Relations));
+        }
+        var help = Ok("register", "--help").GetProperty("help").GetString()!;
+        Assert.Contains("This ticket blocks the specified tickets", help);
+        Assert.Contains("This ticket is blocked by the specified tickets", help);
+    }
+
+    [Fact]
+    public void BlockedByAndBlocksProduceEquivalentStoredRelations()
+    {
+        // Register the same intent with opposite registration order and compare by title.
+        using var other = new TicketCliTests();
+        var blocker = Ok("register", "--title", "blocker").GetProperty("id").GetString()!;
+        var dependent = Ok("register", "--title", "dependent", "--blocked-by", blocker).GetProperty("id").GetString()!;
+        var otherDependent = other.Ok("register", "--title", "dependent").GetProperty("id").GetString()!;
+        var otherBlocker = other.Ok("register", "--title", "blocker", "--blocks", otherDependent).GetProperty("id").GetString()!;
+        using var first = Provider();
+        using var second = other.Provider();
+        var edge = Assert.Single(first.GetRequiredService<ITicketRepository>().Get(new(dependent))!.Relations);
+        var otherEdge = Assert.Single(second.GetRequiredService<ITicketRepository>().Get(new(otherDependent))!.Relations);
+        Assert.Equal(new TicketRelation(new(dependent), new(blocker), RelationKind.Blocks), edge);
+        Assert.Equal(new TicketRelation(new(otherDependent), new(otherBlocker), RelationKind.Blocks), otherEdge);
+    }
+
+    [Fact]
+    public void EditedBlocksDriveReadyAndIncrementalSnapshot()
+    {
+        var a = Ok("register", "--title", "dependent").GetProperty("id").GetString()!;
+        var b = Ok("register", "--title", "blocker").GetProperty("id").GetString()!;
+        using var publication = new TicketCliTests();
+        var path = Path.Combine(publication.directory, "snapshot.json");
+        JsonElement Snapshot()
+        {
+            Ok("--workspace", directory, "snapshot", "--out", path);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.GetProperty("tickets").EnumerateArray().Single(t => t.GetProperty("id").GetString() == a).Clone();
+        }
+        Assert.Empty(Snapshot().GetProperty("blocks").EnumerateArray());
+        Ok("relation", "add", a, b, "--kind", "blocks");
+        var added = Snapshot();
+        Assert.Equal(b, Assert.Single(added.GetProperty("blocks").EnumerateArray()).GetString());
+        Assert.Equal(b, Assert.Single(added.GetProperty("blocked_by_open").EnumerateArray()).GetString());
+        Fails("worker", "ready", a);
+        Ok("relation", "remove", a, b, "--kind", "blocks");
+        var removed = Snapshot();
+        Assert.Empty(removed.GetProperty("blocks").EnumerateArray());
+        Assert.Empty(removed.GetProperty("blocked_by_open").EnumerateArray());
+        Assert.Equal("ready", Ok("ready", a).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void CyclesAtRegistrationNameMembersAndRollbackAllState()
+    {
+        var a = Ok("register", "--title", "A").GetProperty("id").GetString()!;
+        var before = Ok("show", a).GetRawText();
+        var cycle = Call("worker", "register", "--title", "B", "--blocks", a, "--blocked-by", a);
+        Assert.NotEqual(0, cycle.Code);
+        Assert.Contains(a, cycle.Json.GetProperty("error").GetString());
+        Assert.Contains("KKT-0002", cycle.Json.GetProperty("error").GetString());
+        Assert.Equal(before, Ok("show", a).GetRawText());
+        Assert.Single(Ok("list").EnumerateArray());
+        var self = Call("worker", "register", "--title", "self", "--blocked-by", "ticket");
+        Assert.NotEqual(0, self.Code);
+        Assert.Contains("KKT-0002 -> KKT-0002", self.Json.GetProperty("error").GetString());
+        Assert.Equal("KKT-0002", Ok("register", "--title", "next").GetProperty("id").GetString());
+    }
+
+    [Theory]
+    [InlineData("blocks")]
+    [InlineData("requires-info")]
+    [InlineData("relates")]
+    public void NonBossCanEditRelationsWithEventsAndFailuresAreAtomic(string kind)
+    {
+        var a = Ok("register", "--title", "A").GetProperty("id").GetString()!;
+        var b = Ok("register", "--title", "B").GetProperty("id").GetString()!;
+        var add = Call("worker", "relation", "add", a, b, "--kind", kind);
+        Assert.True(add.Code == 0, add.Json.ToString());
+        foreach (var id in new[] { a, b })
+        {
+            var evt = Ok("show", id).GetProperty("events").EnumerateArray().Last();
+            Assert.Equal("relation_added", evt.GetProperty("event_kind").GetString());
+            Assert.Equal("worker", evt.GetProperty("actor_id").GetProperty("value").GetString());
+        }
+        var beforeA = Ok("show", a).GetRawText();
+        var beforeB = Ok("show", b).GetRawText();
+        Fails("worker", "relation", "add", a, b, "--kind", kind);
+        Fails("worker", "relation", "remove", b, a, "--kind", kind);
+        foreach (var action in new[] { "add", "remove" })
+        {
+            Fails("worker", "relation", action, a, "KKT-9999", "--kind", kind);
+            Fails("worker", "relation", action, "KKT-9999", b, "--kind", kind);
+            Fails("missing", "relation", action, a, b, "--kind", kind);
+            Fails("system:zipdekure", "relation", action, a, b, "--kind", kind);
+            Fails("worker", "relation", action, a, b, "--kind", "invalid");
+        }
+        if (kind == "blocks")
+        {
+            Fails("worker", "relation", "add", b, a, "--kind", kind);
+            Fails("worker", "relation", "add", a, a, "--kind", kind);
+            Fails("worker", "ready", a);
+        }
+        Assert.Equal(beforeA, Ok("show", a).GetRawText());
+        Assert.Equal(beforeB, Ok("show", b).GetRawText());
+        Assert.Equal(0, Call("worker", "relation", "remove", a, b, "--kind", kind).Code);
+        foreach (var id in new[] { a, b })
+        {
+            var show = Ok("show", id);
+            Assert.Empty(show.GetProperty("relations").EnumerateArray());
+            Assert.Equal("relation_removed", show.GetProperty("events").EnumerateArray().Last().GetProperty("event_kind").GetString());
+        }
+        var removed = Ok("show", a).GetRawText();
+        Fails("worker", "relation", "remove", a, b, "--kind", kind);
+        Assert.Equal(removed, Ok("show", a).GetRawText());
+        Assert.Equal("ready", Ok("ready", a).GetProperty("status").GetString());
     }
 
     [Fact]

@@ -102,7 +102,7 @@ kk --actor operator --json doctor
 
 | 用途 | コマンド／サブコマンド |
 |---|---|
-| チケット | `register`, `register-batch`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
+| チケット | `register`, `register-batch`, `relation add`, `relation remove`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
 | 実行・監査 | `spawn`, `resume`, `interrupt`, `report`, `review`, `verdict`, `accept` |
 | 実行復旧 | `execution show`, `execution reconcile`, `execution resolve`, `execution resolve-legacy` |
 | アーカイブ | `archive <ticket> --action <token> --files <paths...>`, `archive preserve`, `archive restore` |

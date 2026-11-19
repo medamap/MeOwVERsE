@@ -195,3 +195,30 @@ kk <共通指定> execution resolve-legacy <attempt-id> --kind <種別> --reason
 result_unknown は exit_code / error_kind を NULL、outcome を unknown とし、ticket を interrupted にする。ended_at は解決時刻であり、実プロセス終了時刻の推測値ではない。completed_with_evidence の正常終了は in_progress を維持し、非0終了は interrupted とする。正常終了の証拠だけで processed・監査 accept・boss 受理へ進めない。予約前後の失敗でも業務データ不変と execution 制御履歴の追記は両立する。CLI の再開文脈生成まで含め全 DB／ファイルが不変という意味ではない。
 
 更新前には旧 writer と worker を止め整合バックアップを取る。新規書込み後の自動 downgrade や、クラッシュ後の worker 監視への自動再接続は提供しない。
+
+
+### Ticket relation direction and editing
+
+`register --blocked-by <ids>` means this ticket is blocked by the specified tickets.
+`register --blocks <ids>` means this ticket blocks the specified tickets. Both options
+can be used together; arrays use the CLI's JSON/comma syntax. Earlier CLI versions
+interpreted `--blocks` as blocked-by; update those invocations to `--blocked-by`.
+Stored relations remain `(dependent, blocker, blocks)`, and all blockers must be
+accepted before the dependent can become ready.
+
+Any registered non-system actor can edit planning relations:
+
+```sh
+kk --actor worker relation add KKT-0002 KKT-0001 --kind blocks
+kk --actor worker relation remove KKT-0002 KKT-0001 --kind blocks
+```
+
+For `blocks`, the first ticket is blocked by the second. `requires-info` (also
+`requires_info`) and `relates` retain their stored from/to direction. Both endpoints
+receive an event for each edit. Duplicate adds, missing removes, unknown endpoints,
+and blocks cycles fail without storing relation or event changes. Cycle errors name
+the tickets in the cycle, including self-blocking.
+
+`register-batch` retains its explicit `relations: [{"from": ..., "to": ..., "kind": ...}]`
+format and stored direction; its ticket items do not mirror registration relation
+options. It validates the resulting graph, including existing tickets, atomically.

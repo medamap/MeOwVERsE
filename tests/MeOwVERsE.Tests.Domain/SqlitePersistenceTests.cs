@@ -226,7 +226,9 @@ public sealed class SqlitePersistenceTests
         var transitions = await Task.WhenAll(Task.Run(() => one.Transition(a, TicketStatus.Cancelled, Actor, "stop")),
             Task.Run(() => two.Transition(a, TicketStatus.Cancelled, Actor, "stop")));
         Assert.Single(transitions, r => r.Success);
-        Assert.Equal(4, first.GetRequiredService<ITicketEventStore>().GetAll().Count);
+        var events = first.GetRequiredService<ITicketEventStore>().GetAll();
+        Assert.Equal(5, events.Count); // Two registrations, one relation event per endpoint, one transition.
+        Assert.Equal(2, events.Count(e => e.EventKind == TicketEventKind.RelationAdded));
     }
 
     [Fact]
