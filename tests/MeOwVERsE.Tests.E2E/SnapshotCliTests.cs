@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Diagnostics;
+using System.Reflection;
 using MeOwVERsE.Cli;
 using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.KittenKitten.Core.Application;
@@ -221,6 +222,57 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal("written", Call().GetProperty("result").GetString());
         Assert.Equal(19, Read().GetProperty("project").GetProperty("db_schema_version").GetInt32());
         Assert.Equal(bytes, File.ReadAllBytes(Db)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Db));
+    }
+
+    [Fact]
+    public void GenuineV19SchemaExportsNullProgressNotesWithoutChangingDatabase()
+    {
+        var historicalDirectory = Path.Combine(root, "historical-datastore"); Directory.CreateDirectory(historicalDirectory);
+        var historicalDb = Path.Combine(historicalDirectory, "project.db");
+        var historicalConnection = new SqliteConnectionStringBuilder { DataSource = historicalDb, Pooling = false }.ToString();
+        // Replay only the historical migrations, as in GuidanceTests' v19 migration fixture.
+        // Never open this fixture through a migrating service registration.
+        using (var connection = new SqliteConnection(historicalConnection))
+        {
+            connection.Open(); using var command = connection.CreateCommand();
+            var migrations = (string[])typeof(SqliteTicketingDatabase).GetField("Migrations", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+            command.CommandText = "CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);" + string.Join("\n", migrations.Take(19)) + """
+                INSERT INTO meta VALUES('schema_version','19');
+                INSERT INTO dev_milestones VALUES('DM1','Historical milestone','/synthetic','milestone/DM1','active','2026-11-20T00:00:00Z',NULL);
+                INSERT INTO tickets(ticket_id,title,kind,status,created_at,updated_at,milestone_id) VALUES
+                    ('OLD-0001','Accepted work','implement','accepted','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1'),
+                    ('OLD-0002','Failed work','implement','failed','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1'),
+                    ('OLD-0003','Cancelled work','implement','cancelled','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1'),
+                    ('OLD-0004','Open work','implement','ready','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1');
+                """;
+            command.ExecuteNonQuery();
+            command.CommandText = "PRAGMA table_info(dev_milestones)";
+            using var reader = command.ExecuteReader(); var columns = new List<string>();
+            while (reader.Read()) columns.Add(reader.GetString(1));
+            Assert.DoesNotContain("progress_note", columns);
+            Assert.DoesNotContain("progress_note_at", columns);
+            Assert.DoesNotContain("progress_note_by", columns);
+        }
+        var bytes = File.ReadAllBytes(historicalDb); var mtime = File.GetLastWriteTimeUtc(historicalDb);
+        using var output = new StringWriter(); using var error = new StringWriter();
+        var code = Program.Run(["--db", historicalDb, "--workspace", root, "--mew-mew", Mew, "snapshot", "--out", Out], output, error);
+        Assert.True(code == 0, output.ToString() + error); Assert.Equal("", error.ToString());
+        var result = JsonSerializer.Deserialize<JsonElement>(output.ToString());
+        Assert.Equal("written", result.GetProperty("result").GetString());
+        Assert.Equal(4, result.GetProperty("tickets").GetInt32()); Assert.Equal(1, result.GetProperty("milestones").GetInt32());
+        var snapshot = Read(); Assert.Equal(19, snapshot.GetProperty("project").GetProperty("db_schema_version").GetInt32());
+        var milestone = Assert.Single(snapshot.GetProperty("milestones").EnumerateArray());
+        Assert.Equal("DM1", milestone.GetProperty("id").GetString());
+        Assert.Equal("Historical milestone", milestone.GetProperty("name").GetString());
+        Assert.Equal("active", milestone.GetProperty("state").GetString());
+        foreach (var field in new[] { "progress_note", "progress_note_at", "progress_note_by" })
+            Assert.Equal(JsonValueKind.Null, milestone.GetProperty(field).ValueKind);
+        var counts = milestone.GetProperty("ticket_counts");
+        Assert.Equal(4, counts.GetProperty("total").GetInt32()); Assert.Equal(1, counts.GetProperty("completed").GetInt32());
+        Assert.Equal(1, counts.GetProperty("cancelled").GetInt32()); Assert.Equal(1, counts.GetProperty("failed").GetInt32());
+        Assert.Equal(4, snapshot.GetProperty("tickets").GetArrayLength());
+        Assert.Equal(JsonValueKind.Object, snapshot.GetProperty("doctor").ValueKind);
+        Assert.Equal(bytes, File.ReadAllBytes(historicalDb)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(historicalDb));
     }
 
     public void Dispose() { provider.Dispose(); SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
