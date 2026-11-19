@@ -20,12 +20,12 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
     }
 
     public IReadOnlyList<Ticket> Register(IReadOnlyList<TicketRegistration> tickets,
-        IReadOnlyList<TicketRelationRequest> relations, ActorId actor)
+        IReadOnlyList<TicketRelationRequest> relations, ActorId actor, Action? persistenceChange = null)
     {
         RequireActor(actor.Value);
         foreach (var ticket in tickets)
             if (ticket.Assignee is { } assignee) RequireActor(assignee.Value);
-        return Value(ticketing.RegisterTickets(tickets, relations, actor));
+        return Value(ticketing.RegisterTickets(tickets, relations, actor, persistenceChange));
     }
 
     public Ticket Cancel(TicketId id, ActorId actor, string reason)

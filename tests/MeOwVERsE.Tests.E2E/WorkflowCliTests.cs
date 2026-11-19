@@ -41,6 +41,8 @@ public sealed class WorkflowCliTests : IDisposable
         registry.RegisterActor(new(new("worker"), "Worker", ActorKind.Cli, now, CliKind.Fake,
             Path.Combine(AppContext.BaseDirectory, "fake-cli/fake-cli.sh"), "probe", probe, state: ActorState.Active));
         File.WriteAllText(Path.Combine(root, "instruction.md"), "Implement the ticket.");
+        Directory.CreateDirectory(MewMew);
+        File.WriteAllText(Path.Combine(MewMew, "instruction.md"), "Implement the ticket.");
         File.WriteAllText(Path.Combine(root, "report.md"), "Work completed.\n");
         File.WriteAllText(Path.Combine(root, "result.txt"), "first\nsecond\n");
         File.WriteAllText(Path.Combine(root, "claims.json"), """[{"kind":"line_count","path":"result.txt","expected":2}]""");
@@ -49,6 +51,8 @@ public sealed class WorkflowCliTests : IDisposable
     [Fact]
     public void ContextCommandUsesWorkspaceAndMewMewAndAutomaticEventsRefresh()
     {
+        Directory.CreateDirectory(Path.Combine(MewMew, "Instructions"));
+        File.WriteAllText(Path.Combine(MewMew, "Instructions/context.md"), "Refresh context.");
         Ok("operator", "register", "--title", "context-cli", "--instruction", "Instructions/context.md");
         var contextDirectory = Path.Combine(root, "ContextFiles");
         Assert.Contains("context-cli", File.ReadAllText(Path.Combine(contextDirectory, "10_status.md")));
@@ -83,7 +87,7 @@ public sealed class WorkflowCliTests : IDisposable
     [Fact]
     public void HandoffCliPackagesConfirmsAndChecksActorSessionEvidence()
     {
-        var id = Ok("operator", "register", "--title", "handoff-cli", "--instruction", Path.Combine(root, "instruction.md"))
+        var id = Ok("operator", "register", "--title", "handoff-cli", "--instruction", "instruction.md")
             .GetProperty("id").GetString()!;
         Directory.CreateDirectory(MewMew);
         File.WriteAllText(Path.Combine(MewMew, "latest.zip"), "archived evidence");
@@ -140,10 +144,7 @@ public sealed class WorkflowCliTests : IDisposable
         using var output = new StringWriter();
         using var error = new StringWriter();
         var code = Program.Run(["--db", Db, "--workspace", root, "--actor", actor, "--json", .. args], output, error);
-        if (args.Contains("register") || args.Contains("register-batch"))
-            Assert.All(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                line => Assert.StartsWith("document-uncaptured: ", line));
-        else Assert.Equal("", error.ToString());
+        Assert.Equal("", error.ToString());
         using var document = JsonDocument.Parse(output.ToString());
         return (code, document.RootElement.Clone());
     }
