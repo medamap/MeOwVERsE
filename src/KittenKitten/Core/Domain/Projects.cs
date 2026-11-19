@@ -15,6 +15,7 @@ public interface IProjectStore
     ProjectInitialization? Get(string id);
     void Save(ProjectInitialization run);
     void Register(ProjectEntry project);
+    void RemoveInitialization(string id);
 }
 // Implementations are composed at the CLI boundary; Core never depends on sibling responsibilities.
 public interface IProjectVcsAdapter

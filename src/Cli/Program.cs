@@ -39,6 +39,18 @@ public static class Program
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) }
     };
 
+    private static void ValidatePlanKeys(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return;
+        foreach (var property in value.EnumerateObject())
+        {
+            var expected = JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name);
+            if (property.Name != expected)
+                throw new ArgumentException($"Project plan JSON keys must be snake_case; offending key '{property.Name}' (use '{expected}').");
+            ValidatePlanKeys(property.Value);
+        }
+    }
+
     private static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
     // ConsoleAppFramework owns process-wide logging/exit state. Serialize direct entry invocations.
@@ -290,12 +302,17 @@ public static class Program
                 {
                     if ((plan is null) == (resume is null)) throw new ArgumentException("Supply exactly one of --plan or --resume.");
                     if (resume is not null) { Emit(await Advance(resume)); return; }
-                    var definition = JsonSerializer.Deserialize<ProjectPlan>(File.ReadAllText(plan!), Json)
+                    var planJson = File.ReadAllText(plan!);
+                    using var document = JsonDocument.Parse(planJson);
+                    ValidatePlanKeys(document.RootElement);
+                    var definition = JsonSerializer.Deserialize<ProjectPlan>(planJson, Json)
                         ?? throw new ArgumentException("Project plan must be an object.");
                     var run = existing ? projects.StartExisting(definition, actor) : projects.Start(definition, actor);
                     Emit(new { initialization = run, presentation = projects.Present(run.Id, actor) });
                 });
                 app.Add("project resume", async ([Argument] string id) => Emit(await Advance(id)));
+                app.Add("project abandon", ([Argument] string id, string reason) =>
+                    Emit(new { initialization = projects.Abandon(id, actor, reason), result = "abandoned" }));
                 app.Add("project show", ([Argument] string id) => Emit(projects.Get(id)));
                 app.Add("project present", ([Argument] string id) => Emit(projects.Present(id, actor)));
                 app.Add("project approve", ([Argument] string presentation, string result, string decision) =>

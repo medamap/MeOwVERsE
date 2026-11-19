@@ -107,11 +107,11 @@ public sealed class CliVcsAdapter(VcsCliOptions options) : IVcsAdapter, IProject
                 }
                 else
                 {
-                    var uri = new Uri(plan.RemoteUrl, UriKind.Absolute);
-                    if (uri.Scheme != "https") throw new ArgumentException("Remote URL must be HTTPS or an absolute local repository path.");
+                    if (!Uri.TryCreate(plan.RemoteUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https")
+                        throw new ArgumentException("remote_url must be an HTTPS URL with a repository path or an absolute local repository path.");
                     var repository = uri.AbsolutePath.Trim('/');
                     if (repository.EndsWith(".git", StringComparison.Ordinal)) repository = repository[..^4];
-                    if (string.IsNullOrWhiteSpace(repository)) throw new ArgumentException("Remote URL requires a repository path.");
+                    if (string.IsNullOrWhiteSpace(repository)) throw new ArgumentException("remote_url must be an HTTPS URL with a repository path or an absolute local repository path.");
                     var executable = plan.HostKind == "github" ? options.Github : options.Gitlab;
                     // Viewing first makes a retry after remote creation safe.
                     try { await Run(executable, parent, ["repo", "view", plan.RemoteUrl], cancellationToken); }
