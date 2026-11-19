@@ -1,12 +1,14 @@
 using MeOwVERsE.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Core.Infrastructure;
 
 namespace MeOwVERsE.KittenKitten.Registry.Application;
 
 /// <summary>Actor authorization at the command boundary; state rules remain in Ticketing.</summary>
 public sealed class TicketCommandService(RegistryService registry, TicketingService ticketing,
-    IForceAuthorizationStore authorizations, IClock clock, DelegationService? delegations = null)
+    IForceAuthorizationStore authorizations, IClock clock, ITicketRepository tickets,
+    SessionIdentityStore sessions, DelegationService? delegations = null)
 {
     public ActorId RequireActor(string id)
     {
@@ -34,7 +36,14 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
 
     public Ticket Transition(TicketId id, TicketStatus to, ActorId actor, string reason, string? sessionRef = null)
     {
-        registry.RequireBoss(actor);
+        if (!registry.IsBoss(actor))
+        {
+            // Preserve the boss-only failure for every request outside this narrow bridge.
+            if (registry.GetActor(actor) is not { ActorKind: not Domain.ActorKind.System, IsBoss: false } ||
+                to != TicketStatus.Interrupted || tickets.Get(id)?.Status != TicketStatus.InProgress ||
+                !sessions.HasExternalSession(id))
+                registry.RequireBoss(actor);
+        }
         if (to == TicketStatus.Accepted) throw new InvalidOperationException("Use final acceptance.");
         return Value(ticketing.Transition(id, to, actor, reason, isManual: true, sessionRef: sessionRef));
     }

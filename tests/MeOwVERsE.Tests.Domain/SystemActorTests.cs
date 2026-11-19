@@ -89,7 +89,8 @@ public sealed class SystemActorTests : IDisposable
         Assert.Throws<SqliteException>(() => Sql("UPDATE actors SET is_boss=1 WHERE actor_id='system:zipdekure'"));
         Assert.False(registry.CanAssign(SystemId)); Assert.False(registry.IsBoss(SystemId));
         Assert.Throws<UnauthorizedAccessException>(() => registry.RequireBoss(SystemId));
-        var commands = new TicketCommandService(registry, p.GetRequiredService<TicketingService>(), p.GetRequiredService<IForceAuthorizationStore>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>());
+        var commands = new TicketCommandService(registry, p.GetRequiredService<TicketingService>(), p.GetRequiredService<IForceAuthorizationStore>(), p.GetRequiredService<MeOwVERsE.Common.Domain.IClock>(),
+            p.GetRequiredService<ITicketRepository>(), p.GetRequiredService<MeOwVERsE.KittenKitten.Core.Infrastructure.SessionIdentityStore>());
         Assert.Throws<InvalidOperationException>(() => commands.RequireActor(SystemId.Value));
         registry.RegisterActor(new(new("operator"), "Operator", ActorKind.Manual, DateTimeOffset.UtcNow, state: ActorState.Active));
         Assert.Throws<InvalidOperationException>(() => commands.Register([new("one", "Forbidden", Assignee: SystemId)], [], new("operator")));
