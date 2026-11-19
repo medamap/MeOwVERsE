@@ -65,4 +65,13 @@ public sealed class SqliteProjectStore : IProjectStore
             ("$strategy", JsonSerializer.Serialize(p.BranchStrategy)), ("$db", p.DatastorePath), ("$at", Utc(p.CreatedAt)));
         return true;
     });
+    // Called only after the service records abandonment in the same transaction.
+    // Wizard history lives independently in events and must never be deleted here.
+    public void RemoveInitialization(string id) => database.Run(() =>
+    {
+        database.Execute("DELETE FROM project_selection WHERE project_id=$id", ("$id", id));
+        database.Execute("DELETE FROM projects WHERE project_id=$id", ("$id", id));
+        database.Execute("DELETE FROM project_initializations WHERE project_id=$id", ("$id", id));
+        return true;
+    });
 }

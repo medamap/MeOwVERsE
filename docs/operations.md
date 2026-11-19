@@ -18,6 +18,14 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 - `system:zipdekure` は migration 0018 が登録する自動イベント主体。通常の Registry API で登録・変更せず、担当・worker・判定・boss・委任等の操作主体には使わない。
 - プロジェクト初期化が引き継ぐ Actor は boss のみ。その他はプロジェクト DB に `RegistryService.RegisterActor` / `UpdateProbe` / `SetState` 等のサービス API で登録する。既設 DB に bootstrap を再実行しない。
 
+## 失敗した初期化の放棄
+
+人間 boss は `kk --registry-db <installation-db> --actor <actual-boss> project abandon <run-or-project-id> --reason <text>` で未完了の初期化を放棄できる。完了済みプロジェクト・不明な ID・boss 以外の操作は拒否する。実行中のステップがある場合は終了を待って再試行する。
+
+放棄は installation DB の events に実行者・理由・到達ステップ・元の plan と ID を記録し、同じトランザクションで初期化行と同じ ID の仮登録行・選択行を削除する。既存の提示・承認・ステップ履歴は保持する。checkout、project.db、他プロジェクトには変更を加えない。
+
+同じパスで新しい plan を開始できる。checkout が既に存在する場合は `project init --plan <plan.json> --existing` を使う。放棄履歴に同じ LocalPath と Datastore がある場合は、途中で生成された project.db / project-plan.md があっても開始を許可する。各ステップの検証・承認は再度必要で、既存の project-plan.md と異なる Prompt の上書きは引き続き拒否する。plan JSON のキーは `local_path`、`remote_url`、`ticket_pattern` のように snake_case で指定する。
+
 ## 既存プロジェクトの取り込み（project init --existing）
 
 既存 checkout を維持して初期化する場合は、plan JSON の LocalPath を既存ディレクトリにして次を実行する。新規作成の `project init --plan` は既存パスを引き続き拒否する。
@@ -28,7 +36,7 @@ kk --registry-db <installation-db> --actor <actual-boss> --json project init --p
 
 前提は LocalPath に `.git` がある Git repository で、origin が plan の RemoteUrl と一致すること。HTTPS・`git@host:path`・`ssh://` はスキームと認証情報、末尾 `.git`・`/` を除き、host の大文字小文字を無視して等価比較する。repository path の大文字小文字は区別する。RemoteUrl は既存の HTTPS remote またはローカル絶対パスの bare repository を指定し、Remote 段は存在検証だけを行う。remote の作成、clone、push は行わない。
 
-未初期化の checkout だけを受け付ける。`<LocalPath>/<Datastore>/project.db` または `<LocalPath>/MewMew/project-plan.md` が既にある場合は開始を拒否する。開始後の再開時にも既存 project-plan.md の内容が plan.Prompt と違えば上書きを拒否する。同じ内容なら保持する。origin と FrameworkUrl が等価な自己ホスティングは INIT-EXISTING の対象外。
+未初期化の checkout だけを受け付ける。`<LocalPath>/<Datastore>/project.db` または `<LocalPath>/MewMew/project-plan.md` が既にある場合は開始を拒否する（上記の明示的に放棄した初期化の再実行を除く）。開始後の再開時にも既存 project-plan.md の内容が plan.Prompt と違えば上書きを拒否する。同じ内容なら保持する。origin と FrameworkUrl が等価な自己ホスティングは INIT-EXISTING の対象外。
 
 Remote → Clone → Submodule → Datastore → MewMew → Branches の各段は従来どおり Present → 人間 boss の `project approve <presentation> --result <text> --decision approve` → `project init --resume <id>` で進む。承認は一段ごとに必要。
 

@@ -409,6 +409,185 @@ public sealed class ProjectInitializationTests : IDisposable
         Assert.Single(final.GetRequiredService<ProjectService>().List());
         Assert.Equal(ProjectInitStep.Complete, (await final.GetRequiredService<ProjectService>().ResumeAsync(id, Boss)).Step);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AbandonPreservesHistoryAndCheckoutAndAllowsFreshInit(bool fail)
+    {
+        var plan = ExistingPlan();
+        var faults = new Faults { FailAt = fail ? ProjectInitStep.Clone : null };
+        string id;
+        TicketEvent[] history;
+        using (var provider = Provider(faults))
+        {
+            var projects = provider.GetRequiredService<ProjectService>();
+            id = projects.StartExisting(plan, Boss).Id;
+            var guidance = provider.GetRequiredService<GuidanceService>();
+            var presentation = projects.Present(id, Boss);
+            guidance.Complete(presentation.EventId, Boss, "review", "approve");
+            await projects.ResumeAsync(id, Boss);
+            presentation = projects.Present(id, Boss);
+            if (fail)
+            {
+                guidance.Complete(presentation.EventId, Boss, "review", "approve");
+                await Assert.ThrowsAsync<IOException>(() => projects.ResumeAsync(id, Boss));
+            }
+            // Simulate a legacy partial registration and selection.
+            var store = provider.GetRequiredService<IProjectStore>();
+            store.Register(new(id, plan.Name, plan.LocalPath, plan.RemoteUrl, plan.HostKind,
+                plan.Strategy, Path.Combine(plan.LocalPath, plan.Datastore, "project.db"), DateTimeOffset.UtcNow));
+            store.Select(id);
+            history = provider.GetRequiredService<ITicketEventStore>().GetAll().ToArray();
+        }
+        var other = InitializeCli(Plan("second"));
+        var files = Directory.GetFiles(plan.LocalPath, "*", SearchOption.AllDirectories)
+            .ToDictionary(p => p, File.ReadAllBytes);
+        var result = Cli("project", "abandon", id, "--reason", "Replace failed plan");
+        Assert.Equal("abandoned", result.GetProperty("result").GetString());
+        using var reopened = Provider();
+        var events = reopened.GetRequiredService<ITicketEventStore>().GetAll();
+        Assert.Equal(history, events.Take(history.Length));
+        var abandoned = Assert.Single(events, e => e.EventKind == TicketEventKind.ProjectInitializationAbandoned);
+        Assert.Equal(Boss, abandoned.ActorId);
+        var evidence = JsonDocument.Parse(abandoned.Reason!).RootElement;
+        Assert.Equal(id, evidence.GetProperty("Id").GetString());
+        Assert.Equal((int)ProjectInitStep.Clone, evidence.GetProperty("Step").GetInt32());
+        Assert.Equal(plan.LocalPath, evidence.GetProperty("Plan").GetProperty("LocalPath").GetString());
+        Assert.Equal("Replace failed plan", evidence.GetProperty("Reason").GetString());
+        var storeAfter = reopened.GetRequiredService<IProjectStore>();
+        Assert.Null(storeAfter.Get(id));
+        Assert.Null(storeAfter.SelectedId);
+        Assert.Equal(other, Assert.Single(storeAfter.List()).ProjectId);
+        foreach (var (path, bytes) in files) Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal(files.Keys.Order(), Directory.GetFiles(plan.LocalPath, "*", SearchOption.AllDirectories).Order());
+        var file = Path.Combine(root, "retry.json");
+        File.WriteAllText(file, JsonSerializer.Serialize(plan, Json));
+        var retry = Cli("project", "init", "--plan", file, "--existing");
+        Assert.NotEqual(id, retry.GetProperty("initialization").GetProperty("id").GetString());
+        Assert.Contains(events, e => e.EventKind == TicketEventKind.ProjectStepCompleted);
+        Assert.Contains(events, e => e.EventKind == TicketEventKind.WizardPresented);
+        Assert.Contains(events, e => e.EventKind == TicketEventKind.WizardCompleted);
+    }
+
+    [Theory]
+    [InlineData(ProjectInitStep.Remote)]
+    [InlineData(ProjectInitStep.Clone)]
+    [InlineData(ProjectInitStep.Submodule)]
+    [InlineData(ProjectInitStep.Datastore)]
+    [InlineData(ProjectInitStep.MewMew)]
+    [InlineData(ProjectInitStep.Branches)]
+    public async Task EveryFailedStageCanBeAbandonedAndReinitializedWithoutChangingCheckout(ProjectInitStep failure)
+    {
+        var plan = ExistingPlan();
+        using var provider = Provider(new Faults { FailAt = failure });
+        var projects = provider.GetRequiredService<ProjectService>();
+        var guidance = provider.GetRequiredService<GuidanceService>();
+        var run = projects.StartExisting(plan, Boss);
+        for (var step = ProjectInitStep.Remote; step <= failure; step++)
+        {
+            var presentation = projects.Present(run.Id, Boss);
+            guidance.Complete(presentation.EventId, Boss, "review", "approve");
+            if (step == failure) await Assert.ThrowsAsync<IOException>(() => projects.ResumeAsync(run.Id, Boss));
+            else await projects.ResumeAsync(run.Id, Boss);
+        }
+        var files = Directory.GetFiles(plan.LocalPath, "*", SearchOption.AllDirectories)
+            .ToDictionary(p => p, File.ReadAllBytes);
+        projects.Abandon(run.Id, Boss, "Retry initialization");
+        foreach (var (path, bytes) in files) Assert.Equal(bytes, File.ReadAllBytes(path));
+        using var reopened = Provider();
+        var retry = reopened.GetRequiredService<ProjectService>().StartExisting(plan, Boss);
+        Assert.NotEqual(run.Id, retry.Id);
+        Assert.Equal(ProjectInitStep.Remote, retry.Step);
+        foreach (var (path, bytes) in files) Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void AbandonRefusalsLeaveRegistryUnchanged()
+    {
+        var complete = InitializeCli(Plan());
+        using var provider = Provider();
+        var projects = provider.GetRequiredService<ProjectService>();
+        var active = projects.Start(Plan("pending"), Boss);
+        var before = File.ReadAllBytes(Database);
+        Assert.Throws<InvalidOperationException>(() => projects.Abandon(complete, Boss, "reason"));
+        Assert.Throws<ArgumentException>(() => projects.Abandon("missing", Boss, "reason"));
+        Assert.Throws<InvalidOperationException>(() => projects.Abandon(active.Id, Worker, "reason"));
+        Assert.Throws<ArgumentException>(() => projects.Abandon(active.Id, Boss, " "));
+        Assert.Equal(before, File.ReadAllBytes(Database));
+    }
+
+    [Fact]
+    public void AbandonRecordsBeforeRemovalAndRollsBackIfRemovalFails()
+    {
+        using var provider = Provider();
+        var projects = provider.GetRequiredService<ProjectService>();
+        var run = projects.Start(Plan(), Boss);
+        var history = provider.GetRequiredService<ITicketEventStore>().GetAll().ToArray();
+        Scalar(Database, """
+            CREATE TRIGGER block_abandon BEFORE DELETE ON project_initializations
+            BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END;
+            """);
+        Assert.Throws<SqliteException>(() => projects.Abandon(run.Id, Boss, "reason"));
+        Assert.Equal(run, projects.Get(run.Id));
+        Assert.Equal(history, provider.GetRequiredService<ITicketEventStore>().GetAll());
+        Scalar(Database, "DROP TRIGGER block_abandon");
+        Scalar(Database, """
+            CREATE TRIGGER require_abandonment BEFORE DELETE ON project_initializations
+            WHEN NOT EXISTS (SELECT 1 FROM events WHERE event_kind='project_initialization_abandoned')
+            BEGIN SELECT RAISE(ABORT, 'missing abandonment event'); END;
+            """);
+        projects.Abandon(run.Id, Boss, "reason");
+        Assert.Throws<ArgumentException>(() => projects.Get(run.Id));
+    }
+
+    [Fact]
+    public void AbandonCannotRaceAnExecutingStage()
+    {
+        using var provider = Provider();
+        var projects = provider.GetRequiredService<ProjectService>();
+        var run = projects.Start(Plan(), Boss);
+        var history = provider.GetRequiredService<ITicketEventStore>().GetAll().ToArray();
+        using var lease = new FileStream(Path.Combine(root, $".kk-init-{run.Id}.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        Assert.Throws<IOException>(() => projects.Abandon(run.Id, Boss, "reason"));
+        Assert.Equal(run, projects.Get(run.Id));
+        Assert.Equal(history, provider.GetRequiredService<ITicketEventStore>().GetAll());
+    }
+
+    [Theory]
+    [InlineData("localPath", false)]
+    [InlineData("ticketPattern", true)]
+    public void CamelCasePlanErrorsNameKeyAndRequiredConvention(string key, bool nested)
+    {
+        var plan = JsonSerializer.SerializeToNode(Plan(), Json)!.AsObject();
+        var target = nested ? plan["strategy"]!.AsObject() : plan;
+        var expected = JsonNamingPolicy.SnakeCaseLower.ConvertName(key);
+        target[key] = target[expected]!.DeepClone();
+        target.Remove(expected);
+        var file = Path.Combine(root, "invalid.json");
+        File.WriteAllText(file, plan.ToJsonString());
+        using var output = new StringWriter(); using var error = new StringWriter();
+        Assert.Equal(1, MeOwVERsE.Cli.Program.Run(["--registry-db", Database, "--actor", "boss", "--json",
+            "project", "init", "--plan", file], output, error));
+        var message = JsonDocument.Parse(output.ToString()).RootElement.GetProperty("error").GetString()!;
+        Assert.Contains("snake_case", message);
+        Assert.Contains(key, message);
+        Assert.Equal(0L, Scalar(Database, "SELECT COUNT(*) FROM project_initializations"));
+    }
+
+    [Theory]
+    [InlineData("git@example.invalid:org/repo.git")]
+    [InlineData("ssh://git@example.invalid/org/repo.git")]
+    [InlineData("relative/repo.git")]
+    [InlineData("https://example.invalid/")]
+    public async Task RemoteErrorsDescribeAcceptedForms(string remote)
+    {
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => new CliVcsAdapter(new())
+            .ExecuteProjectStepAsync(ProjectInitStep.Remote, Plan() with { RemoteUrl = remote }));
+        Assert.Contains("HTTPS URL with a repository path", error.Message);
+        Assert.Contains("absolute local repository path", error.Message);
+    }
+
     private JsonElement Cli(params string[] args)
     {
         using var output = new StringWriter(); using var error = new StringWriter();

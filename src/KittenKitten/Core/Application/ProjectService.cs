@@ -8,6 +8,7 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
     ITicketEventStore events, ITicketingTransaction transactions, IClock clock,
     IProjectVcsAdapter vcs, IProjectWorkspace workspace)
 {
+    private sealed record AbandonmentEvidence(string Id, ProjectInitStep Step, ProjectPlan Plan, DateTimeOffset CreatedAt, string Reason);
     public IReadOnlyList<ProjectEntry> List() => store.List();
     public ProjectEntry? Selected => List().SingleOrDefault(p => p.ProjectId == store.SelectedId);
     public ProjectEntry Switch(string id, ActorId actor)
@@ -41,8 +42,13 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
         if (existing)
         {
             if (!Directory.Exists(plan.LocalPath)) throw new ArgumentException("Existing checkout destination must be an existing directory.");
+            // A late failed initialization may already have created these artifacts.
+            // Only an explicitly abandoned run for this checkout/datastore permits reuse.
+            var abandoned = events.GetAll().Where(e => e.EventKind == TicketEventKind.ProjectInitializationAbandoned)
+                .Select(e => JsonSerializer.Deserialize<AbandonmentEvidence>(e.Reason!)!)
+                .Any(e => e.Plan.LocalPath == plan.LocalPath && e.Plan.Datastore == plan.Datastore);
             foreach (var marker in new[] { plan.Datastore + "/project.db", "MewMew/project-plan.md" })
-                if (File.Exists(Path.Combine(plan.LocalPath, marker)))
+                if (!abandoned && File.Exists(Path.Combine(plan.LocalPath, marker)))
                     throw new ArgumentException($"Existing checkout appears already initialized: {marker} exists; refusing reinitialization.");
             plan = plan with { ExistingCheckout = true };
         }
@@ -52,6 +58,24 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
         store.Save(run); Record(actor, TicketEventKind.ProjectInitializationStarted, run); tx.Commit(); return run;
     }
     public ProjectInitialization Get(string id) => store.Get(id) ?? throw new ArgumentException("Initialization not found.");
+    public ProjectInitialization Abandon(string id, ActorId actor, string reason)
+    {
+        actors.RequireActor(actor, boss: true);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        var initial = Get(id);
+        if (initial.Step == ProjectInitStep.Complete) throw new InvalidOperationException("Completed projects cannot be abandoned.");
+        // Share Resume's lease so an executing stage cannot recreate a removed run.
+        var parent = Path.GetDirectoryName(initial.Plan.LocalPath)!;
+        Directory.CreateDirectory(parent);
+        using var lease = new FileStream(Path.Combine(parent, $".kk-init-{id}.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var tx = transactions.Begin();
+        var run = Get(id);
+        if (run.Step == ProjectInitStep.Complete) throw new InvalidOperationException("Completed projects cannot be abandoned.");
+        Record(actor, TicketEventKind.ProjectInitializationAbandoned, new AbandonmentEvidence(run.Id, run.Step, run.Plan, run.CreatedAt, reason));
+        store.RemoveInitialization(id);
+        tx.Commit();
+        return run;
+    }
     private static string Boundary(ProjectInitialization run) => $"project-init:{run.Id}:{run.Step}";
     public TicketEvent Present(string id, ActorId actor)
     {
