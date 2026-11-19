@@ -87,7 +87,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["anchor", "doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["snapshot", "anchor", "doctor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -103,7 +103,18 @@ public static class Program
             // Help is available before project/actor setup.
             var help = remaining.Count == 0 || remaining.Any(a => a is "--help" or "-h");
             var projectCommand = remaining.FirstOrDefault() == "project";
-            if (!help && registryDb is not null)
+            var snapshotCommand = remaining.FirstOrDefault() == "snapshot";
+            ProjectInitialization? snapshotProject = null;
+            if (!help && snapshotCommand && registryDb is not null && db is null)
+            {
+                var selected = SnapshotExporter.SelectedProject(registryDb);
+                snapshotProject = selected.Project;
+                db = selected.DatastorePath;
+                workspace ??= snapshotProject.Plan.LocalPath;
+                mewMew ??= Path.Combine(snapshotProject.Plan.LocalPath, "MewMew");
+                prefix = snapshotProject.Plan.TicketPrefix;
+            }
+            if (!help && !snapshotCommand && registryDb is not null)
             {
                 var registryServices = new ServiceCollection();
                 registryServices.AddProjectRegistrySqlite(new SqliteConnectionStringBuilder { DataSource = registryDb }.ToString());
@@ -135,9 +146,22 @@ public static class Program
                     }
                 }
                 ArgumentException.ThrowIfNullOrWhiteSpace(db, "--db or MEOWVERSE_DB");
-                ArgumentException.ThrowIfNullOrWhiteSpace(actorName, "--actor");
+                if (!snapshotCommand) ArgumentException.ThrowIfNullOrWhiteSpace(actorName, "--actor");
             }
             var connection = new SqliteConnectionStringBuilder { DataSource = help ? ":memory:" : db! }.ToString();
+            var app = ConsoleApp.Create();
+            var snapshotCommands = new SnapshotCommands((outPath, full) =>
+                new SnapshotExporter(connection, Path.GetFullPath(workspace ?? Environment.CurrentDirectory),
+                    Path.GetFullPath(mewMew ?? ".mewmew", workspace ?? Environment.CurrentDirectory), snapshotProject)
+                    .Export(outPath, full), value => output.WriteLine(JsonSerializer.Serialize(value, Json)));
+            app.Add("snapshot", snapshotCommands.Export);
+            if (!help && snapshotCommand)
+            {
+                if (!remaining.Contains("--out")) throw new ArgumentException("snapshot requires --out <path>.");
+                await app.RunAsync(remaining.ToArray());
+                if (failure is not null) throw new ArgumentException(failure);
+                return Environment.ExitCode == 0 ? 0 : 1;
+            }
             if (!help && remaining.FirstOrDefault() == "doctor")
             {
                 if (remaining.Count != 1) throw new ArgumentException("doctor accepts only global options.");
@@ -196,7 +220,6 @@ public static class Program
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or SqliteException)
                 { error.WriteLine($"document-uncaptured: {ticket.InstructionRef}: {ex.Message}"); }
             }
-            var app = ConsoleApp.Create();
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
             var delegations = provider.GetRequiredService<DelegationService>();
