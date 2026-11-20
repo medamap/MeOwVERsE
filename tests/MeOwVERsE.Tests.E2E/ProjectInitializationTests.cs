@@ -62,7 +62,11 @@ public sealed class ProjectInitializationTests : IDisposable
     [Fact]
     public void T_E2E10_CliCreatesPinnedProjectRegistersFirstTicketAndSwitchesBetweenDatabases()
     {
-        var first = InitializeCli(Plan());
+        var first = InitializeCli(Plan() with { Prompt = "This is the project and we should write the reports for the user with the information that you have from your work and our instructions" });
+        var projectDb = Path.Combine(root, "first/datastore/project.db");
+        Assert.Equal("en", Scalar(projectDb, "SELECT value FROM meta WHERE key='user_language'"));
+        Assert.Equal("detected", Scalar(projectDb, "SELECT value FROM meta WHERE key='user_language_source'"));
+        Assert.Contains("User-facing language: en (detected from the user's own writing).", File.ReadAllText(Path.Combine(root, "first/ContextFiles/00_purpose.md")));
         Assert.Equal(0L, Scalar(Database, "SELECT COUNT(*) FROM tickets"));
         foreach (var path in new[] { "MeOwVERsE/.git", ".gitmodules", "datastore/project.db", "MewMew/project-plan.md", "ContextFiles/00_purpose.md", "ContextFiles/50_memory.md" })
             Assert.True(File.Exists(Path.Combine(root, "first", path)), path);
@@ -617,6 +621,8 @@ public sealed class ProjectInitializationTests : IDisposable
     }
     private sealed class FaultWorkspace(IProjectWorkspace inner, Faults faults) : IProjectWorkspace
     {
+        public Task CompleteInitializationAsync(ProjectPlan plan, CancellationToken cancellationToken = default) =>
+            inner.CompleteInitializationAsync(plan, cancellationToken);
         public async Task CreateDatastoreAsync(ProjectPlan plan, ActorId boss, CancellationToken cancellationToken = default)
         { await inner.CreateDatastoreAsync(plan, boss, cancellationToken); faults.Check(ProjectInitStep.Datastore); }
         public async Task CreateMewMewAsync(ProjectPlan plan, CancellationToken cancellationToken = default)

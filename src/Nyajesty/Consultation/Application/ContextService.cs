@@ -4,12 +4,14 @@ using MeOwVERsE.Nyajesty.Consultation.Domain;
 namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 /// <summary>API for the future context preview/regenerate button and CLI.</summary>
-public sealed class ContextService(IContextSource source, IContextStorage storage, IClock clock)
+public sealed class ContextService(IContextSource source, IContextStorage storage, IClock clock,
+    MeOwVERsE.KittenKitten.Core.Application.UserLanguageService? languages = null)
 {
     public const int MemoryLimit = 50;
     private readonly SemaphoreSlim gate = new(1, 1);
 
     private GeneratedContext? latest;
+    private MeOwVERsE.KittenKitten.Core.Domain.UserLanguage? latestLanguage;
 
     public async Task<GeneratedContext> RegenerateAsync(CancellationToken cancellationToken = default) =>
         (await Generate(false, cancellationToken))!;
@@ -22,9 +24,10 @@ public sealed class ContextService(IContextSource source, IContextStorage storag
         try
         {
             using var lease = storage.BeginGeneration();
+            var language = languages?.Refresh();
             var data = source.Read();
             if (onlyChanged && latest?.Stamp.LastEventSequence == data.LastEventSequence &&
-                latest.Stamp.LastEventId == data.LastEventId) return null;
+                latest.Stamp.LastEventId == data.LastEventId && latestLanguage == language) return null;
             var stamp = new ContextStamp(clock.UtcNow, data.LastEventId, data.LastEventSequence);
             var header = $"<!-- generated_at: {stamp.GeneratedAt:O}; last_event_id: {stamp.LastEventId ?? "none"}; last_event_sequence: {stamp.LastEventSequence} -->\n" +
                 "<!-- Generated from DB and MewMew. Manual edits are overwritten on regeneration. -->\n\n";
@@ -48,8 +51,10 @@ public sealed class ContextService(IContextSource source, IContextStorage storag
                     data.MemoryStorageAvailable ? "正本: DB memory_items。置換済み項目は除外。" : "DB memory_items は未導入。記憶の正本は未提供（0件）。" }
                     .Concat(memory.Select(m => $"- {m.Importance}: {m.Body} (id={m.ItemId}; kind={m.Kind}; source={m.SourceRef}; created_at={m.CreatedAt:O})")))
             };
+            if (language?.Line is { } line) files["00_purpose.md"] += line + "\n";
             cancellationToken.ThrowIfCancellationRequested();
             storage.Publish(files);
+            latestLanguage = language;
             latest = new(stamp, data.HasUnacknowledgedManualOperations, files);
             return latest;
         }

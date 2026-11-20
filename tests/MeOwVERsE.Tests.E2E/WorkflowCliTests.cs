@@ -748,6 +748,11 @@ public sealed class WorkflowCliTests : IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT value FROM meta WHERE key='progress_wind'";
         Assert.Null(command.ExecuteScalar());
+        using var languageOutput = new StringWriter(); using var languageError = new StringWriter();
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "language", "fr"], languageOutput, languageError));
+        Assert.Equal("fr", Ok("operator", "project", "language").GetProperty("language").GetString());
+        command.CommandText = "SELECT value FROM meta WHERE key='user_language'";
+        Assert.Null(command.ExecuteScalar());
     }
 
     [Theory]
@@ -782,6 +787,55 @@ public sealed class WorkflowCliTests : IDisposable
             Assert.Equal(expected == "gout", actual.Contains("problems encountered, impressions, and current state"));
         }
         Assert.Equal(projectWind ?? "calm", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
+    }
+
+    [Fact]
+    public void LanguageCliDetectsOnlyBossInstructionsProtectsOverridesAndChecksPermissions()
+    {
+        const string prose = "This is the project and we should write the reports for the user with the information that you have from your work and our instructions";
+        Assert.Equal("undetermined", Ok("operator", "project", "language").GetProperty("language").GetString());
+        File.WriteAllText(Path.Combine(MewMew, "instruction.md"), prose);
+        New(); // Registered by the operator, not the boss: not a sample.
+        Assert.Equal("undetermined", Ok("operator", "project", "language", "--detect").GetProperty("language").GetString());
+        Ok("boss", "register", "--title", "Boss instruction", "--instruction", "instruction.md");
+        // Capturing identical bytes retains their original operator provenance. A fresh boss ref is explicit authorship.
+        File.WriteAllText(Path.Combine(MewMew, "boss.md"), prose);
+        Ok("boss", "register", "--title", "Boss instruction", "--instruction", "boss.md");
+        var detected = Ok("operator", "project", "language", "--detect");
+        Assert.Equal("en", detected.GetProperty("language").GetString());
+        Assert.Equal("detected", detected.GetProperty("source").GetString());
+        Assert.True(detected.GetProperty("confidence").GetDouble() > .6);
+        Assert.NotEqual(JsonValueKind.Null, detected.GetProperty("detected_at").ValueKind);
+        var manual = Ok("worker", "project", "language", "ja");
+        Assert.Equal("override", manual.GetProperty("source").GetString());
+        Assert.Equal("ja", Ok("boss", "project", "language", "--detect").GetProperty("language").GetString());
+        Assert.Equal("en", Ok("worker", "project", "language", "--clear-override").GetProperty("language").GetString());
+        foreach (var actor in new[] { "unknown", "disabled", "system:zipdekure" }) Fails(actor, "project", "language", "ja");
+        Fails("operator", "project", "language", "invalid");
+        Fails("operator", "project", "language", "en", "--detect");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("ja")]
+    public void LanguageInstructionIsAppendedToActualWorkerPromptOnlyWhenDetermined(string? language)
+    {
+        if (language is not null) Ok("operator", "project", "language", language);
+        var id = New();
+        var capture = Path.Combine(root, "language-prompt.txt");
+        var wrapper = Path.Combine(root, "language-capture.sh");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh");
+        File.WriteAllText(wrapper, $"#!/bin/sh\nprevious=\nfor arg do\n  if [ \"$previous\" = --prompt ]; then printf '%s' \"$arg\" > '{capture}'; fi\n  previous=$arg\ndone\nexec '{fixture}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Ok("worker", "spawn", id, "--fake-script", wrapper, "--prompt", "original prompt");
+        var actual = File.ReadAllText(capture);
+        if (language is null) Assert.Equal("original prompt", actual);
+        else
+        {
+            Assert.StartsWith("original prompt\n\n# User-facing language\n", actual);
+            Assert.Contains("User-facing language: ja (set manually).", actual);
+            Assert.Contains("Write user-facing texts, including report summaries and progress notes, in ja.", actual);
+        }
     }
 
     public void Dispose() => Directory.Delete(root, true);
