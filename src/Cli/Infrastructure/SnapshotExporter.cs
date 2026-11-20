@@ -11,8 +11,15 @@ using Microsoft.Data.Sqlite;
 
 namespace MeOwVERsE.Cli.Infrastructure;
 
-/// <summary>Read-only viewer projection. No service registration, migrations or background work.</summary>
-public sealed class SnapshotExporter(string connectionString, string workspace, string mewMew,
+/// <summary>
+/// Read-only, atomic viewer projection, format 2 (all format-1 fields retained).
+/// Tickets add instruction (current instruction_ref text, nullable), instruction_truncated,
+/// and timeline; milestones add timeline. Timeline entries are sequence/at/kind/actor/summary,
+/// in ascending event rowid order, with persisted event names and UTC times.
+/// Summaries are capped at 300 UTF-16 characters; instructions at 1,048,576 characters.
+/// No service registration, migrations or background work.
+/// </summary>
+public sealed partial class SnapshotExporter(string connectionString, string workspace, string mewMew,
     ProjectInitialization? project = null, Func<IReadOnlyList<Diagnostic>>? diagnose = null)
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -99,6 +106,14 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
         var verdicts = Rows("SELECT ticket_id,decision FROM verdicts ORDER BY rowid DESC");
         var attempts = Rows("SELECT ticket_id,cli_kind FROM session_attempts ORDER BY recorded_order DESC");
         var events = Rows("SELECT rowid,event_id,occurred_at,event_kind,actor_id,ticket_id,payload_json FROM events ORDER BY rowid DESC");
+        // Verdict payloads retain the ledger ID, not the decision itself.
+        var decisions = Rows("SELECT verdict_id,decision FROM verdicts").ToDictionary(v => v[0]!, v => v[1]!);
+        object[] Timeline(IEnumerable<string?[]> history) => history.Reverse().Select(e => (object)new
+        {
+            sequence = long.Parse(e[0]!, CultureInfo.InvariantCulture),
+            at = DateTimeOffset.Parse(e[2]!, CultureInfo.InvariantCulture).ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            kind = e[3], actor = e[4], summary = EventSummary(e[3]!, Payload(e), decisions)
+        }).ToArray();
         static JsonElement Payload(string?[] e)
         {
             try { return JsonSerializer.Deserialize<JsonElement>(e[6] ?? "null"); }
@@ -138,18 +153,24 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
             return new { percent = value, note = note.GetString(), at = e[2], by = e[4] };
         }
         var completedPresentations = events.Where(e => e[3] == "wizard_completed").Select(e => Evidence(Payload(e), "PresentationId")).ToHashSet();
-        var ticketViews = tickets.Select(t => new
+        var ticketViews = tickets.Select(t =>
         {
-            id = t[0], title = t[1], kind = t[2], status = Status(t).ToWireName(), is_completed = Completed(t), is_cancelled = Cancelled(t), is_failed = Failed(t),
-            cancel_reason = CancelReason(t), latest_progress = LatestProgress(t),
-            assignee = t[4], milestone = t[5], summary = Summary(t[6], t[1]!), created_at = t[7], updated_at = t[8],
-            reject_count = verdicts.Count(v => v[0] == t[0] && v[1] == "reject"),
-            blocks = relations.Where(r => r[0] == t[0] && r[2] == "blocks").Select(r => r[1]).ToArray(),
-            requires_info = relations.Where(r => r[0] == t[0] && r[2] == "requires_info").Select(r => r[1]).ToArray(),
-            relates = relations.Where(r => r[0] == t[0] && r[2] == "relates").Select(r => r[1]).ToArray(),
-            blocked_by_open = relations.Where(r => r[0] == t[0] && r[2] == "blocks" &&
-                tickets.Any(other => other[0] == r[1] && !Completed(other) && !Cancelled(other))).Select(r => r[1]).ToArray(),
-            last_operator = attempts.FirstOrDefault(a => a[0] == t[0])?[1], last_verdict = verdicts.FirstOrDefault(v => v[0] == t[0])?[1]
+            var instruction = Instruction(t[6]);
+            return new
+            {
+                id = t[0], title = t[1], kind = t[2], status = Status(t).ToWireName(), is_completed = Completed(t), is_cancelled = Cancelled(t), is_failed = Failed(t),
+                cancel_reason = CancelReason(t), latest_progress = LatestProgress(t),
+                timeline = Timeline(events.Where(e => e[5] == t[0])),
+                instruction = instruction.Text, instruction_truncated = instruction.Truncated,
+                assignee = t[4], milestone = t[5], summary = Summary(t[6], t[1]!), created_at = t[7], updated_at = t[8],
+                reject_count = verdicts.Count(v => v[0] == t[0] && v[1] == "reject"),
+                blocks = relations.Where(r => r[0] == t[0] && r[2] == "blocks").Select(r => r[1]).ToArray(),
+                requires_info = relations.Where(r => r[0] == t[0] && r[2] == "requires_info").Select(r => r[1]).ToArray(),
+                relates = relations.Where(r => r[0] == t[0] && r[2] == "relates").Select(r => r[1]).ToArray(),
+                blocked_by_open = relations.Where(r => r[0] == t[0] && r[2] == "blocks" &&
+                    tickets.Any(other => other[0] == r[1] && !Completed(other) && !Cancelled(other))).Select(r => r[1]).ToArray(),
+                last_operator = attempts.FirstOrDefault(a => a[0] == t[0])?[1], last_verdict = verdicts.FirstOrDefault(v => v[0] == t[0])?[1]
+            };
         }).ToArray();
         var milestoneColumns = Rows("PRAGMA table_info(dev_milestones)").Select(column => column[1]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var progressColumns = string.Join(",", new[] { "progress_note", "progress_note_at", "progress_note_by" }
@@ -158,13 +179,14 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
             .Select(m => new
             {
                 id = m[0], name = m[1], state = m[2], created_at = m[3], closed_at = m[4], progress_note = m[5], progress_note_at = m[6], progress_note_by = m[7],
+                timeline = Timeline(events.Where(e => Evidence(Payload(e), "MilestoneId") == m[0])),
                 ticket_counts = new { total = tickets.Count(t => t[5] == m[0]), completed = tickets.Count(t => t[5] == m[0] && Completed(t)), cancelled = tickets.Count(t => t[5] == m[0] && Cancelled(t)), failed = tickets.Count(t => t[5] == m[0] && Failed(t)) }
             }).ToArray();
         var prefix = project?.Plan.TicketPrefix ?? Rows("SELECT substr(key,15) FROM meta WHERE key LIKE 'ticket_number:%' ORDER BY key").FirstOrDefault()?[0]
             ?? (tickets.FirstOrDefault()?[0] is { } id ? id[..(id.LastIndexOf('-') + 1)] : "KKT-");
         var snapshot = new Dictionary<string, object?>
         {
-            ["format"] = 1, ["generated_at"] = now,
+            ["format"] = 2, ["generated_at"] = now,
             ["project"] = new { id = project?.Id, name = project?.Plan.Name ?? new DirectoryInfo(workspace).Name,
                 summary = project?.Plan.Prompt ?? (File.Exists(Path.Combine(mewMew, "project-plan.md")) ? File.ReadAllText(Path.Combine(mewMew, "project-plan.md")) : ""),
                 ticket_prefix = prefix, db_schema_version = int.Parse(Rows("SELECT value FROM meta WHERE key='schema_version'")[0][0]!, CultureInfo.InvariantCulture) },

@@ -403,6 +403,55 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Equal(session.GetProperty("external_session_id").GetString(), show.GetProperty("sessions")[0].GetProperty("external_session_id").GetString());
     }
 
+    [Fact]
+    public void SnapshotV2ExportsCapturedInstructionAndEntireRealWorkflowInRecordedOrder()
+    {
+        var id = New("implement"); // register captures instruction.md before ready.
+        var captured = Ok("boss", "document", "versions", "instruction.md");
+        Assert.Single(captured.EnumerateArray());
+        Ok("worker", "spawn", id);
+        Ok("worker", "progress", id, "--percent", "42", "--note", "Building timeline");
+        Report(id);
+        Ok("operator", "review", id);
+        Verdict(id, "accept");
+        Ok("boss", "accept", id);
+        using var provider = Provider();
+        var history = provider.GetRequiredService<ITicketEventStore>().GetAll().Where(e => e.TicketId.Value == id).ToArray();
+        var output = root + "-viewer.json";
+        try
+        {
+            new MeOwVERsE.Cli.Infrastructure.SnapshotExporter(Connection, root, MewMew).Export(output);
+            using var json = JsonDocument.Parse(File.ReadAllText(output));
+            var ticket = Assert.Single(json.RootElement.GetProperty("tickets").EnumerateArray());
+            Assert.Equal(File.ReadAllText(Path.Combine(MewMew, "instruction.md")), ticket.GetProperty("instruction").GetString());
+            Assert.False(ticket.GetProperty("instruction_truncated").GetBoolean());
+            Assert.Equal("accepted", ticket.GetProperty("status").GetString());
+            var timeline = ticket.GetProperty("timeline").EnumerateArray().ToArray();
+            Assert.Equal(history.Length, timeline.Length);
+            Assert.Equal(history.Select(e => e.ActorId.Value), timeline.Select(e => e.GetProperty("actor").GetString()));
+            Assert.Equal(history.Select(e => e.OccurredAt), timeline.Select(e => e.GetProperty("at").GetDateTimeOffset()));
+            Assert.All(timeline, e => Assert.Equal(TimeSpan.Zero, e.GetProperty("at").GetDateTimeOffset().Offset));
+            using var connection = new SqliteConnection(Connection); connection.Open(); using var query = connection.CreateCommand();
+            query.CommandText = "SELECT rowid,event_kind FROM events WHERE ticket_id=$id ORDER BY rowid";
+            query.Parameters.AddWithValue("$id", id);
+            using var rows = query.ExecuteReader();
+            foreach (var entry in timeline)
+            {
+                Assert.True(rows.Read());
+                Assert.Equal(rows.GetInt64(0), entry.GetProperty("sequence").GetInt64());
+                Assert.Equal(rows.GetString(1), entry.GetProperty("kind").GetString());
+            }
+            Assert.False(rows.Read());
+            Assert.Contains(timeline, e => e.GetProperty("kind").GetString() == "registered");
+            Assert.Contains(timeline, e => e.GetProperty("summary").GetString() == "ready -> in_progress");
+            Assert.Contains(timeline, e => e.GetProperty("summary").GetString() == "42% Building timeline");
+            Assert.Contains(timeline, e => e.GetProperty("kind").GetString() == "report_registered" && e.GetProperty("summary").GetString()!.StartsWith("ReportId: "));
+            Assert.Contains(timeline, e => e.GetProperty("summary").GetString() == "accept: Audited result");
+            Assert.Contains(timeline, e => e.GetProperty("kind").GetString() == "status_changed" && e.GetProperty("summary").GetString()!.StartsWith("in_review -> accepted"));
+        }
+        finally { File.Delete(output); }
+    }
+
     private (string Id, Func<JsonElement> Complete) PrepareAutoArchive(string command)
     {
         var id = New();
