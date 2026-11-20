@@ -87,6 +87,11 @@ public sealed class TicketCliTests : IDisposable
         var generation = Call("worker", "--workspace", directory, "anchor", "checkpoint");
         Assert.Equal(0, generation.Code);
         Assert.Equal(1, generation.Json.GetProperty("seq").GetInt32());
+        Assert.Equal(1, generation.Json.GetProperty("projection_seq").GetInt32());
+        var projectionPath = Path.Combine(directory, "MewMew", "anchor-projection.json");
+        Assert.Equal(projectionPath, generation.Json.GetProperty("projection_path").GetString());
+        using var projection = JsonDocument.Parse(File.ReadAllBytes(projectionPath));
+        Assert.Equal(generation.Json.GetProperty("anchor_digest").GetString(), projection.RootElement.GetProperty("anchor_digest").GetString());
         Assert.Equal(before, File.ReadAllBytes(db));
         Assert.False(Directory.Exists(Path.Combine(directory, "ContextFiles")));
         Fails("disabled", "--workspace", directory, "anchor", "checkpoint");
