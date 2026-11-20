@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Mcp/MeOwVERsE.Mcp.csproj" />
+    <None Include="../../tools/fake-cli/codex-cli.py" Link="fake-cli/codex-cli.py" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../distribution/skill-pack-v1/host/MeOwVERsE.SkillPack.csproj" />
+    <ProjectReference Include="../../src/Host/MeOwVERsE.Host.csproj" />
+    <ProjectReference Include="../../src/Cli/MeOwVERsE.Cli.csproj" />
+  </ItemGroup>
+</Project>

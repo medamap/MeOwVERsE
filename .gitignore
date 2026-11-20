@@ -150,6 +150,8 @@ ipch/
 
 # Visual Studio Trace Files
 *.e2e
+# Keep the E2E test project on case-insensitive filesystems.
+!tests/MeOwVERsE.Tests.E2E/
 
 # TFS 2012 Local Workspace
 $tf/
@@ -423,3 +425,10 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Local bootstrap instructions and audit reports
+.mewmew-bootstrap/
+
+# generated context artifacts (kk context generations)
+.context-generations/
+/ContextFiles

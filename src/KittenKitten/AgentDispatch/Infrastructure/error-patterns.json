@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "rules": [
+    { "kind": "auth", "patterns": ["authentication failed", "not logged in", "unauthorized"] },
+    { "kind": "quota", "patterns": ["quota exceeded", "rate limit exceeded"] },
+    { "kind": "context", "patterns": ["context window exceeded", "context length exceeded"] },
+    { "kind": "model_unavailable", "patterns": ["model unavailable", "model not found"] },
+    { "kind": "network", "patterns": ["network error", "connection refused", "connection timed out"] },
+    { "kind": "sandbox", "patterns": ["sandbox denied", "sandbox violation"] }
+  ]
+}

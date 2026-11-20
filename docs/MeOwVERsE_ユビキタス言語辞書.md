@@ -92,3 +92,10 @@
 
 ---
 育成ルール: MV2 では要求定義書に出てくる全ての名詞・動詞を本辞書と照合し、未登録語は登録、曖昧語は定義の分割か禁止言い換えへの追加で潰す。コードの型名・メソッド名は本辞書の用語から付ける。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: セッションと自動主体の読み分け
+
+理由: 初版の「セッション＝1回の実行単位」だけでは再開履歴と外部会話の一意性を区別できない。SESSION-IDENTITY / migration 0017 の採択済みモデルに合わせ、worker の外部セッション本体は raw 外部 ID が全履歴で一意の会話、実行試行は同じ本体への spawn / 明示 resume の各実行と補足する。内部 session_id は試行 ID、本体は external_session_pk で識別する。監査者や handoff の session_ref は別用途の参照であり、worker 本体に推測で結び付けない。1プロンプト1セッションの原則を、resume 時の外部 ID 再発行という意味にはしない。
+
+Actor の現行種別は human / cli / api / manual / system。SYSTEM-ACTOR / migration 0018 の system は自動イベント主体の seed であり、人間や通常の担当者の操作権限を持たない。詳細は [MV4](MeOwVERsE_MV4_データ設計.md) の各追記を参照する。

@@ -1,25 +1,130 @@
 # MeOwVERsE / ミャーバース
 
-AI エージェント向けチケットシステムのパッケージ。エージェントを「信用しない前提」で統治し、人間（boss）の承認・監査・証拠主義でソフトウェア開発を回すための仕組み。
+AI エージェントの開発作業を、指示→実行→証拠付きレポート→監査→人間の受理として記録する、ローカルのチケットシステムです。C# / .NET 10、SQLite を使用します。
 
-## 構成
+- **KittenKitten**: チケット、実行セッション、検証、署名付き判定を管理します。
+- **MewMew / ZipDeKure**: 指示・報告・イベントと、manifest／ハッシュ付き成果物アーカイブを保持します。
+- **Nyajesty**: localhost 専用の運用 Web UI（ボード、相談、handoff、Doctor）です。
+- 外部セッション本体と実行試行を分けて記録し、起動前 intent とプロジェクトロックで重複起動を防ぎます。不確定な実行は明示復旧で扱います。
+- 保全済み ZIP と採取済み参照文書は DB から原バイトで復元できます。ローカル信頼アンカーの発行・診断と ContextFiles 世代の明示 GC を提供します（schema 0019）。
 
-- **KittenKitten** — チケットシステム本体。状態遷移は明示的な遷移表でのみ許可され、表外の変更は boss の承認文脈を受けた force でのみ行われる
-- **MewMew** — KittenKitten が管理するデータ群（チケット、イベント、レポート、判定、アーカイブ）
-- **ZipDeKure** — アクション毎の成果物アーカイブを構築する部品（MewMew の一部）
-- **Nyajesty / ニャジェスティ** — 運用コンソール（ボード、相談、引き継ぎ支援）
+boss（人間）→ auditor（最終監査）→ operator（実行管理）→ worker の役割で運用します。監査 accept と最終受理は別操作です。判定の署名は Actor・モデル・セッション・時刻への帰属とハッシュ連鎖であり、ログイン認証ではありません。
 
-## 運用モデル
+## 導入
 
-boss（人間）→ 監査者（トップレベル AI）→ オペレータ → ワーカー（Codex / OpenCode 等の CLI エージェント）。実行は 1プロンプト = 1セッション、判定は署名つき記録、最終受理は boss のみ。
+### Releases のバイナリ
 
-## 状態
+GitHub public ミラーと初回 Releases は準備段階です。現時点の配布 URL／公開済みバイナリはありません。公開後はミラーの Releases から OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。
 
-- 設計フェーズ（MV1〜MV9）は 2026-11-10 に現在内容でフィックス済み。設計文書は `docs/` を参照
-- 実装フェーズ進行中（開発マイルストン DM1〜DM6、チケット KKT-0101〜0604）
-- 技術基盤: C# / .NET 10 LTS、DDD＋オニオンアーキテクチャ
+配布 zip は `cli/`、`host/`、`skill-pack/` と文書、`install.sh` / `install.ps1` を含みます。macOS/Linux では checksum を照合して展開したディレクトリで実行します（例は Apple Silicon）:
 
-## リポジトリ
+```sh
+shasum -a 256 -c MeOwVERsE-osx-arm64.zip.sha256
+unzip MeOwVERsE-osx-arm64.zip
+sh MeOwVERsE-osx-arm64/install.sh
+export PATH="$HOME/.local/bin:$PATH"
+kk version
+kk --help
+```
 
-正本は GitLab（poppo-farm/MeOwVERsE、private）。GitHub へは一方向ミラーの予定。
-ブランチ戦略（既定）: `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。
+Windows x64 では `Get-FileHash -Algorithm SHA256` の結果を `.zip.sha256` と照合し、`Expand-Archive` で展開後、同梱の `install.ps1` を PowerShell で実行します。`$HOME\.local\bin` を PATH に追加すると `kk`（`kk.cmd`）を使えます。
+
+導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/bin/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `meowverse/host/MeOwVERsE.Host`、JSON アダプターは `meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。
+
+### ソースから（build.sh）
+
+.NET 10 SDK、Git、初回 restore 用の NuGet 接続が必要です。本リポジトリを展開して実行します（bash/zsh 等）。
+
+```sh
+export MEOWVERSE_SOURCE=/absolute/path/to/MeOwVERsE
+cd "$MEOWVERSE_SOURCE"
+./build.sh --build-only
+dotnet test
+kk() { dotnet "$MEOWVERSE_SOURCE/src/Cli/bin/Release/net10.0/MeOwVERsE.Cli.dll" "$@"; }
+kk version
+kk --help
+```
+
+`./build.sh --build-only` は従来の Release ビルドです。追加引数を `dotnet build` に渡します。
+
+配布物は `./build.sh` 一本で生成します。.NET 10 SDK、Git、`tar`、`zip`、`shasum`、NuGet 接続が必要です。任意の cwd から実行でき、`artifacts/releases/` に `MeOwVERsE-<RID>.zip`、各 `.zip.sha256`、`SHA256SUMS` を出力します。対象 RID は `osx-arm64` / `osx-x64` / `win-x64` / `linux-x64` / `linux-arm64` です。CLI・Host・SkillPack を各 RID で self-contained publish し、文書は HEAD の追跡済み `docs/`・`distribution/`、README・LICENSE は作業ツリーから収録します。生成成功時に前回の `artifacts/releases/` を置き換えます。公開用には承認済みの clean な checkout を使ってください。全 RID の生成成功と各 OS での動作確認は別です。
+
+生成処理はローカルまでです。署名・OS パッケージ・公開は行いません。[初回公開手順](docs/releasing.md)の手動 publish・tar 作成部分は、この zip と checksum の生成で代替できます。GitHub 認証・タグ・draft Release の確認・公開は同手順に従って別途行います。
+
+### dotnet tool（ローカルフィード・副チャネル）
+
+ADD-02 のビルド済みバイナリを主な配布方法とし、kk CLI 単体は NuGet の dotnet tool としても生成できます。この方法には .NET 10 SDK と .NET 10 runtime が必要です。nuget.org には未公開です。リポジトリのルートで実行します。
+
+```sh
+dotnet pack src/Cli/MeOwVERsE.Cli.csproj --configuration Release
+dotnet tool install MeOwVERsE.Cli --version 0.1.0 \
+  --source "$PWD/artifacts/nuget" --tool-path "$PWD/artifacts/kk-tool"
+./artifacts/kk-tool/kk version
+./artifacts/kk-tool/kk --help
+```
+
+生成先は `artifacts/nuget/MeOwVERsE.Cli.0.1.0.nupkg`、コマンド名は `kk` です。`--source` でローカルフィードのみを指定し、`--tool-path` でグローバル導入や既存の `kk` と分離します。再導入時は `dotnet tool uninstall MeOwVERsE.Cli --tool-path "$PWD/artifacts/kk-tool"` を実行してから上記を再実行します。任意の cwd から使うには導入先の絶対パスを PATH に追加します。Host・SkillPack・配布文書は ADD-02 の zip を使用してください。ここで行うのはローカル生成・導入までで、nuget.org への公開は boss の判断と別途の手続きが必要です。
+
+Homebrew など標準外の場所に .NET を導入していて `kk` が runtime を検出できない場合は、`dotnet --info` で実際の導入先を確認し、`dotnet` 実体と `shared/` のあるディレクトリを `DOTNET_ROOT` に設定します。Homebrew の例は `export DOTNET_ROOT="$(brew --prefix dotnet)/libexec"` です。
+
+## 最小の使い方
+
+1. **初期化**: [空環境の Actor 登録](distribution/skill-pack-v1/README.md) と [プロジェクト初期化の全手順・plan.json](distribution/skill-pack-v1/skills/meowverse-initialize/references/start.md) に従います。`project init --plan` は提示までで、各段の boss 判断と `project approve` → `project init --resume` が必要です。完了後は `<project-root>/<datastore>/project.db` を使います。installation DB と混同しないでください。
+2. **チケット**: 対象 DB の Active Actor、実在する指示書、登録・probe 済み worker を用意して登録します。Actor の登録には boss の `actor register`、worker のプローブには `probe <actor>`（`actor probe` と同じ）を使います。初期化はプロジェクト DB に boss のみ引き継ぐため、auditor・operator・worker はプロジェクト側にも登録が必要です。CLI/API worker は登録時に Disabled となり、認証成功の probe で Active になります。
+3. **実行と監査**: operator が ready、worker が spawn、証拠を添えて report、担当が review、auditor が最終判定、boss が accept します。以下は配置済みプロジェクト用の例です。ID・パス・モデル・セッションは実値に置き換え、各段の成功を確認して進みます。
+
+```sh
+export MEOWVERSE_DB=/absolute/path/to/project/datastore/project.db
+export MEOWVERSE_WORKSPACE=/absolute/path/to/project
+export MEOWVERSE_MEW_MEW="$MEOWVERSE_WORKSPACE/MewMew"
+kk --actor operator --json register --title '変更の目的' --instruction Instructions/task.md --assignee worker
+# 返った id を以下の KKT-0001 の代わりに使う
+kk --actor operator ready KKT-0001
+kk --actor worker spawn KKT-0001 --model actual-probed-model --prompt '承認された指示全文'
+# 作業・証拠・レポートの作成後
+kk --actor worker report KKT-0001 --file /absolute/path/to/report.md --claims /absolute/path/to/claims.json
+kk --actor operator review KKT-0001 --model actual-review-model --session actual-review-session --reason '実際の検証根拠'
+```
+
+`Instructions/task.md` は MewMew 相対の指示書参照です。最終監査は [スキルパックの JSON アダプター](distribution/skill-pack-v1/README.md) の `submit_verdict` を auditor で呼び出します（`decision=accept`、実際の根拠・model・session を指定）。登録成功後も状態は `in_review` です。人間 boss が結果を確認して実行します。
+
+```sh
+kk --actor boss accept KKT-0001 --reason '監査結果と成果物を確認した受理理由'
+kk --actor operator --json show KKT-0001
+kk --actor operator --json doctor
+```
+
+空の claims は証拠照合済みという意味ではありません。worker の登録・adapter の前提、差し戻し、手動操作、handoff は [運用手順](docs/operations.md) を参照してください。
+
+## コマンド一覧
+
+現 CLI（2026-11-15、DOCS-RECONCILE）の一覧です。`kk <command> --help` で引数を確認します。全般に `--db` / `--actor` / `--workspace` / `--mew-mew` / `--json` を併用できます。登録と通常運用の DB、installation registry の `--registry-db` を区別してください。
+
+| 用途 | コマンド／サブコマンド |
+|---|---|
+| チケット | `register`, `register-batch`, `relation add`, `relation remove`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
+| 担当者 | `actor register`, `actor list`, `actor probe`, `probe <actor>` |
+| 指示パッケージ | `prompt <ticket>` |
+| 実行・監査 | `spawn`, `resume`, `interrupt`, `report`, `review`, `verdict`, `accept` |
+| 実行復旧 | `execution show`, `execution reconcile`, `execution resolve`, `execution resolve-legacy` |
+| アーカイブ | `archive <ticket> --action <token> --files <paths...>`, `archive preserve`, `archive restore` |
+| 文書版 | `document capture`, `document versions`, `document restore` |
+| 文脈・交代 | `context`, `context gc`, `handoff`, `handoff-confirm`, `handoff-status` |
+| 信頼アンカー・診断 | `anchor init`, `anchor checkpoint`, `doctor` |
+| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project switch` |
+| 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone note <id> <note>`, `milestone assign`, `milestone tickets` |
+| 節目 | `wizard list`, `wizard show`, `wizard complete`, `wizard prepare-delivery`, `wizard template`, `wizard set-template` |
+| 委任・補償 | `delegation grant`, `delegation list`, `delegation revoke`, `rollback` |
+| VCS | `vcs branch`, `vcs list`, `vcs approve`, `vcs push`, `vcs create`, `vcs status`, `vcs merge` |
+| 情報 | `version`, `--help` |
+
+復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe <actor>` は `actor probe` と同じ boss 専用のプローブ・登録簿更新を行います。`prompt <ticket>` は Active Actor が指示書・requires_info 成果物・関連文脈を単一コードブロックで取得し、`--json` では同じ本文を `text` に返します。両コマンドはチケットの状態・イベントを変更しません。
+
+## ドキュメントと開発
+
+- [ドキュメント索引](docs/README.md): 設計 MV1〜MV9 と運用資料
+- [運用手順](docs/operations.md): 監査、引き継ぎ、委任、ロールバック、Doctor
+- [スキルパック v1](distribution/skill-pack-v1/README.md): 導入用 JSON アダプターと役割別の開始手順
+- [ミラー開設・初回リリース](docs/releasing.md): boss 認証後に実施する手動作業
+
+GitLab（poppo-farm/MeOwVERsE、private）が正本、GitHub は public の一方向ミラーとする方針です。既定ブランチ戦略は `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。設計 MV1〜MV9 はフィックス済み、実装は DM1〜DM6 を進行中です。ライセンスは [MIT](LICENSE)。

@@ -1,6 +1,6 @@
 # MeOwVERsE プロトコル設計書（MV5 成果物）
 
-版: v1.0（2026-11-09）
+版: v1.1（2026-11-20、ERROR-DTO: CLI JSON エラー形式の破壊的変更と統一 DTO の実装）
 完了条件: 実装者が本書だけを見て fake adapter と実 adapter を同じ契約で書けること。「調査時点で分かった事実」と「実行時プローブで確定させる事項」を分離して記す。
 
 ## 1. 全体原則
@@ -8,6 +8,35 @@
 - 全ての操作は実行者（ActorId）を伴う。実行者を伴わない呼び出しは受け付けない（NFR-05）。
 - エラーは構造化して返す: `{ code, kind, message, details }`。kind は adapter エラー分類（§4.4）と共通の語彙を使う。
 - プロトコルの変更は追加のみ（既存の項目名・意味を変えない）。破壊的変更は版数を上げ、移行手順を伴う。
+
+### 1.1 統一エラー DTO（ERROR-DTO、実装済み）
+
+`KittenKitten.Common.Domain.AdapterError` を CLI / MCP / worker adapter 共通の唯一の DTO とする。
+既存 adapter 契約を再利用し、JSON は常に `{code, kind, message, details}` の4項目。
+`kind` は §4.4 の7分類を維持する。`details` は既存の構造化文脈または証拠文字列を保持し、文脈がなければ `null`。
+`ErrorMapper.FromException` が全口共通の決定的な変換を行う。
+
+| 例外／入力 | code | kind | message / details |
+|---|---|---|---|
+| `FrameworkErrorException`（既存 adapter エラーの伝達） | 元の code | 元の kind | 元の DTO をそのまま保持 |
+| `UnauthorizedAccessException` | `auth_required` | `auth` | 元のメッセージ / null |
+| `ArgumentException`（派生型含む）、`ValidationException`、`InvalidDataException`、`JsonException`、`FormatException`、`OverflowException` | `cli_failed` | `unknown` | 元のメッセージ / null |
+| `KeyNotFoundException`、`FileNotFoundException`、`DirectoryNotFoundException` | `cli_failed` | `unknown` | 元のメッセージ / null |
+| `InvalidOperationException`（`HandoffNotReadyException` 含む） | `invalid_status` | `unknown` | 元のドメインメッセージ / null |
+| その他（キャンセル・I/O・DB 等）、予期しない内部例外を包む例外 | `cli_failed` | `unknown` | `An unexpected error occurred.` / null |
+
+既存 `auth_required` / `invalid_status` と adapter の `cli_failed` / `api_failed` 等の code を再利用する。
+汎用の validation / not-found / unexpected に対応する専用 code は既存語彙にないため、
+これらは既存の汎用 CLI／プロトコル失敗 `cli_failed` / `unknown` に揃える。
+この legacy code は MCP でも同じ意味で使用する。カテゴリを区別する新しい code や kind は追加しない。
+予期しない内部例外を包む場合は、外側のメッセージにも内部情報が含まれ得るため固定文へ置き換える。
+
+CLI の失敗時 `--json` 出力は DTO 自体（外側の `error` キーなし）。通常出力のエラーは stderr、終了コードは従来どおり。
+予期しないエラーの内部情報は通常出力でも公開しない。
+MCP のツール失敗は既存の `McpException` 経路に DTO の JSON を渡し、`isError: true` の text content として返す。
+ツール引数の必須項目・型・UUID 検査も DTO を返す。未知のツール名など JSON-RPC のプロトコルエラーは従来の扱いを維持する。
+CLI と MCP は同一の例外に同一の code / kind を返す。handoff gate の拒否文言は保持する。
+移行手順は [operations.md](operations.md) の CLI JSON エラー形式を参照。
 
 ## 2. サービス層 API（操作カタログ）
 操作はドメイン毎に grouped する。各操作は「入力 → 出力」の JSON 契約を持つ（型の詳細は MV7 の機能定義でコマンド単位に確定する）。
@@ -169,6 +198,9 @@ ProbeResult は JSON で表し、そのまま actors のスナップショット
 - **デバッグサービス（メッセージ監視）**: ゲートウェイと Global の中継点を通過する境界メッセージを、常駐のデバッグサービス（純粋 C# クラスのサービス）がロガーで記録する。記録点が中継点に集約されるため、ヒストリと突き合わせて後から時系列で分析でき、「どのような開発を進めようとしたか」まで辿れる。グループ内の事実はイベント表に永続化されるため、分析可能性はそちらでも担保される。
 - **バッファリング（蓄積中継）**: ゲートウェイは、宛先が利用可能になるまでメッセージを蓄積し、利用可能になった時点でシリアル順を保って配送できる。蓄積のキー は宛先 (group, role)、上限と保持期限は設定値とし、溢れた場合は doctor の検出対象とする。
 - **分散配置**: モジュール（グループ／責任）は実行マシンが異なる場合がある（例: 親はホストマシン、子はコンテナで IP が異なる）。その場合に高度化が要るのは OtherGroup の脚の伝送結合（プロセス間／マシン間）であり、グループ Core のゲートウェイが橋渡しを担う。メッセージの契約・方向モデル・経路規則は配置に依らず同一とし、伝送の詳細は後の設計事項とする。
+- **実装済み（DEBUG-SERVICE、2026-11-20）**: `ResponsibilityGateway.Dispatch` と `GlobalMessageRelay.Forward` のローカル中継点で、グループ境界メッセージだけを常駐 singleton `BoundaryDebugService` がロガーと件数・保持期限付きメモリに記録する。時刻、方向、送受信 (group, role)、中継点・次ホップ、種別、serial/correlation/元時刻/history件数、MessagePack のサイズと SHA-256 を保持し、本文・抜粋は残さない。`Read` で時系列照会でき、書込・読取・状態参照時に期限を適用する。記録失敗は配送に伝播せず累積計数する。
+- **バッファ保持期限・doctor 実装済み**: 宛先 (group, role) ごとの保留を、受信・Flush・状態参照時に蓄積時刻から期限判定する。期限切れは除去・計数し、配送は serial 順（同値は蓄積順）を保つ。容量超過と期限切れを `IDoctorHook` 経由で集計し、doctor の `gateway-buffer-drops` finding に件数を出す。記録ストアの件数/期限による eviction と記録失敗も `boundary-trace-drops` finding に出す。設定と既定値は `operations.md` を参照。タイマー／追加スレッドは使用しない。
+- **OtherGroup 伝送の延期（2026-11-20 委任に基づく監査判断）**: 現在のどのデプロイにも第二マシンは存在せず、§7 の「必要性が確定」の前提は未成立である。`GlobalMessageRelay` は同一プロセス内の delegate 中継のみで、ネットワーク／プロセス間伝送は実装しない。分散伝送の詳細は引き続き後の設計事項とする。
 - **ブロードキャストのレベル（メモ。詳細設計は必要になった時点で）**: ブロードキャストには文脈のレベルがある — Level1 クラス内、Level2 同一ドメイン責任内、Level3 グループ内、Level4 全グループ。ただしブロードキャスト自体は邪道寄りの手段であり、宛先を絞れる場合は使わない。現状の位置づけ: MessagePipe の Pub は送信側において元来ブロードキャストであり、受信側がエンベロープでフィルタリングして選別しているため、レベルは「フィルタの適用範囲」として暗黙に実現されている。境界側（Level3/Level4）で明示的な展開が必要になった場合は、§6.1 中継規則5（ゲートウェイが展開し、ヒストリに残す）の詳細化として設計する。今は頭の片隅に置く。
 
 ## 7. シリアライズ方針
@@ -178,3 +210,22 @@ ProbeResult は JSON で表し、そのまま actors のスナップショット
 
 ---
 次工程: MV6 では Nyajesty の機能を本書の API とメッセージに割り当て、MV7 では KittenKitten のコマンドを同様に確定する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: 実行契約と公開操作の照合
+
+理由: §4.1 の「実在検証失敗時に DB を一切変更しない」は起動前 durable intent と両立しない。SUPERVISOR-RECOVERY の監査者による契約改訂（2026-11-15、boss は覆せる）を適用し、**tickets / baseline / 外部セッション本体 / 試行 / 既存 events / actors / 既存 meta の業務データは不変、execution 制御台帳には予約・拒否・放棄・不確定の履歴が追記され得る**と訂正する。CLI の文脈ファイル生成まで不変とする契約ではない。ID 未確定なら本体・試行・in_progress は作らず、baseline 準備値は intent に残す。project lock、uncertain の停止規則、手動解決は [MV4](MeOwVERsE_MV4_データ設計.md) の SUPERVISOR-RECOVERY 追記を正とする。
+
+§4.1 の SpawnResult は ID 捕捉と Completion を分離し、Supervisor の cleanup / interrupt は試行が所有する正確な Run の `InterruptOwnedRun` を使う（SESSION-IDENTITY / SUPERVISOR-RECOVERY）。本体 raw ID は全履歴一意、resume は記録済みの同 ticket・owner・CLI の本体に試行を追加する。失敗を新規 spawn に置き換えない。
+
+§2 のカタログを実装済みの操作で補足する（CLI 名は [運用手順](operations.md)）。Archive は build に加え preserve / restore、Document は capture / versions / restore（ARCHIVE-REBUILD / A-DOCS）、Execution は show / reconcile / resolve / resolve-legacy（SUPERVISOR-RECOVERY）、Context は明示 gc（CONTEXT-GC）、Anchor は init / checkpoint（TRUST-ANCHOR 第1段）を持つ。doctor は診断専用でこれらの修復・採取・GC を実行しない。
+
+§3／§5 の MCP 実装名は KKT-0602 の allowlist どおり `pull_context / list_proposals / propose_instruction / submit_top_verdict / append_note`。概念上の submit_verdict は MCP では submit_top_verdict として公開し、JSON アダプターの submit_verdict と混同しない。接続 Actor と引数 Actor の一致、Active + top-level を検証する。pull_context は従属文脈を再生成するため ReadOnly=false。boss の受理・承認・worker 操作は公開しない。最終監査 accept は in_review を維持する（KKT-0205 / KKT-0208）。
+
+§4.2 の API 行の内部 ID は設計契約であり、KKT-0304 の現物はインターフェイスと unsupported スタブである。HTTP transport・会話ストアは未実装なので、API worker の起動・継続を既実装として読まない（`OpenAiCompatibleWorkerAdapter` が api_adapter_not_supported を返すための注記）。
+
+---
+
+## 追記（2026-11-20、DOCS-RECONCILE 分類C 判断 C1）: Muse adapter
+
+§4.2 の Muse adapter（MV9 U4）は、boss の 2026-11-18 決定どおり見送りを確定する。再評価条件は「公開ヘッドレス API の出現」のみとし、それまでは実行 actor の対象外（Claude Code／Gemini CLI の除外と同じ扱い）。本判断は 2026-11-20 の全件実装委任に基づく監査者の確定記録であり、新規実装は行わない。

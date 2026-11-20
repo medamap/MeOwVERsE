@@ -62,7 +62,7 @@ RQ-B02（boss はコマンドを叩かない）のとおり、boss 権限操作�
 ### 1.6 検査
 | コマンド | 機能 | 状態遷移・備考 |
 |---|---|---|
-| `kk doctor` | 三者整合（DB・ファイル・MewMew)、判定チェーン検証、docs 孤児検出、CLI バージョン警告、滞留一覧、未確認手動操作、節目通過の未提示検出、固有名称の混入チェック（プロジェクト側の検査として） | 読取り |
+| `kk doctor` | 三者整合（DB・ファイル・MewMew)、判定チェーン検証、docs 孤児検出、CLI バージョン警告、滞留一覧、未確認手動操作、boss 提示が必要な節目（ProjectStart / MilestoneStart / MilestoneEnd）通過の未提示検出、固有名称の混入チェック（プロジェクト側の検査として）。TicketStart / TicketComplete / BeforeMerge / BeforeDelivery は記録のみで未提示検出の対象外。全種類の検出・一覧・任意提示は維持する（[運用手順](operations.md)） | 読取り |
 
 ## 2. 状態遷移とコマンドの対応表
 | 遷移 | 起こすコマンド |
@@ -118,3 +118,20 @@ RQ-B02（boss はコマンドを叩かない）のとおり、boss 権限操作�
 
 ---
 次工程: MV8 で本書までの全要件に対するテスト仕様を設計する。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: CLI の現行動作の訂正
+
+理由: §1.4／§2 の verdict による accepted と、FR-J04 の boss 最終受理を区別する。KKT-0205 / KKT-0208 の確定実装では `verdict --result accept` は最終監査意見を追記して in_review を維持し、reject / fail のみ rejected / failed へ遷移する。§2 の `in_review → accepted` を起こすコマンドは `accept` と訂正する。有効な包括委任による受理も最終監査 accept と範囲・期限の検証を要し、委任 ID を記録する（KKT-0504）。
+
+§1.3 の spawn は起動前に intent を予約して baseline を準備し、ID 捕捉後の受理 transaction で baseline・本体・試行・状態・event を確定する（SUPERVISOR-RECOVERY）。§3 の supervisor はプロジェクト単位の singleton で、foreground CLI が worker 完了まで所有する実装である。再起動後に自動で worker を起動・再接続する常駐 daemon を意味しない。`supervisor_busy / recovery_required` と手動復旧の契約は [MV4](MeOwVERsE_MV4_データ設計.md) を参照する。
+
+追加済み CLI は `force-grant`、`transition`、`handoff-confirm / handoff-status`（KKT-0207 / KKT-0402）、`project`（KKT-0503）、`delegation / rollback`（KKT-0504）、`archive preserve / restore`（ARCHIVE-REBUILD）、`document capture / versions / restore`（A-DOCS）、`anchor init / checkpoint`（TRUST-ANCHOR）、`execution show / reconcile / resolve / resolve-legacy`（SUPERVISOR-RECOVERY）、`context gc`（CONTEXT-GC）。全サブコマンドの索引は [README](../README.md#コマンド一覧)、引数と保護規則は [運用手順](operations.md) に置く。
+
+未実装を既実装と誤読しないための注記: §1.3 の `kk probe <actor>` と §1.5 の `kk prompt <ticket>` は現 CLI に登録済み。前者は `actor probe` と同じ ProbeActor・登録簿更新経路、後者は InstructionProposalService の共通プロンプト生成経路を使用する。§1.5 の自動 archive は `report / review / verdict / accept` の成功コミット後に配線済み（AUTO-ARCHIVE）。既存の report / verdict UUID に由来する action token ごとに、処理した報告本文と生成レコード JSON を同じ ZipDeKure 経路で保全する。失敗しても確定した操作は取り消さず、成功出力の独立した `archive_warning` フィールドで通知する。`archive <ticket> --action <action_token> --files ...` がリトライ経路で、同じ token の既存 archive は再利用する。正確なファイル集合と操作手順は [運用手順](operations.md#アーカイブと文書の保全・復元) を参照する。他のアクションへの自動配線、指示・差分・任意の証拠の網羅的収集は FR-M01 の残範囲であり、この4コマンドの実装をもって全体達成とはしない。
+
+---
+
+## 追記（2026-11-20、DOCS-RECONCILE 分類C 判断 C3）: 「登録」「正式指示発行」と受理グラント
+
+§1.4.1 および MV2 RQ-B01／MV3 FR-R03 の意味を現行モデルで確定する: 「登録」＝登録済み actor の存在検査、「正式指示発行」＝boss 承認済み提案のみが発行できる、受理（accept）＝boss 本人または範囲つき包括委任による。単発受理グラントは新設しない — 範囲つき受理は既存の委任機構が既に担っており、二重の仕組みは監査の追跡性を下げる。force 用グラントは force 操作専用のまま。本判断は 2026-11-20 の全件実装委任に基づく監査者の確定記録である。

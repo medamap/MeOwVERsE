@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>kk</ToolCommandName>
+    <PackageId>MeOwVERsE.Cli</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>MeOwVERsE contributors</Authors>
+    <Description>MeOwVERsE kk CLI for local AI agent ticket workflows.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)../../artifacts/nuget</PackageOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ConsoleAppFramework" />
+    <ProjectReference Include="../KittenKitten/Vcs/MeOwVERsE.KittenKitten.Vcs.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
+    <ProjectReference Include="../KittenKitten/AgentDispatch/MeOwVERsE.KittenKitten.AgentDispatch.csproj" />
+    <ProjectReference Include="../KittenKitten/Verification/MeOwVERsE.KittenKitten.Verification.csproj" />
+    <ProjectReference Include="../KittenKitten/Judgment/MeOwVERsE.KittenKitten.Judgment.csproj" />
+    <ProjectReference Include="../KittenKitten/Archive/MeOwVERsE.KittenKitten.Archive.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../tools/fake-cli/fake-cli.sh" Link="fake-cli/fake-cli.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Common/MeOwVERsE.Nyajesty.Common.csproj" />
+  </ItemGroup>
+</Project>

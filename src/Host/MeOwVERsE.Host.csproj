@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Common/MeOwVERsE.Common.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Consultation/MeOwVERsE.Nyajesty.Consultation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Nyajesty/Board/MeOwVERsE.Nyajesty.Board.csproj" />
+  </ItemGroup>
+</Project>

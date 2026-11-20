@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><AssemblyName>MeOwVERsE.Tests.ExecutionFixture</AssemblyName></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/KittenKitten/AgentDispatch/MeOwVERsE.KittenKitten.AgentDispatch.csproj" />
+    <ProjectReference Include="../../src/KittenKitten/Registry/MeOwVERsE.KittenKitten.Registry.csproj" />
+  </ItemGroup>
+</Project>

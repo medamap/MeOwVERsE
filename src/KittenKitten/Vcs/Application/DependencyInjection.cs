@@ -1,0 +1,28 @@
+using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Vcs.Domain;
+using MeOwVERsE.KittenKitten.Vcs.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace MeOwVERsE.KittenKitten.Vcs.Application;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddVcs(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton(new VcsCliOptions());
+        services.TryAddSingleton<IVcsAdapter, CliVcsAdapter>();
+        services.TryAddSingleton<IProjectVcsAdapter, CliVcsAdapter>();
+        services.TryAddSingleton<VcsService>();
+        return services;
+    }
+    public static IServiceCollection AddVcsSqlite(this IServiceCollection services, string connectionString, VcsCliOptions? options = null)
+    {
+        services.AddTicketingSqlite(connectionString).AddVcs();
+        if (options is not null) services.Replace(ServiceDescriptor.Singleton(options));
+        services.TryAddSingleton<IVcsStore, SqliteVcsStore>();
+        return services;
+    }
+}

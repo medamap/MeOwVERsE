@@ -89,3 +89,19 @@ fake adapter は、実 CLI の振る舞い（正常終了、認証失敗、上�
 
 ---
 次工程: MV9 で実装チケットへの分解とブートストラップ手順を確定し、設計フェーズを閉じる。
+
+
+## 追記（2026-11-15、DOCS-RECONCILE）: 回帰契約と実装テストの対応
+
+理由: T-REG01 の「化けた ID の resume は DB を変更せず失敗」は SUPERVISOR-RECOVERY の契約改訂に合わせ、**業務データ不変、execution 制御履歴は追記可能**と読み替える。baseline は起動受理時に確定し、ID 捕捉失敗時は tickets.baseline_json=NULL のまま intent に準備値を保持する。根拠は MV4 の同チケット追記と `ExecutionSupervisorTests.InvalidResumePreservesBusinessDataAndAppendsControlHistory` / `FailedCaptureLeavesReadyWithoutSession`。旧契約へ戻すためのテスト緩和は行わない。
+
+| 既存要件／仕様 | 追加済みの回帰検証 | 根拠チケット |
+|---|---|---|
+| FR-T07 / FR-S02、T-DOM01 / T-E2E02 | rejected → in_progress は記録済み session 参照必須、同一本体への resume で試行追加 | KKT-0208 / SESSION-IDENTITY |
+| FR-S01〜03 | ID 再利用・所有者衝突拒否、旧行・署名の移行保持、起動前停止・競合・uncertain の遮断と明示解決 | SESSION-IDENTITY / SUPERVISOR-RECOVERY |
+| FR-R01〜03 | system seed、衝突 rollback、担当・判定・boss 等からの排除、read-only 診断 | SYSTEM-ACTOR / SystemActorTests |
+| FR-M02、T-REG07 / 09 | 整合 WAL backup 単独から原 ZIP bytes の回復、BLOB 改変拒否、文書版の採取・指定版復元 | ARCHIVE-REBUILD / A-DOCS / ArchiveRebuildTests / DocumentVersionTests |
+| FR-J01〜02 / FR-D01 | DB 履歴の確定 prefix とローカル anchor の照合、末尾削除・協調改変・部分行の検出 | TRUST-ANCHOR / TrustAnchorTests |
+| FR-C03 | current・最新世代・更新猶予の保護、dry-run 不変、公開と GC の排他、未知項目・symlink 拒否、trash 回収 | CONTEXT-GC / ContextGcTests |
+
+自動テストの通過だけで §5 の監査者／boss 判定や §6 の実運用受け入れ完了を宣言しない。
