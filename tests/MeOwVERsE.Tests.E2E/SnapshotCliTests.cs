@@ -111,6 +111,7 @@ public sealed class SnapshotCliTests : IDisposable
             Assert.Equal(state == "accepted", ticket.GetProperty("is_completed").GetBoolean());
             Assert.Equal(state == "failed", ticket.GetProperty("is_failed").GetBoolean());
             Assert.Equal(state == "cancelled", ticket.GetProperty("is_cancelled").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, ticket.GetProperty("cancel_reason").ValueKind);
             Assert.Equal("boss", ticket.GetProperty("assignee").GetString()); Assert.Equal("implement", ticket.GetProperty("kind").GetString());
             Assert.True(ticket.GetProperty("updated_at").GetDateTimeOffset() >= ticket.GetProperty("created_at").GetDateTimeOffset());
         }
@@ -128,6 +129,48 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal(snapshot.GetProperty("watermark").GetProperty("max_event_sequence").GetInt64(), recent[0].GetProperty("sequence").GetInt64());
         Assert.True(snapshot.GetProperty("doctor").GetProperty("errors").GetInt32() > 0); Assert.True(snapshot.GetProperty("doctor").GetProperty("warnings").GetInt32() > 0);
         Assert.True(snapshot.GetProperty("doctor").GetProperty("checked_at").TryGetDateTimeOffset(out _));
+    }
+
+    [Theory]
+    [InlineData("R")]
+    [InlineData("  登録ミス\nReplaced by SBX-0002.  ")]
+    public void CancellationReasonComesFromCancelCommandAndPreservesRecordedText(string reason)
+    {
+        var ticket = Register("Registration mistake");
+        ActivatorUtilities.CreateInstance<TicketCommandService>(provider).Cancel(ticket.Id, new("boss"), reason);
+        // The cancellation must remain available beyond the recent-events window.
+        for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
+        var bytes = File.ReadAllBytes(Db); var mtime = File.GetLastWriteTimeUtc(Db);
+        Call();
+        Assert.Equal(reason, Assert.Single(Read().GetProperty("tickets").EnumerateArray()).GetProperty("cancel_reason").GetString());
+        Assert.Equal(bytes, File.ReadAllBytes(Db)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Db));
+        var snapshotBytes = File.ReadAllBytes(Out);
+        Assert.Equal("unchanged", Call().GetProperty("result").GetString());
+        Assert.Equal(snapshotBytes, File.ReadAllBytes(Out));
+    }
+
+    [Theory]
+    [InlineData(TicketEventKind.StatusChanged, "R", TicketStatus.Cancelled)]
+    [InlineData(TicketEventKind.StatusChanged, null, TicketStatus.Cancelled)]
+    [InlineData(TicketEventKind.ForceApplied, "Forced cancellation", TicketStatus.Cancelled)]
+    [InlineData(TicketEventKind.StatusChanged, "R", TicketStatus.Ready)]
+    public void CancellationReasonUsesLatestCancellationOnlyForCancelledTickets(TicketEventKind kind, string? reason, TicketStatus status)
+    {
+        var ticket = Register("Cancellation history");
+        var events = provider.GetRequiredService<ITicketEventStore>();
+        events.Append(new(Guid.NewGuid(), at.AddDays(1), new("boss"), ticket.Id, TicketEventKind.StatusChanged,
+            TicketStatus.New, TicketStatus.Cancelled, "Older reason"));
+        // Recorded order, rather than occurred_at, determines the latest event.
+        events.Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id, kind,
+            TicketStatus.Ready, TicketStatus.Cancelled, reason));
+        events.Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id, TicketEventKind.StatusChanged,
+            TicketStatus.New, TicketStatus.Ready, "Unrelated transition"));
+        events.Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id, TicketEventKind.MemoryAppended,
+            To: TicketStatus.Cancelled, Reason: "Not a state change"));
+        Sql($"UPDATE tickets SET status='{status.ToWireName()}' WHERE ticket_id='{ticket.Id}'");
+        Call();
+        Assert.Equal(status == TicketStatus.Cancelled ? reason : null,
+            Assert.Single(Read().GetProperty("tickets").EnumerateArray()).GetProperty("cancel_reason").GetString());
     }
 
     [Fact]
@@ -224,8 +267,10 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(Db)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Db));
     }
 
-    [Fact]
-    public void GenuineV19SchemaExportsNullProgressNotesWithoutChangingDatabase()
+    [Theory]
+    [InlineData("R")]
+    [InlineData(null)]
+    public void GenuineV19SchemaExportsNullProgressNotesWithoutChangingDatabase(string? reason)
     {
         var historicalDirectory = Path.Combine(root, "historical-datastore"); Directory.CreateDirectory(historicalDirectory);
         var historicalDb = Path.Combine(historicalDirectory, "project.db");
@@ -245,6 +290,15 @@ public sealed class SnapshotCliTests : IDisposable
                     ('OLD-0003','Cancelled work','implement','cancelled','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1'),
                     ('OLD-0004','Open work','implement','ready','2026-11-20T00:00:00Z','2026-11-20T00:00:00Z','DM1');
                 """;
+            command.ExecuteNonQuery();
+            command.CommandText = """
+                INSERT INTO events(event_id,occurred_at,actor_id,ticket_id,event_kind,payload_json,is_manual,is_force)
+                VALUES('76bda1a7-0d15-44c9-9f86-03357e36c84e','2026-11-20T00:00:00Z','boss','OLD-0003','status_changed',$payload,1,0)
+                """;
+            // A historical event may omit Reason entirely.
+            command.Parameters.AddWithValue("$payload", reason is null
+                ? JsonSerializer.Serialize(new { From = TicketStatus.New, To = TicketStatus.Cancelled })
+                : JsonSerializer.Serialize(new { From = TicketStatus.New, To = TicketStatus.Cancelled, Reason = reason }));
             command.ExecuteNonQuery();
             command.CommandText = "PRAGMA table_info(dev_milestones)";
             using var reader = command.ExecuteReader(); var columns = new List<string>();
@@ -271,6 +325,9 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal(4, counts.GetProperty("total").GetInt32()); Assert.Equal(1, counts.GetProperty("completed").GetInt32());
         Assert.Equal(1, counts.GetProperty("cancelled").GetInt32()); Assert.Equal(1, counts.GetProperty("failed").GetInt32());
         Assert.Equal(4, snapshot.GetProperty("tickets").GetArrayLength());
+        foreach (var ticket in snapshot.GetProperty("tickets").EnumerateArray())
+            Assert.Equal(ticket.GetProperty("status").GetString() == "cancelled" ? reason : null,
+                ticket.GetProperty("cancel_reason").GetString());
         Assert.Equal(JsonValueKind.Object, snapshot.GetProperty("doctor").ValueKind);
         Assert.Equal(bytes, File.ReadAllBytes(historicalDb)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(historicalDb));
     }
