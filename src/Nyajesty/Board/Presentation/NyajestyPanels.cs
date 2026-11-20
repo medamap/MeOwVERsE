@@ -27,6 +27,7 @@ public static partial class NyajestyWeb
                     return PanelPage(panel, context, api, board, result);
                 }
                 catch (AntiforgeryValidationException) { return Results.BadRequest("Invalid form token."); }
+                catch (PanelOperationException ex) { return Results.Content(ex.ErrorJson, "application/json", statusCode: 400); }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or UnauthorizedAccessException or IOException or KeyNotFoundException or FormatException)
                 { return Results.BadRequest(ex.Message); }
             });
@@ -43,6 +44,7 @@ public static partial class NyajestyWeb
         if (panel == "consultation")
         {
             html.Append(Form("regenerate")).Append("<button>文脈を再生成</button></form>");
+            html.Append(Form("run_style3")).Append(Actor()).Append("<label>チケット <input name=ticket required></label><button>CLI トップに相談（スタイル3）</button></form>");
             html.Append(Form("prompt")).Append(Actor()).Append("<label>登録・承認済み proposal ID <input name=proposal required></label><button>指示パッケージを生成</button></form>");
             html.Append(Form("append_note")).Append(Actor()).Append("<label>申し送り <textarea name=body required></textarea></label><label>重要度 <select name=importance><option>Normal</option><option>Low</option><option>High</option><option>Critical</option></select></label><button>append_note</button></form>");
         }

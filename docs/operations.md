@@ -147,6 +147,48 @@ Doctor は文脈・DB・参照ファイルの整合、孤児、CLI probe、滞�
 
 節目の提示方針は、boss への提示が必要な `ProjectStart`・`MilestoneStart`・`MilestoneEnd` と、記録のみの `TicketStart`・`TicketComplete`・`BeforeMerge`・`BeforeDelivery` に分かれる。後者は元のイベント自体が記録となり、受入やマージ承認などの既存ゲートは引き続き適用される。Doctor の `juncture-unpresented` は、前者が通過済みかつ `WizardPresented` 未記録の場合だけを指摘する。記録のみの節目は提示の有無にかかわらずこの指摘を出さない。全種類の節目の検出・一覧・任意の提示は従来どおり利用できる。
 
+## 相談パネルの CLI トップ実行（スタイル3）
+
+`/consultation` の「CLI トップに相談（スタイル3）」で、Active な非 system・`top-level` タグ付き Actor とチケットを指定する。
+POST は既存の antiforgery 検証を通り、`INyajestyPanelApi.ExecuteAsync("consultation", fields)` の
+`action=run_style3`、`actor`、`ticket` に到達する。指示書が必要で、`kk prompt <ticket>` と同じ
+`InstructionProposalService.GeneratePromptAsync(actor, ticket)` が requires_info 成果物と全6文脈を組み立て、パッケージ全文を UTF-8 stdin に渡す。
+
+コマンドは他の Host 設定と同じ `WebApplicationBuilder.Configuration` に置く。
+`Style3Top:Executable`、配列 `Style3Top:Arguments`、`Style3Top:TimeoutSeconds`（既定120秒）、
+`Style3Top:MaxOutputBytes`（既定1,048,576バイト、stdout と stderr の合計）を起動時に読み、固定する。
+Host の content root は実行ファイルのディレクトリなので、appsettings.json を使う場合はそこに配置する。
+環境変数や起動引数でも設定できる。operator が用意した相談用ラッパーの例:
+
+```sh
+export Style3Top__Executable=/absolute/path/to/consultant-wrapper
+export Style3Top__Arguments__0=--consult
+export Style3Top__TimeoutSeconds=120
+export Style3Top__MaxOutputBytes=1048576
+```
+
+起動引数の例は `--Style3Top:Executable=/absolute/path/to/consultant-wrapper --Style3Top:Arguments:0=--consult`。
+Executable は実行ファイルであり、シェルのコマンド文字列ではない。固定引数は `ProcessStartInfo.ArgumentList` で渡し、シェル展開を行わない。
+パネル要求から executable・引数・制限値を変更できない。設定変更には Host の再起動が必要。
+
+CLI は終了コード0で非空の stdout を返す。通常のテキスト（判定や申し送りも含む）は1件のノートになる。
+提案の場合は stdout 全体を `{"kind":"proposal","body":"指示の草案"}`、
+明示的なノートは `{"kind":"note","body":"申し送り"}` とする。`{` で始まる出力はこの JSON 形式として検証する。
+空本文、不正 JSON、その他の kind は拒否する。stderr は上限内で捕捉するが相談本文には混ぜない。
+提案はスタイル2と同じ `ConsultService.ProposeInstruction` で pending として保存し、boss の承認前に発行しない。
+ノートも `ConsultService.AppendNote` と同じ内部記録処理を共有する。判定テキストから signed verdict の登録やチケット状態変更を実行しない。
+
+来歴は、ノートでは既存 `source_ref` の `actor:...;ticket:...` に `;style3-host:{実行ファイルと固定引数のJSON}` を追加する。
+提案には専用の来歴カラムがないため、既存 draft の先頭に `# Style-3 host run` とコマンドの JSON を付ける。
+既存の提案一覧・MemoryItem 一覧に表示し、ノート一覧には source_ref も表示する。DB schema は変更しない。
+
+未設定（`style3_unconfigured`）、起動失敗（`style3_launch_failed`）、非0終了（`style3_exit_failed`）、
+時間切れ（`style3_timeout`）、出力超過（`style3_output_limit`）、不正応答（`style3_invalid_response`）では記録を作らない。
+制限値不正は `style3_configuration`、入出力失敗は `style3_io_failed`。CLI の終了と両出力の読了が成功した後にだけ1件記録する。
+時間切れ・出力超過・要求キャンセルでは実行中のプロセスツリーを停止し、パイプ処理を終了する。
+パネル API の失敗は既存 `ErrorMapper` による ERROR-DTO を `PanelOperationException.ErrorJson` で運び、HTTP は400と
+`{code, kind, message, details}` を返す。組み立て時の文脈再生成は失敗しても残り得るが、相談記録とチケット状態は変えない。
+
 ## ContextFiles 世代の明示 GC
 
 `kk context gc --actor <登録済みactor>` は旧世代だけを明示的に整理する。

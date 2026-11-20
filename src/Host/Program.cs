@@ -34,7 +34,8 @@ internal static class Program
             options.Configure(new ConfigurationBuilder().Build());
             options.ListenLocalhost(port);
         });
-        builder.Services.AddNyajestyBoard(connection, workspace, mewMew).AddNyajestyPanels(connection, workspace, mewMew);
+        builder.Services.AddNyajestyBoard(connection, workspace, mewMew).AddNyajestyPanels(connection, workspace, mewMew,
+            builder.Configuration.GetSection("Style3Top").Get<Style3TopOptions>());
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         builder.Services.AddAntiforgery();
         builder.Services.AddSingleton<CentralHub>();

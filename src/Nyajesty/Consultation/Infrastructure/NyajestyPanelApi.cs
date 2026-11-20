@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Doctor.Application;
 using MeOwVERsE.KittenKitten.Registry.Application;
 using MeOwVERsE.KittenKitten.Registry.Domain;
@@ -12,7 +13,8 @@ namespace MeOwVERsE.Nyajesty.Consultation.Infrastructure;
 public sealed record PanelPaths(string MewMew);
 
 public sealed class NyajestyPanelApi(ContextService context, IConsultStore store, HandoffService handoff,
-    DoctorService doctor, RegistryService registry, ITicketEventStore events, MemoryService memory, InstructionProposalService proposals, PanelPaths paths) : INyajestyPanelApi
+    DoctorService doctor, RegistryService registry, ITicketEventStore events, MemoryService memory, InstructionProposalService proposals, PanelPaths paths,
+    Style3HostService style3) : INyajestyPanelApi
 {
     private static string Json(object value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } });
     public PanelSnapshot Read(string panel)
@@ -24,7 +26,7 @@ public sealed class NyajestyPanelApi(ContextService context, IConsultStore store
             case "consultation":
                 sections.AddRange(context.GetContext().OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => new PanelSection(f.Key, f.Value)));
                 sections.Add(new("MemoryItem（重要度順）", string.Join("\n", memory.ListMemory()
-                    .Select(m => $"{m.Importance} / {m.Kind} / {m.CreatedAt:O} / {m.ItemId}\n{m.Body}"))));
+                    .Select(m => $"{m.Importance} / {m.Kind} / {m.CreatedAt:O} / {m.ItemId} / {m.SourceRef}\n{m.Body}"))));
                 sections.Add(new("相談の記録（スタイル3・閲覧）", Json(store.ListProposals())));
                 sections.Add(new("判定・指示・申し送りのイベント", Json(events.GetAll().Where(e => e.EventKind is
                     TicketEventKind.VerdictRegistered or TicketEventKind.InstructionProposed or TicketEventKind.InstructionRegistered or TicketEventKind.MemoryAppended))));
@@ -47,6 +49,15 @@ public sealed class NyajestyPanelApi(ContextService context, IConsultStore store
     {
         string Get(string key) => fields.TryGetValue(key, out var value) ? value : "";
         var action = Get("action");
+        if (panel == "consultation" && action == "run_style3")
+        {
+            try { return Json(await style3.RunAsync(new ActorId(Get("actor")), new TicketId(Get("ticket")), cancellationToken)); }
+            catch (Exception ex)
+            {
+                var error = ErrorMapper.FromException(ex);
+                throw new PanelOperationException(error.Message, JsonSerializer.Serialize(error));
+            }
+        }
         if (panel == "consultation" && action == "regenerate")
         { await context.RegenerateAsync(cancellationToken); return null; }
         var actor = new ActorId(Get("actor"));

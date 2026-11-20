@@ -65,12 +65,15 @@ public sealed class ConsultService(ContextService context, IConsultStore store, 
     }
 
     public MemoryItem AppendNote(ActorId actor, string body, MemoryImportance importance, TicketId? ticket = null)
+        => AppendNoteWithSource(actor, body, importance, ticket, "");
+
+    internal MemoryItem AppendNoteWithSource(ActorId actor, string body, MemoryImportance importance, TicketId? ticket, string provenance)
     {
         RequireTopLevel(actor); RequireTicket(ticket);
         ArgumentException.ThrowIfNullOrWhiteSpace(body);
         if (!Enum.IsDefined(importance)) throw new ArgumentOutOfRangeException(nameof(importance));
         var item = new MemoryItem(Guid.NewGuid().ToString("D"), importance, "note", body,
-            $"actor:{actor.Value}" + (ticket is { } id ? $";ticket:{id.Value}" : ""), clock.UtcNow);
+            $"actor:{actor.Value}" + (ticket is { } id ? $";ticket:{id.Value}" : "") + provenance, clock.UtcNow);
         store.AppendMemory(item, actor, ticket);
         return item;
     }
