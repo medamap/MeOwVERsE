@@ -34,6 +34,13 @@ internal static class Program
             options.Configure(new ConfigurationBuilder().Build());
             options.ListenLocalhost(port);
         });
+        var debugOptions = builder.Configuration.GetSection("BoundaryDebug").Get<MeOwVERsE.Global.Application.BoundaryDebugOptions>() ?? new();
+        var bufferOptions = builder.Configuration.GetSection("GatewayBuffer").Get<GatewayBufferOptions>() ?? new();
+        if (debugOptions.MaxRecords < 1 || debugOptions.Retention <= TimeSpan.Zero ||
+            bufferOptions.Capacity < 1 || bufferOptions.Retention <= TimeSpan.Zero)
+            throw new ArgumentException("BoundaryDebug and GatewayBuffer limits must be positive.");
+        builder.Services.AddSingleton(debugOptions);
+        builder.Services.AddSingleton(bufferOptions);
         builder.Services.AddNyajestyBoard(connection, workspace, mewMew).AddNyajestyPanels(connection, workspace, mewMew,
             builder.Configuration.GetSection("Style3Top").Get<Style3TopOptions>());
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();

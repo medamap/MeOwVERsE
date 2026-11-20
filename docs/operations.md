@@ -564,3 +564,65 @@ failures (including HTTP 5xx), never auth/quota/model errors or caller cancellat
 Default request timeout is 100 seconds; embedding code can configure it through
 the adapter constructor. No external API is contacted by the contract tests.
 The request/response shape follows the [official Chat Completions reference](https://developers.openai.com/api/reference/typescript/resources/chat/subresources/completions/methods/create).
+
+
+## Boundary message watch and pending gateway buffers
+
+`AddCore` / `AddTicketing` composes one resident pure-C# `BoundaryDebugService`,
+`GlobalMessageRelay`, `MessageWatchDoctorHook` (`IDoctorHook`) and
+`ResponsibilityGatewayFactory` per service provider. Create local gateways with
+that factory so they share the watcher and doctor counters. `AddGlobal` alone
+also registers the watcher and Global relay. No network transport is provided.
+The host reads these startup settings through its usual configuration sources
+(JSON, command arguments, environment variables); direct C# compositions may
+register `BoundaryDebugOptions` and `GatewayBufferOptions` before `AddCore`.
+
+| Configuration key | Environment key | Named default | Value |
+| --- | --- | --- | --- |
+| `BoundaryDebug:MaxRecords` | `BoundaryDebug__MaxRecords` | `BoundaryDebugOptions.DefaultMaxRecords` | 4096 records |
+| `BoundaryDebug:Retention` | `BoundaryDebug__Retention` | `BoundaryDebugOptions.DefaultRetention` | `01:00:00` (1 hour) |
+| `GatewayBuffer:Capacity` | `GatewayBuffer__Capacity` | `GatewayBufferOptions.DefaultCapacity` | 1024 pending messages per gateway |
+| `GatewayBuffer:Retention` | `GatewayBuffer__Retention` | `GatewayBufferOptions.DefaultRetention` | `00:05:00` (5 minutes from enqueue) |
+
+All limits must be positive. TimeSpan settings use `hh:mm:ss`. Settings are
+captured at startup/construction; restart the host to change them.
+
+Only dispatched group-boundary messages are recorded, at gateway/Global relay
+points. Group-local messages stay in their existing event history. Records
+include UTC timestamp, sequence, relay/next hop, source/destination `(group, role)`,
+direction, kind, envelope serial, original timestamp, correlation identity,
+history count, payload byte size and SHA-256. No payload bytes, excerpts,
+decoded fields or credentials are logged or retained. Logging uses category
+`MeOwVERsE.Global.Application.BoundaryDebugService` at Information level; configure
+host logging filters/providers to retain these records as needed.
+
+`BoundaryDebugService.Read(since)` (also exposed by the doctor hook) returns a
+snapshot ordered by timestamp then sequence. Writes, reads and state queries
+expire records aged at least the retention period. Writes evict the oldest
+insertion when the count cap is reached. Lifetime count/age eviction and
+record-failure counters survive evictions. Logger/hash/record failures cannot
+escape into delivery; a logger failure may leave the memory copy available and
+still increments the failed-record counter.
+
+Pending messages are keyed by next-hop `(group, role)` with a shared per-gateway
+capacity. Receive, Flush and pending state queries remove entries aged at least
+the retention period, measured from enqueue time, not envelope time. Capacity
+rejects the arriving message; expiry removes only expired messages. Both count
+and notify `IDoctorHook`. Call `Flush` when a destination becomes available;
+remaining messages are delivered in serial order, with enqueue order breaking
+ties. Expiry is synchronous and lazy at these lifecycle/use points; no timer or
+background thread is introduced. An idle buffer is swept before it can deliver
+again. Normal duplicate-local suppression and invalid-message dead letters
+retain their existing semantics.
+
+`DoctorService.Diagnose` includes Warning `Diagnostic` records with subject
+`message-watch` when cumulative counters are nonzero:
+
+- `gateway-buffer-drops`: evidence `capacity_drops=N; retention_drops=N`.
+- `boundary-trace-drops`: evidence `count_evictions=N; age_evictions=N; dropped_records=N`.
+
+Healthy counters produce no watch finding. Existing doctor panels consume the
+same diagnostics. Findings remain visible for the provider lifetime, including
+after the underlying store has emptied; counters reset on process restart.
+OtherGroup transmission across processes/machines remains deferred under MV5
+§6.3/§7 because no current deployment has a second machine.

@@ -5,12 +5,24 @@ using MeOwVERsE.KittenKitten.Doctor.Domain;
 
 namespace MeOwVERsE.KittenKitten.Doctor.Application;
 
-public sealed class DoctorService(IDoctorSource source, IManualOperationStore manual, ITicketEventStore events, IClock clock)
+public sealed class DoctorService(IDoctorSource source, IManualOperationStore manual, ITicketEventStore events, IClock clock,
+    MessageWatchDoctorHook? messageWatch = null)
 {
     public IReadOnlyList<Diagnostic> Diagnose()
     {
         var now = clock.UtcNow;
         var findings = source.Diagnose(now).ToList();
+        if (messageWatch is not null)
+        {
+            var buffer = messageWatch.GetBufferState();
+            var trace = messageWatch.GetTraceState();
+            if (buffer.CapacityDrops + buffer.RetentionDrops > 0)
+                findings.Add(new("gateway-buffer-drops", "message-watch", "Gateway buffer messages were dropped.",
+                    DiagnosticSeverity.Warning, $"capacity_drops={buffer.CapacityDrops}; retention_drops={buffer.RetentionDrops}"));
+            if (trace.CountEvictions + trace.AgeEvictions + trace.DroppedRecords > 0)
+                findings.Add(new("boundary-trace-drops", "message-watch", "Boundary records were evicted or could not be recorded.",
+                    DiagnosticSeverity.Warning, $"count_evictions={trace.CountEvictions}; age_evictions={trace.AgeEvictions}; dropped_records={trace.DroppedRecords}"));
+        }
         var history = events.GetAll();
         foreach (var juncture in GuidanceService.Detect(history).Where(j => j.Kind.RequiresBossPresentation() && j.Passed && !j.Presented))
             findings.Add(new("juncture-unpresented", juncture.Id, "Passed juncture has no WizardPresented event.",
