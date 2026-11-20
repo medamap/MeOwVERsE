@@ -13,6 +13,6 @@ Stage1 を済ませても Operator が最終監査者に変わるわけではあ
 
 交代時は、対象チケットの状態、未解決事項、最後の確定操作、会話本体と試行、証拠、次の一手を渡します。最終監査を受け取る担当は、handoff の読了確認を本人の Actor／session で行います。
 
-[Administrator 巻](../Administrator/000000_Administrator_Index.md)、[Worker 巻](../Worker/000000_Worker_Index.md)、[Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)。後二巻は予定配置です。
+[Administrator 巻](../Administrator/000000_Administrator_Index.md)、[Worker 巻](../Worker/000000_Worker_Index.md)、[Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)。
 
 根拠: [運用手順](../../docs/operations.md)、[Administrator の他の肩書きとの関連](../Administrator/999001_Administrator_Appendix_他の肩書きとの関連.md)、[MV6](../../docs/MeOwVERsE_MV6_Nyajesty機能定義.md)。

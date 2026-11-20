@@ -2,7 +2,7 @@
 
 この巻は、指示書を受け取り、checkout（Git の作業用コピー）で手を動かし、結果を報告する Worker（ワーカー、作業担当）の手引きです。AI のコーディングエージェントでも、人間でも、任された範囲を確かめ、実物を調べ、確かめたことを返す責任は同じです。人間 boss にとっても、担当が何を判断し、どこで相談すべきかを見渡す窓になります。
 
-目的・承認・最終監査は [Administrator 巻](../Administrator/000000_Administrator_Index.md)、投入・再開・一次確認は [Operator 巻](../Operator/000000_Operator_Index.md)、保全・復旧は [Maintenance 巻（予定配置）](../Maintenance/000000_Maintenance_Index.md)へつながります。
+目的・承認・最終監査は [Administrator 巻](../Administrator/000000_Administrator_Index.md)、投入・再開・一次確認は [Operator 巻](../Operator/000000_Operator_Index.md)、保全・復旧は [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)へつながります。
 
 2026年11月21日の本枝の CLI・実装・運用資料に基づきます。初めてなら001章から、着手済みなら002章から、操作前には付録を読んでください。例の ID、パス、Actor は実値に置き換え、[共通指定](999000_Worker_Appendix_ワーカー向けコマンド・オプション詳細.md)で対象プロジェクトを確認します。merge・push・判定・最終受理は Worker の仕事に含めません。
 

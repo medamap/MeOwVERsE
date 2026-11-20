@@ -8,7 +8,7 @@ Administrator の仕事は、目的と受入条件を定め、渡せる指示に
 | [Worker 巻](../Worker/000000_Worker_Index.md) | Operator を通した指示・受入条件・関連資料 | 作業成果、報告、claims、制約、必要な進捗 |
 | [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md) | Doctor 所見、影響する DB／ファイル、実行履歴 | 原因、復旧の根拠、整合バックアップ、再診断結果 |
 
-これらのリンクは巻の予定配置です。本巻作成時点では未作成で、現在開けないことがあります。存在するものとして手順を補って読まないでください。
+各巻の索引から、それぞれの役割に沿った手順を参照できます。
 
 Worker の起動・再開や外部実行の復旧判断は、Operator の記録を通して確認します。DB・ZIP の保全や復元、アンカー異常の調査は Maintenance と連携します。最終監査の判定は Administrator が根拠を持って残し、最終受理の権限は boss から出ます。
 
