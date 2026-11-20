@@ -17,7 +17,7 @@ public sealed class CodexWorkerAdapterTests : IDisposable
     public void Dispose() => Directory.Delete(directory, true);
     private SpawnRequest Spawn(string model = "fake-model") => new("KKT-0301", "instructions.md", directory,
         "workspace-write", model, "--prompt 'quoted' $() `literal` 日本語\\ \"double\"\t\n.txt\n");
-    private ResumeRequest Resume(string id = Id) => new(id, directory, "read-only", "must-not-be-passed", "remember context");
+    private ResumeRequest Resume(string id = Id) => new(id, directory, "read-only", "recorded-resume-model", "remember context");
     private CodexWorkerAdapter Adapter(string scenario = "success")
     {
         var script = Path.Combine(directory, Guid.NewGuid() + ".sh");
@@ -60,17 +60,52 @@ public sealed class CodexWorkerAdapterTests : IDisposable
         Assert.Equal(ErrorKind.unknown, result.Error!.Kind);
     }
 
-    [Fact(DisplayName = "T-ADP02 Codex: resume exactly the recorded ID and inherit configuration")]
-    public async Task ResumeUsesRecordedIdOnly()
+    [Fact(DisplayName = "T-ADP02 Codex: resume exactly the recorded ID and explicitly reapply configuration")]
+    public async Task ResumeUsesRecordedIdAndConfiguration()
     {
         await using var adapter = Adapter();
-        var result = await adapter.ResumeAsync(Resume()).WaitAsync(Timeout);
+        var request = Resume();
+        var result = await adapter.ResumeAsync(request).WaitAsync(Timeout);
+        Assert.True(result.Succeeded);
         Assert.Equal(Id, result.SessionId);
         var completion = await result.Completion!.WaitAsync(Timeout);
         Assert.Null(completion.Error);
         using var json = JsonDocument.Parse(completion.StandardOutput[0]);
-        Assert.Equal(new[] { "exec", "resume", "--json", "--skip-git-repo-check", "--", Id, "remember context" },
+        Assert.Equal(new[] { "exec", "--json", "--skip-git-repo-check", "-s", request.Sandbox,
+            "-c", "sandbox_workspace_write.network_access=true", "-m", request.Model,
+            "resume", "--", Id, request.PromptReference },
             json.RootElement.GetProperty("args").EnumerateArray().Select(a => a.GetString()));
+    }
+
+    [Theory(DisplayName = "RESUME-CONFIG: spawn configuration survives resume without global defaults")]
+    [InlineData("gpt-6.1-terra")]
+    [InlineData("distinctive-model-A")]
+    public async Task ResumePreservesRecordedSpawnConfiguration(string model)
+    {
+        await using var adapter = Adapter();
+        var spawnRequest = Spawn(model);
+        var spawned = await adapter.SpawnAsync(spawnRequest).WaitAsync(Timeout);
+        Assert.True(spawned.Succeeded);
+        var spawnCompletion = await spawned.Completion!.WaitAsync(Timeout);
+        Assert.Null(spawnCompletion.Error);
+        using var spawnJson = JsonDocument.Parse(spawnCompletion.StandardOutput[0]);
+        var spawnArgs = spawnJson.RootElement.GetProperty("args").EnumerateArray().Select(a => a.GetString()).ToArray();
+        Assert.Equal("workspace-write", spawnArgs[Array.IndexOf(spawnArgs, "-s") + 1]);
+        Assert.Equal(model, spawnArgs[Array.IndexOf(spawnArgs, "-m") + 1]);
+
+        var resumeRequest = new ResumeRequest(spawned.SessionId!, spawnRequest.WorkingDirectory,
+            spawnRequest.Sandbox, spawnRequest.Model, "continue recorded session");
+        var resumed = await adapter.ResumeAsync(resumeRequest).WaitAsync(Timeout);
+        Assert.True(resumed.Succeeded);
+        Assert.Equal(spawned.SessionId, resumed.SessionId);
+        var resumeCompletion = await resumed.Completion!.WaitAsync(Timeout);
+        Assert.Null(resumeCompletion.Error);
+        using var resumeJson = JsonDocument.Parse(resumeCompletion.StandardOutput[0]);
+        var resumeArgs = resumeJson.RootElement.GetProperty("args").EnumerateArray().Select(a => a.GetString()).ToArray();
+        Assert.Equal(spawnArgs[..^2].Concat(new[] { "resume", "--", spawned.SessionId, resumeRequest.PromptReference }),
+            resumeArgs);
+        Assert.DoesNotContain("gpt-6.1-sol", resumeArgs);
+        Assert.DoesNotContain("danger-full-access", resumeArgs);
     }
 
     [Theory]
