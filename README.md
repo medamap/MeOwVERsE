@@ -70,7 +70,7 @@ Homebrew など標準外の場所に .NET を導入していて `kk` が runtime
 ## 最小の使い方
 
 1. **初期化**: [空環境の Actor 登録](distribution/skill-pack-v1/README.md) と [プロジェクト初期化の全手順・plan.json](distribution/skill-pack-v1/skills/meowverse-initialize/references/start.md) に従います。`project init --plan` は提示までで、各段の boss 判断と `project approve` → `project init --resume` が必要です。完了後は `<project-root>/<datastore>/project.db` を使います。installation DB と混同しないでください。
-2. **チケット**: 対象 DB の Active Actor、実在する指示書、登録・probe 済み worker を用意して登録します。Actor の登録にはサービス API の `RegistryService.RegisterActor` 等を使います。初期化はプロジェクト DB に boss のみ引き継ぐため、auditor・operator・worker はプロジェクト側にも登録が必要です。CLI に Actor 登録コマンドはありません。
+2. **チケット**: 対象 DB の Active Actor、実在する指示書、登録・probe 済み worker を用意して登録します。Actor の登録には boss の `actor register`、worker のプローブには `probe <actor>`（`actor probe` と同じ）を使います。初期化はプロジェクト DB に boss のみ引き継ぐため、auditor・operator・worker はプロジェクト側にも登録が必要です。CLI/API worker は登録時に Disabled となり、認証成功の probe で Active になります。
 3. **実行と監査**: operator が ready、worker が spawn、証拠を添えて report、担当が review、auditor が最終判定、boss が accept します。以下は配置済みプロジェクト用の例です。ID・パス・モデル・セッションは実値に置き換え、各段の成功を確認して進みます。
 
 ```sh
@@ -103,6 +103,8 @@ kk --actor operator --json doctor
 | 用途 | コマンド／サブコマンド |
 |---|---|
 | チケット | `register`, `register-batch`, `relation add`, `relation remove`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
+| 担当者 | `actor register`, `actor list`, `actor probe`, `probe <actor>` |
+| 指示パッケージ | `prompt <ticket>` |
 | 実行・監査 | `spawn`, `resume`, `interrupt`, `report`, `review`, `verdict`, `accept` |
 | 実行復旧 | `execution show`, `execution reconcile`, `execution resolve`, `execution resolve-legacy` |
 | アーカイブ | `archive <ticket> --action <token> --files <paths...>`, `archive preserve`, `archive restore` |
@@ -116,7 +118,7 @@ kk --actor operator --json doctor
 | VCS | `vcs branch`, `vcs list`, `vcs approve`, `vcs push`, `vcs create`, `vcs status`, `vcs merge` |
 | 情報 | `version`, `--help` |
 
-復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe` / `prompt` は CLI コマンドではなく、対応するサービスや JSON アダプターを利用します。
+復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe <actor>` は `actor probe` と同じ boss 専用のプローブ・登録簿更新を行います。`prompt <ticket>` は Active Actor が指示書・requires_info 成果物・関連文脈を単一コードブロックで取得し、`--json` では同じ本文を `text` に返します。両コマンドはチケットの状態・イベントを変更しません。
 
 ## ドキュメントと開発
 

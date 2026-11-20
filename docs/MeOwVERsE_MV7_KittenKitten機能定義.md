@@ -128,4 +128,4 @@ RQ-B02（boss はコマンドを叩かない）のとおり、boss 権限操作�
 
 追加済み CLI は `force-grant`、`transition`、`handoff-confirm / handoff-status`（KKT-0207 / KKT-0402）、`project`（KKT-0503）、`delegation / rollback`（KKT-0504）、`archive preserve / restore`（ARCHIVE-REBUILD）、`document capture / versions / restore`（A-DOCS）、`anchor init / checkpoint`（TRUST-ANCHOR）、`execution show / reconcile / resolve / resolve-legacy`（SUPERVISOR-RECOVERY）、`context gc`（CONTEXT-GC）。全サブコマンドの索引は [README](../README.md#コマンド一覧)、引数と保護規則は [運用手順](operations.md) に置く。
 
-未実装を既実装と誤読しないための注記: §1.3 の `kk probe` と §1.5 の `kk prompt` は現 CLI に登録されていない。ProbeActor / generate_prompt 等のサービス・JSON アダプター経路と区別する。§1.5 の「各アクション完了時に自動 archive」は現行では配線されておらず、`archive <ticket> --action <token> --files ...` で明示構築する（KKT-0208 の後続範囲、現 `WorkflowCommands` に自動呼出なし）。設計上の自動化要求を撤回する訂正ではない。
+未実装を既実装と誤読しないための注記: §1.3 の `kk probe <actor>` と §1.5 の `kk prompt <ticket>` は現 CLI に登録済み。前者は `actor probe` と同じ ProbeActor・登録簿更新経路、後者は InstructionProposalService の共通プロンプト生成経路を使用する。§1.5 の「各アクション完了時に自動 archive」は現行では配線されておらず、`archive <ticket> --action <token> --files ...` で明示構築する（KKT-0208 の後続範囲、現 `WorkflowCommands` に自動呼出なし）。設計上の自動化要求を撤回する訂正ではない。

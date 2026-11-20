@@ -18,6 +18,21 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 - `system:zipdekure` は migration 0018 が登録する自動イベント主体。通常の Registry API で登録・変更せず、担当・worker・判定・boss・委任等の操作主体には使わない。
 - プロジェクト初期化が引き継ぐ Actor は boss のみ。その他はプロジェクト DB に `RegistryService.RegisterActor` / `UpdateProbe` / `SetState` 等のサービス API で登録する。既設 DB に bootstrap を再実行しない。
 
+## プローブと指示パッケージ
+
+```sh
+kk --actor boss probe <worker>
+kk --actor boss actor probe <worker>  # 同じ経路の既存コマンド
+kk --actor operator prompt <ticket>
+kk --actor operator --json prompt <ticket>
+```
+
+`probe` は boss 専用。worker CLI をプローブして登録簿のスナップショットを更新し、認証成功かつエラーなしなら Disabled の担当者を Active にする。結果は `actor probe` と同じ `{snapshot, is_authenticated, error}`。失敗時は有効化しない。プローブ結果を取得できれば失敗結果でも終了コード0となる既存仕様なので、`is_authenticated` と `error` を確認する。
+
+`prompt` は Active な非 system Actor が利用できる。対象チケットの MewMew 相対 `instruction_ref` が指す非空の指示書、requires_info 先の最新レポート、生成した全6文脈を、既存サービスの共通アセンブラーで単一コードブロックにする。未提出レポートは既存経路どおり「成果物未提出」と表示し、参照済みファイルが欠落していればエラーにする。通常出力はコードブロックのみ。`--json` は `{ticket_id: {value}, instruction_ref, context_stamp: {generated_at, last_event_id, last_event_sequence}, text}` で、`text` が同じパッケージ本文。入力不足・読取失敗時は部分本文を出さず、通常は stderr、`--json` は `{error}` を返して終了コード1。
+
+両コマンドともチケットの状態を遷移させず、チケットイベントを追記しない。通常起動時の実行復旧・委任の失効記録も行わない。`prompt` は ContextFiles を再生成するが、提案作成・承認や生成プロンプト行の保存は行わない。JSON アダプターの `generate_prompt` は従来どおり承認済み proposal UUID を受け取り、その来歴と生成結果を保存する。
+
 ## 失敗した初期化の放棄
 
 人間 boss は `kk --registry-db <installation-db> --actor <actual-boss> project abandon <run-or-project-id> --reason <text>` で未完了の初期化を放棄できる。完了済みプロジェクト・不明な ID・boss 以外の操作は拒否する。実行中のステップがある場合は終了を待って再試行する。
