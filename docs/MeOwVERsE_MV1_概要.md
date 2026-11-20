@@ -66,3 +66,9 @@ worker [Codex | OpenCode | Muse | ローカルLLM]
 - 命名リザーブ: MeOwVERsE_命名リザーブ.md（確定名と予約名の管理）
 - 旧設計ドラフト（素材）: KittenKitten_要件定義_設計案_v0.2.md、追補 v0.3、追補 v0.4
 - 分析資料（欠陥の実証）: M3 / M4 / M4.5 / M7 各分析文書
+
+---
+
+## 追記（2026-11-20、DOCS-RECONCILE 分類C 判断 C2）: 封筒結合と OnionLooseness 研究案
+
+原則7 の封筒結合について、現行（BoardReadModel／ContextRegenerationNode は購読＋polling、実読取ポートも併存、責任別 assembly）を正として確定する。OnionLooseness の研究案は採択しない（研究メモとして由来は残すが、設計の方向とはしない）。理由: 現行の併存形は監査可能性と疎結合を既に両立しており、変更の利益が実証されていない。本判断は 2026-11-20 の全件実装委任に基づく監査者の確定記録である。

@@ -223,3 +223,9 @@ ProbeResult は JSON で表し、そのまま actors のスナップショット
 §3／§5 の MCP 実装名は KKT-0602 の allowlist どおり `pull_context / list_proposals / propose_instruction / submit_top_verdict / append_note`。概念上の submit_verdict は MCP では submit_top_verdict として公開し、JSON アダプターの submit_verdict と混同しない。接続 Actor と引数 Actor の一致、Active + top-level を検証する。pull_context は従属文脈を再生成するため ReadOnly=false。boss の受理・承認・worker 操作は公開しない。最終監査 accept は in_review を維持する（KKT-0205 / KKT-0208）。
 
 §4.2 の API 行の内部 ID は設計契約であり、KKT-0304 の現物はインターフェイスと unsupported スタブである。HTTP transport・会話ストアは未実装なので、API worker の起動・継続を既実装として読まない（`OpenAiCompatibleWorkerAdapter` が api_adapter_not_supported を返すための注記）。
+
+---
+
+## 追記（2026-11-20、DOCS-RECONCILE 分類C 判断 C1）: Muse adapter
+
+§4.2 の Muse adapter（MV9 U4）は、boss の 2026-11-18 決定どおり見送りを確定する。再評価条件は「公開ヘッドレス API の出現」のみとし、それまでは実行 actor の対象外（Claude Code／Gemini CLI の除外と同じ扱い）。本判断は 2026-11-20 の全件実装委任に基づく監査者の確定記録であり、新規実装は行わない。
