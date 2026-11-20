@@ -55,6 +55,8 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
                 to != TicketStatus.Interrupted || tickets.Get(id)?.Status != TicketStatus.InProgress ||
                 !sessions.HasExternalSession(id))
                 registry.RequireBoss(actor);
+            if (!registry.CanAssign(actor))
+                throw new InvalidOperationException("An active registered actor (boss for decisions) is required.");
         }
         if (to == TicketStatus.Accepted) throw new InvalidOperationException("Use final acceptance.");
         return Value(ticketing.Transition(id, to, actor, reason, isManual: true, sessionRef: sessionRef));
