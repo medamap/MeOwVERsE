@@ -1,4 +1,5 @@
 using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Registry.Application;
 using MeOwVERsE.Mcp.Presentation;
 using MeOwVERsE.Nyajesty.Consultation.Application;
@@ -40,7 +41,9 @@ public static class Program
             builder.Services.AddConsultSqlite(new SqliteConnectionStringBuilder { DataSource = db }.ToString(), workspace, mewMew);
             builder.Services.AddSingleton(new ConnectionActor(actor));
             builder.Services.AddSingleton<ConsultTools>();
-            builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<ConsultTools>();
+            builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<ConsultTools>()
+                .WithRequestFilters(filters => filters.AddCallToolFilter(next =>
+                    (context, cancellationToken) => ToolErrorFilter.Invoke(context, next, cancellationToken)));
             using var host = builder.Build();
             // Same explicit registered identity as the CLI; service authorization is rechecked on every call.
             if (host.Services.GetRequiredService<RegistryService>().GetActor(actor) is null or { ActorKind: MeOwVERsE.KittenKitten.Registry.Domain.ActorKind.System })
@@ -50,7 +53,7 @@ public static class Program
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine(ex.Message);
+            Console.Error.WriteLine(ErrorMapper.FromException(ex).Message);
             return 1;
         }
     }

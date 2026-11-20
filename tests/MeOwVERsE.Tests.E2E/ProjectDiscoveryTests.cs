@@ -169,7 +169,7 @@ public sealed class ProjectDiscoveryTests : IDisposable
         if (markerIsFile) File.WriteAllText(Path.Combine(root, ".mewmew"), "not a directory");
         var result = await Invoke(Deep, ["list"]);
         Assert.Equal(1, result.Code);
-        Assert.Contains("--db or MEOWVERSE_DB", result.Json.GetProperty("error").GetString());
+        Assert.Contains("--db or MEOWVERSE_DB", result.Json.GetProperty("message").GetString());
         Assert.False(File.Exists(Path.Combine(Deep, "project.db")));
     }
 
@@ -196,7 +196,7 @@ public sealed class ProjectDiscoveryTests : IDisposable
         Seed(Database);
         var result = await Invoke(Deep, ["--registry-db", Path.Combine(root, "installation.db"), "list"]);
         Assert.Equal(1, result.Code);
-        Assert.Equal("Select a project with project switch first, or pass --db.", result.Json.GetProperty("error").GetString());
+        Assert.Equal("Select a project with project switch first, or pass --db.", result.Json.GetProperty("message").GetString());
     }
 
     [Theory]

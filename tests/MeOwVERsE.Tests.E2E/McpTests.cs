@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Application;
@@ -131,7 +132,8 @@ public sealed class McpTests : IDisposable
         await using var client = await Connect();
         var rejected = await Submit();
         Assert.True(rejected.IsError);
-        Assert.Contains("Handoff " + state, string.Join("", rejected.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        var error = Failure(rejected, "invalid_status", "unknown");
+        Assert.StartsWith("Handoff " + state, error.GetProperty("message").GetString());
         Assert.Equal(before, JsonSerializer.Serialize(provider.GetRequiredService<ITicketEventStore>().GetAll()));
         AssertNoWrites();
         await HandoffFixture.Confirm(provider, root, new(ticket), new("auditor"), "gate-session");
@@ -170,7 +172,7 @@ public sealed class McpTests : IDisposable
 
     private async Task Rejected(McpClient client, string actor)
     {
-        Assert.True((await Call(client, "pull_context", actor)).IsError);
+        Failure(await Call(client, "pull_context", actor), "auth_required", "auth");
         Assert.True((await Call(client, "list_proposals", actor)).IsError);
         Assert.True((await Call(client, "propose_instruction", actor, ("ticket", ticket), ("draft", "draft"))).IsError);
         Assert.True((await Call(client, "append_note", actor, ("body", "note"), ("importance", "normal"))).IsError);
@@ -216,6 +218,23 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task UnexpectedStartupFailureDoesNotExposeDatabaseInternals()
+    {
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true,
+            RedirectStandardInput = true, WorkingDirectory = root };
+        foreach (var argument in new[] { typeof(MeOwVERsE.Mcp.Program).Assembly.Location, "--db", root, "--actor", "auditor" })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        await process.WaitForExitAsync(timeout.Token);
+        Assert.Equal(1, process.ExitCode);
+        Assert.Equal("", await stdout);
+        Assert.Equal(ErrorMapper.UnexpectedMessage + Environment.NewLine, await stderr);
+        AssertNoWrites();
+    }
+
+    [Fact]
     public async Task InvalidInputsAndMissingActorCannotWriteAndConnectionRemainsUsable()
     {
         await using var client = await Connect();
@@ -229,8 +248,63 @@ public sealed class McpTests : IDisposable
         Assert.True((await Call(client, "submit_top_verdict", values: [("ticket", ticket), ("decision", "reject"),
             ("reason", "bad claim"), ("model", "model"), ("session_ref", "session")])).IsError);
         var missingActor = await client.CallToolAsync("append_note", new Dictionary<string, object?> { ["body"] = "note", ["importance"] = "high" }, cancellationToken: timeout.Token);
-        Assert.True(missingActor.IsError);
+        Failure(missingActor, "cli_failed", "unknown");
         Success(await Call(client, "list_proposals"));
+        AssertNoWrites();
+    }
+
+    private static JsonElement Failure(CallToolResult result, string code, string kind)
+    {
+        Assert.True(result.IsError);
+        var error = JsonDocument.Parse(Assert.Single(result.Content.OfType<TextContentBlock>()).Text).RootElement.Clone();
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, error.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(code, error.GetProperty("code").GetString());
+        Assert.Equal(kind, error.GetProperty("kind").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(error.GetProperty("message").GetString()));
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("details").ValueKind);
+        return error;
+    }
+
+    [Theory]
+    [InlineData("missing_ticket", "cli_failed", "unknown")]
+    [InlineData("unauthorized", "auth_required", "auth")]
+    [InlineData("handoff", "invalid_status", "unknown")]
+    public async Task CliAndMcpClassifyTheSameUnderlyingFailure(string scenario, string code, string kind)
+    {
+        var actor = scenario == "unauthorized" ? "disabled" : "auditor";
+        await using var client = await Connect(actor);
+        var result = scenario == "handoff"
+            ? await Call(client, "submit_top_verdict", actor, ("ticket", ticket), ("decision", "accept"),
+                ("reason", "checked"), ("model", "model"), ("session_ref", "session"))
+            : await Call(client, "pull_context", actor, ("ticket", "KKT-9999"));
+        Failure(result, code, kind);
+        using var output = new StringWriter(); using var stderr = new StringWriter();
+        string[] command = scenario == "handoff"
+            ? ["verdict", ticket, "--result", "accept", "--reason", "checked", "--model", "model", "--session", "session"]
+            : ["prompt", "KKT-9999"];
+        Assert.Equal(1, MeOwVERsE.Cli.Program.Run(["--db", Db, "--workspace", root, "--mew-mew", Path.Combine(root, "MewMew"),
+            "--actor", actor, "--json", .. command], output, stderr));
+        Assert.Equal("", stderr.ToString());
+        var error = JsonDocument.Parse(output.ToString()).RootElement;
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, error.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(code, error.GetProperty("code").GetString());
+        Assert.Equal(kind, error.GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("details").ValueKind);
+    }
+
+    [Fact]
+    public async Task ValidationAndUnexpectedStorageFailuresUseUnifiedErrorsOverStdio()
+    {
+        await using var client = await Connect();
+        Failure(await Call(client, "append_note", values: [("body", "note"), ("importance", "99")]), "cli_failed", "unknown");
+        var mistyped = await client.CallToolAsync("append_note", new Dictionary<string, object?>
+            { ["actor"] = "auditor", ["body"] = 42, ["importance"] = "high" }, cancellationToken: timeout.Token);
+        Failure(mistyped, "cli_failed", "unknown");
+        Sql("CREATE TRIGGER fail_memory BEFORE INSERT ON memory_items BEGIN SELECT RAISE(ABORT, 'private database secret'); END");
+        var unexpected = Failure(await Call(client, "append_note", values: [("body", "note"), ("importance", "high")]),
+            "cli_failed", "unknown");
+        Assert.Equal(ErrorMapper.UnexpectedMessage, unexpected.GetProperty("message").GetString());
+        Assert.DoesNotContain("private", unexpected.GetRawText());
         AssertNoWrites();
     }
 

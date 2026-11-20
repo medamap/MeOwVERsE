@@ -35,6 +35,6 @@ public sealed class ApiErrorClassifier : IApiErrorClassifier
                 (!r.RequiresCode || r.Codes.Contains(failure.ApiCode, StringComparer.OrdinalIgnoreCase)))?.Kind
                 ?? ErrorKind.unknown;
         var evidence = failure.SanitizedEvidenceTail;
-        return new("api_failed", kind, "API request failed.", evidence.Length > 8192 ? evidence[^8192..] : evidence);
+        return new("api_failed", kind, "API request failed.", evidence.Length == 0 ? null : evidence.Length > 8192 ? evidence[^8192..] : evidence);
     }
 }

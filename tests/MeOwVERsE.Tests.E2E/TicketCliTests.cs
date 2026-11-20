@@ -66,7 +66,26 @@ public sealed class TicketCliTests : IDisposable
     {
         var result = Call(actor, args);
         Assert.NotEqual(0, result.Code);
-        Assert.False(string.IsNullOrWhiteSpace(result.Json.GetProperty("error").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(result.Json.GetProperty("message").GetString()));
+    }
+
+    [Fact]
+    public void HumanErrorBytesAndJsonExitCodeRemainStable()
+    {
+        using var output = new StringWriter(); using var error = new StringWriter();
+        Assert.Equal(1, Program.Run(["--db"], output, error));
+        Assert.Equal("", output.ToString());
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes("--db requires a value." + Environment.NewLine),
+            System.Text.Encoding.UTF8.GetBytes(error.ToString()));
+        error.GetStringBuilder().Clear();
+        Assert.Equal(1, Program.Run(["--json", "--db"], output, error));
+        Assert.Equal("", error.ToString());
+        var dto = JsonDocument.Parse(output.ToString()).RootElement;
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, dto.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("cli_failed", dto.GetProperty("code").GetString());
+        Assert.Equal("unknown", dto.GetProperty("kind").GetString());
+        Assert.Equal("--db requires a value.", dto.GetProperty("message").GetString());
+        Assert.Equal(JsonValueKind.Null, dto.GetProperty("details").ValueKind);
     }
 
     private string Batch(string json)
@@ -323,13 +342,13 @@ public sealed class TicketCliTests : IDisposable
         var before = Ok("show", a).GetRawText();
         var cycle = Call("worker", "register", "--title", "B", "--blocks", a, "--blocked-by", a);
         Assert.NotEqual(0, cycle.Code);
-        Assert.Contains(a, cycle.Json.GetProperty("error").GetString());
-        Assert.Contains("KKT-0002", cycle.Json.GetProperty("error").GetString());
+        Assert.Contains(a, cycle.Json.GetProperty("message").GetString());
+        Assert.Contains("KKT-0002", cycle.Json.GetProperty("message").GetString());
         Assert.Equal(before, Ok("show", a).GetRawText());
         Assert.Single(Ok("list").EnumerateArray());
         var self = Call("worker", "register", "--title", "self", "--blocked-by", "ticket");
         Assert.NotEqual(0, self.Code);
-        Assert.Contains("KKT-0002 -> KKT-0002", self.Json.GetProperty("error").GetString());
+        Assert.Contains("KKT-0002 -> KKT-0002", self.Json.GetProperty("message").GetString());
         Assert.Equal("KKT-0002", Ok("register", "--title", "next").GetProperty("id").GetString());
     }
 
@@ -431,7 +450,7 @@ public sealed class TicketCliTests : IDisposable
         output.GetStringBuilder().Clear();
         Assert.Equal(1, Program.Run(["--json", "--db"], output, error));
         using var failure = JsonDocument.Parse(output.ToString());
-        Assert.Contains("requires a value", failure.RootElement.GetProperty("error").GetString());
+        Assert.Contains("requires a value", failure.RootElement.GetProperty("message").GetString());
     }
 
     [Fact]
@@ -460,7 +479,7 @@ public sealed class TicketCliTests : IDisposable
         Assert.Empty(result.Json.EnumerateArray());
         result = await Invoke("--actor", "missing", "list", "--json");
         Assert.NotEqual(0, result.Code);
-        Assert.Contains("not registered", result.Json.GetProperty("error").GetString());
+        Assert.Contains("not registered", result.Json.GetProperty("message").GetString());
         var freshDb = Path.Combine(directory, "fresh.db");
         result = await Invoke("--db", freshDb, "--actor", "worker", "list", "--json");
         Assert.NotEqual(0, result.Code); // --db overrides the environment; fresh Registry has no worker.

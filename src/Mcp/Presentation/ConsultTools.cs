@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
 using MeOwVERsE.Nyajesty.Consultation.Application;
 using MeOwVERsE.Nyajesty.Consultation.Domain;
@@ -26,13 +27,20 @@ public sealed class ConsultTools(ConsultService consult, ConnectionActor connect
 
     private async Task<string> Invoke(string actor, Func<Task<object>> operation, CancellationToken cancellationToken)
     {
-        if (!string.Equals(actor, connection.Id.Value, StringComparison.Ordinal))
-            throw new UnauthorizedAccessException("Actor must match the MCP connection Actor.");
-        await gate.WaitAsync(cancellationToken);
-        try { return JsonSerializer.Serialize(await operation(), Json); }
-        catch (HandoffNotReadyException ex) { throw new McpException(ex.Message, ex); }
-        finally { gate.Release(); }
+        try
+        {
+            if (!string.Equals(actor, connection.Id.Value, StringComparison.Ordinal))
+                throw new UnauthorizedAccessException("Actor must match the MCP connection Actor.");
+            await gate.WaitAsync(cancellationToken);
+            try { return JsonSerializer.Serialize(await operation(), Json); }
+            finally { gate.Release(); }
+        }
+        catch (Exception ex)
+        {
+            throw new McpException(JsonSerializer.Serialize(ErrorMapper.FromException(ex), Json));
+        }
     }
+
     private static TicketId? Ticket(string? ticket) => ticket is null ? null : new TicketId(ticket);
     private static T Parse<T>(string value) where T : struct, Enum => Enum.GetValues<T>()
         .Where(item => string.Equals(JsonNamingPolicy.SnakeCaseLower.ConvertName(item.ToString()), value, StringComparison.OrdinalIgnoreCase))

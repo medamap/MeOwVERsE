@@ -139,8 +139,8 @@ public sealed class ProbePromptCliTests : IDisposable
         var machine = Call(true, "operator", "prompt", id);
         Assert.Equal(1, machine.Code); Assert.Equal("", machine.Error);
         using var json = JsonDocument.Parse(machine.Output);
-        Assert.Single(json.RootElement.EnumerateObject());
-        Assert.Contains(expected, json.RootElement.GetProperty("error").GetString());
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, json.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Contains(expected, json.RootElement.GetProperty("message").GetString());
         Assert.Equal(history, TicketHistory());
     }
 
@@ -154,7 +154,7 @@ public sealed class ProbePromptCliTests : IDisposable
         var ticket = Register("instruction.md"); var history = TicketHistory();
         var result = Call(true, actor, command, ticket);
         Assert.Equal(1, result.Code);
-        Assert.False(string.IsNullOrWhiteSpace(JsonDocument.Parse(result.Output).RootElement.GetProperty("error").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(JsonDocument.Parse(result.Output).RootElement.GetProperty("message").GetString()));
         Assert.Equal(history, TicketHistory());
     }
 

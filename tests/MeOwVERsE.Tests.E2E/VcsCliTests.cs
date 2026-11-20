@@ -191,7 +191,7 @@ public sealed class VcsCliTests : IDisposable
         Sql("DELETE FROM branch_strategy");
         var denied = Call("boss", "vcs", "branch", ticket, "--host", "github", "--branch", "ticket/" + ticket, "--base-branch", "milestone/DM5");
         Assert.Equal(1, denied.Code);
-        Assert.Contains("strategy", denied.Json.GetProperty("error").GetString());
+        Assert.Contains("strategy", denied.Json.GetProperty("message").GetString());
         Assert.Equal("", Git("branch", "--list", "ticket/" + ticket));
         Ok("milestone", "strategy");
         Ok("milestone", "assign", "DM5", "--ticket", ticket);
@@ -239,7 +239,7 @@ public sealed class VcsCliTests : IDisposable
         File.WriteAllText(Path.Combine(directory, "fail-host"), "fail");
         var failure = Call("worker", "vcs", "create", link, "--title", "failure");
         Assert.Equal(1, failure.Code);
-        Assert.Contains("42", failure.Json.GetProperty("error").GetString());
+        Assert.Contains("42", failure.Json.GetProperty("message").GetString());
         var detail = Ok("show", "KKT-0001");
         Assert.Equal(JsonValueKind.Null, detail.GetProperty("vcs_links")[0].GetProperty("pr_url").ValueKind);
         Assert.Equal("vcs_operation_failed", detail.GetProperty("events").EnumerateArray().Last().GetProperty("event_kind").GetString());
@@ -264,7 +264,7 @@ public sealed class VcsCliTests : IDisposable
         var calls = File.ReadAllText(Path.Combine(directory, "host-calls.jsonl"));
         var result = Call("boss", "vcs", "status", link);
         Assert.Equal(1, result.Code);
-        Assert.Contains("pending", result.Json.GetProperty("error").GetString());
+        Assert.Contains("pending", result.Json.GetProperty("message").GetString());
         Assert.Equal(calls, File.ReadAllText(Path.Combine(directory, "host-calls.jsonl")));
     }
     public void Dispose() => Directory.Delete(directory, true);

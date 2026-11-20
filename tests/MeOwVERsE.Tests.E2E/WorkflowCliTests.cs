@@ -178,11 +178,11 @@ public sealed class WorkflowCliTests : IDisposable
     [Fact]
     public void ActorCommandsEnforceAuthorityKindsAndRegistryProtections()
     {
-        Assert.Contains("boss", Fails("operator", "actor", "register", "denied", "--kind", "manual").GetProperty("error").GetString());
+        Assert.Contains("boss", Fails("operator", "actor", "register", "denied", "--kind", "manual").GetProperty("message").GetString());
         Fails("unregistered", "actor", "list");
         Fails("operator", "actor", "probe", "worker");
-        Assert.Contains("not registered", Fails("boss", "actor", "probe", "missing").GetProperty("error").GetString());
-        Assert.Contains("migrations", Fails("boss", "actor", "register", "new-system", "--kind", "system").GetProperty("error").GetString());
+        Assert.Contains("not registered", Fails("boss", "actor", "probe", "missing").GetProperty("message").GetString());
+        Assert.Contains("migrations", Fails("boss", "actor", "register", "new-system", "--kind", "system").GetProperty("message").GetString());
         Fails("boss", "actor", "register", "bad-kind", "--kind", "worker");
         Fails("boss", "actor", "register", "bad-cli", "--kind", "cli", "--cli", "999");
         Fails("boss", "actor", "register", "missing-cli", "--kind", "cli");
@@ -243,7 +243,7 @@ public sealed class WorkflowCliTests : IDisposable
     {
         var result = Call(actor, args);
         Assert.Equal(1, result.Code);
-        Assert.False(string.IsNullOrWhiteSpace(result.Json.GetProperty("error").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(result.Json.GetProperty("message").GetString()));
         return result.Json;
     }
 
@@ -254,6 +254,23 @@ public sealed class WorkflowCliTests : IDisposable
         var id = Ok("operator", "register-batch", batch)[0].GetProperty("id").GetString()!;
         Ok("operator", "ready", id);
         return id;
+    }
+
+    [Fact]
+    public async Task FailedSpawnRetainsAdapterCodeKindMessageAndEvidence()
+    {
+        var id = New();
+        await using var adapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"),
+            "auth-error"));
+        var original = await adapter.SpawnAsync(new(id, "instruction.md", root, "workspace-write", "fake-model", "instruction.md"));
+        Assert.NotNull(original.Error);
+        var error = Fails("worker", "spawn", id, "--fake-scenario", "auth-error");
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, error.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(original.Error.Code, error.GetProperty("code").GetString());
+        Assert.Equal(original.Error.Kind.ToString(), error.GetProperty("kind").GetString());
+        Assert.Equal(original.Error.Message, error.GetProperty("message").GetString());
+        Assert.Equal(Assert.IsType<string>(original.Error.Details), error.GetProperty("details").GetString());
+        Status(id, "ready");
     }
 
     private int ArchiveCount(string id)
@@ -308,7 +325,7 @@ public sealed class WorkflowCliTests : IDisposable
         var archives = ArchiveCount(id);
         var files = Directory.GetFiles(MewMew, "*", SearchOption.AllDirectories).Order().ToArray();
         var error = Fails(actor, "verdict", id, "--result", "accept", "--reason", "checked", "--model", "model", "--session", "session");
-        Assert.Contains("Handoff " + state, error.GetProperty("error").GetString());
+        Assert.Contains("Handoff " + state, error.GetProperty("message").GetString());
         Assert.Equal(before, Show(id).ToString());
         Assert.Equal(archives, ArchiveCount(id));
         Assert.Equal(files, Directory.GetFiles(MewMew, "*", SearchOption.AllDirectories).Order());
@@ -884,7 +901,7 @@ public sealed class WorkflowCliTests : IDisposable
     public void ProgressRequiresInProgressAndRegisteredNonSystemActorAndRequiredOptions()
     {
         var id = New();
-        Assert.Contains("InProgress", Fails("worker", "progress", id, "--percent", "42", "--note", "working").GetProperty("error").GetString());
+        Assert.Contains("InProgress", Fails("worker", "progress", id, "--percent", "42", "--note", "working").GetProperty("message").GetString());
         Ok("worker", "spawn", id);
         Fails("unknown", "progress", id, "--percent", "42", "--note", "working");
         Fails("system:zipdekure", "progress", id, "--percent", "42", "--note", "working");

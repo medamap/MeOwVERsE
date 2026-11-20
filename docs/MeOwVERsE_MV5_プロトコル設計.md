@@ -1,6 +1,6 @@
 # MeOwVERsE プロトコル設計書（MV5 成果物）
 
-版: v1.0（2026-11-09）
+版: v1.1（2026-11-20、ERROR-DTO: CLI JSON エラー形式の破壊的変更と統一 DTO の実装）
 完了条件: 実装者が本書だけを見て fake adapter と実 adapter を同じ契約で書けること。「調査時点で分かった事実」と「実行時プローブで確定させる事項」を分離して記す。
 
 ## 1. 全体原則
@@ -8,6 +8,35 @@
 - 全ての操作は実行者（ActorId）を伴う。実行者を伴わない呼び出しは受け付けない（NFR-05）。
 - エラーは構造化して返す: `{ code, kind, message, details }`。kind は adapter エラー分類（§4.4）と共通の語彙を使う。
 - プロトコルの変更は追加のみ（既存の項目名・意味を変えない）。破壊的変更は版数を上げ、移行手順を伴う。
+
+### 1.1 統一エラー DTO（ERROR-DTO、実装済み）
+
+`KittenKitten.Common.Domain.AdapterError` を CLI / MCP / worker adapter 共通の唯一の DTO とする。
+既存 adapter 契約を再利用し、JSON は常に `{code, kind, message, details}` の4項目。
+`kind` は §4.4 の7分類を維持する。`details` は既存の構造化文脈または証拠文字列を保持し、文脈がなければ `null`。
+`ErrorMapper.FromException` が全口共通の決定的な変換を行う。
+
+| 例外／入力 | code | kind | message / details |
+|---|---|---|---|
+| `FrameworkErrorException`（既存 adapter エラーの伝達） | 元の code | 元の kind | 元の DTO をそのまま保持 |
+| `UnauthorizedAccessException` | `auth_required` | `auth` | 元のメッセージ / null |
+| `ArgumentException`（派生型含む）、`ValidationException`、`InvalidDataException`、`JsonException`、`FormatException`、`OverflowException` | `cli_failed` | `unknown` | 元のメッセージ / null |
+| `KeyNotFoundException`、`FileNotFoundException`、`DirectoryNotFoundException` | `cli_failed` | `unknown` | 元のメッセージ / null |
+| `InvalidOperationException`（`HandoffNotReadyException` 含む） | `invalid_status` | `unknown` | 元のドメインメッセージ / null |
+| その他（キャンセル・I/O・DB 等）、予期しない内部例外を包む例外 | `cli_failed` | `unknown` | `An unexpected error occurred.` / null |
+
+既存 `auth_required` / `invalid_status` と adapter の `cli_failed` / `api_failed` 等の code を再利用する。
+汎用の validation / not-found / unexpected に対応する専用 code は既存語彙にないため、
+これらは既存の汎用 CLI／プロトコル失敗 `cli_failed` / `unknown` に揃える。
+この legacy code は MCP でも同じ意味で使用する。カテゴリを区別する新しい code や kind は追加しない。
+予期しない内部例外を包む場合は、外側のメッセージにも内部情報が含まれ得るため固定文へ置き換える。
+
+CLI の失敗時 `--json` 出力は DTO 自体（外側の `error` キーなし）。通常出力のエラーは stderr、終了コードは従来どおり。
+予期しないエラーの内部情報は通常出力でも公開しない。
+MCP のツール失敗は既存の `McpException` 経路に DTO の JSON を渡し、`isError: true` の text content として返す。
+ツール引数の必須項目・型・UUID 検査も DTO を返す。未知のツール名など JSON-RPC のプロトコルエラーは従来の扱いを維持する。
+CLI と MCP は同一の例外に同一の code / kind を返す。handoff gate の拒否文言は保持する。
+移行手順は [operations.md](operations.md) の CLI JSON エラー形式を参照。
 
 ## 2. サービス層 API（操作カタログ）
 操作はドメイン毎に grouped する。各操作は「入力 → 出力」の JSON 契約を持つ（型の詳細は MV7 の機能定義でコマンド単位に確定する）。

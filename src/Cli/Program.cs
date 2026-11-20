@@ -63,6 +63,8 @@ public static class Program
     private static async Task<int> RunCore(string[] args, TextWriter output, TextWriter error)
     {
         var json = args.Contains("--json");
+        var capture = new CommandErrorCapture();
+        CommandErrorFilter.Current.Value = capture;
         var oldExitCode = Environment.ExitCode;
         var oldLog = ConsoleApp.Log;
         var oldError = ConsoleApp.LogError;
@@ -164,6 +166,7 @@ public static class Program
             }
             var connection = new SqliteConnectionStringBuilder { DataSource = help ? ":memory:" : db! }.ToString();
             var app = ConsoleApp.Create();
+            app.UseFilter<CommandErrorFilter>();
             var snapshotCommands = new SnapshotCommands((outPath, full) =>
                 new SnapshotExporter(connection, Path.GetFullPath(workspace ?? Environment.CurrentDirectory),
                     Path.GetFullPath(mewMew ?? ".mewmew", workspace ?? Environment.CurrentDirectory), snapshotProject)
@@ -515,12 +518,14 @@ public static class Program
         }
         catch (Exception ex)
         {
-            if (json) output.WriteLine(JsonSerializer.Serialize(new { error = ex.Message }, Json));
-            else error.WriteLine(ex.Message);
+            var mapped = ErrorMapper.FromException(capture.Exception ?? ex);
+            if (json) output.WriteLine(JsonSerializer.Serialize(mapped, Json));
+            else error.WriteLine(mapped == ErrorMapper.UnexpectedError ? mapped.Message : ex.Message);
             return 1;
         }
         finally
         {
+            CommandErrorFilter.Current.Value = null;
             ConsoleApp.Log = oldLog;
             ConsoleApp.LogError = oldError;
             Environment.ExitCode = oldExitCode;

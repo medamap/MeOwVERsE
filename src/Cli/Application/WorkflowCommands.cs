@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Text.Json;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.Nyajesty.Consultation.Application;
@@ -99,7 +100,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
 
     private async Task<ExecutionSession> Complete(TicketId id, ExecutionResult result)
     {
-        if (!result.Succeeded) throw new InvalidOperationException($"{result.Error?.Code}: {result.Error?.Message}");
+        if (!result.Succeeded) throw new FrameworkErrorException(result.Error ?? ErrorMapper.UnexpectedError,
+            $"{result.Error?.Code}: {result.Error?.Message}");
         // Own the worker until completion; a second CLI can request interruption through this channel.
         using var finished = new CancellationTokenSource();
         var channel = ExecutionCommandChannel.Serve(paths.ExecutionScope, id, () => execution.InterruptExecution(id), finished.Token);
