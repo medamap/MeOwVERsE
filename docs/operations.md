@@ -113,6 +113,8 @@ dotnet "$MEOWVERSE_SOURCE/src/Host/bin/Release/net10.0/MeOwVERsE.Host.dll" \
 
 Doctor は文脈・DB・参照ファイルの整合、孤児、CLI probe、滞留、未確認の手動操作、未終端 intent、委任・節目等の検査結果を返す。CLI の `doctor` は read-only で、移行・文脈再生成・ファイル修復・孤児削除・委任の再評価・intent の補完を行わない。終了0は診断処理の成功であり、指摘0件という意味ではない。severity / code / evidence と個々の所見を読む。文脈は `context` または相談パネルで再生成し、再診断する。手動操作の確認は内容を読んでから行う。
 
+節目の提示方針は、boss への提示が必要な `ProjectStart`・`MilestoneStart`・`MilestoneEnd` と、記録のみの `TicketStart`・`TicketComplete`・`BeforeMerge`・`BeforeDelivery` に分かれる。後者は元のイベント自体が記録となり、受入やマージ承認などの既存ゲートは引き続き適用される。Doctor の `juncture-unpresented` は、前者が通過済みかつ `WizardPresented` 未記録の場合だけを指摘する。記録のみの節目は提示の有無にかかわらずこの指摘を出さない。全種類の節目の検出・一覧・任意の提示は従来どおり利用できる。
+
 ## ContextFiles 世代の明示 GC
 
 `kk context gc --actor <登録済みactor>` は旧世代だけを明示的に整理する。

@@ -12,7 +12,7 @@ public sealed class DoctorService(IDoctorSource source, IManualOperationStore ma
         var now = clock.UtcNow;
         var findings = source.Diagnose(now).ToList();
         var history = events.GetAll();
-        foreach (var juncture in GuidanceService.Detect(history).Where(j => j.Passed && !j.Presented))
+        foreach (var juncture in GuidanceService.Detect(history).Where(j => j.Kind.RequiresBossPresentation() && j.Passed && !j.Presented))
             findings.Add(new("juncture-unpresented", juncture.Id, "Passed juncture has no WizardPresented event.",
                 Evidence: $"kind={juncture.Kind}; source_event={juncture.SourceEventId}"));
         foreach (var started in history.Where(e => e.EventKind == TicketEventKind.VcsOperationStarted))

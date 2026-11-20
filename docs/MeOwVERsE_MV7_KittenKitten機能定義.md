@@ -62,7 +62,7 @@ RQ-B02（boss はコマンドを叩かない）のとおり、boss 権限操作�
 ### 1.6 検査
 | コマンド | 機能 | 状態遷移・備考 |
 |---|---|---|
-| `kk doctor` | 三者整合（DB・ファイル・MewMew)、判定チェーン検証、docs 孤児検出、CLI バージョン警告、滞留一覧、未確認手動操作、節目通過の未提示検出、固有名称の混入チェック（プロジェクト側の検査として） | 読取り |
+| `kk doctor` | 三者整合（DB・ファイル・MewMew)、判定チェーン検証、docs 孤児検出、CLI バージョン警告、滞留一覧、未確認手動操作、boss 提示が必要な節目（ProjectStart / MilestoneStart / MilestoneEnd）通過の未提示検出、固有名称の混入チェック（プロジェクト側の検査として）。TicketStart / TicketComplete / BeforeMerge / BeforeDelivery は記録のみで未提示検出の対象外。全種類の検出・一覧・任意提示は維持する（[運用手順](operations.md)） | 読取り |
 
 ## 2. 状態遷移とコマンドの対応表
 | 遷移 | 起こすコマンド |
