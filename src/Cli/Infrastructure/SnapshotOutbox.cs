@@ -61,7 +61,7 @@ internal sealed class SnapshotOutbox(string connectionString, string workspace, 
         { return configuring ? 0 : null; }
     }
 
-    public void Publish(long before, TextWriter error)
+    public void Publish(long before, TextWriter error, bool initialExport = false)
     {
         string? path = null;
         try
@@ -69,7 +69,7 @@ internal sealed class SnapshotOutbox(string connectionString, string workspace, 
             using (var connection = Open())
             {
                 path = ReadPath(connection);
-                if (path is null || Watermark(connection) <= before) return;
+                if (path is null || (!initialExport && Watermark(connection) <= before)) return;
             }
             path = Path.GetFullPath(path, workspace);
             new SnapshotExporter(connectionString, workspace, mewMew, project).Export(path);

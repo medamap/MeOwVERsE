@@ -34,6 +34,81 @@ public sealed partial class WorkflowCliTests
     }
 
     [Fact]
+    public void OutboxSettingImmediatelyExportsExistingTicketsMatchingManualSnapshot()
+    {
+        var id = New("survey");
+        var before = EventWatermark();
+        Ok("boss", "project", "outbox", OutboxPath);
+        Assert.True(File.Exists(OutboxPath));
+        Assert.Equal(before, EventWatermark());
+        Assert.Equal(before, OutboxWatermark());
+        Assert.Equal(2, OutboxSnapshot().GetProperty("format").GetInt32());
+        Assert.Equal(id, Assert.Single(OutboxSnapshot().GetProperty("tickets").EnumerateArray()).GetProperty("id").GetString());
+
+        Ok("operator", "snapshot", "--out", ManualSnapshotPath);
+        var automatic = JsonNode.Parse(File.ReadAllText(OutboxPath))!;
+        var manual = JsonNode.Parse(File.ReadAllText(ManualSnapshotPath))!;
+        foreach (var snapshot in new[] { automatic, manual })
+        {
+            snapshot.AsObject().Remove("generated_at");
+            snapshot["doctor"]?.AsObject().Remove("checked_at");
+        }
+        Assert.True(JsonNode.DeepEquals(automatic, manual));
+        Assert.Equal(before, EventWatermark());
+    }
+
+    [Fact]
+    public void OutboxChangingDestinationExportsImmediatelyToNewPath()
+    {
+        New("survey");
+        Ok("boss", "project", "outbox", OutboxPath);
+        var bytes = File.ReadAllBytes(OutboxPath);
+        var mtime = File.GetLastWriteTimeUtc(OutboxPath);
+        var before = EventWatermark();
+        Assert.Equal(ManualSnapshotPath, Ok("boss", "project", "outbox", ManualSnapshotPath).GetProperty("snapshot_outbox").GetString());
+        var snapshot = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(ManualSnapshotPath));
+        Assert.Equal(before, snapshot.GetProperty("watermark").GetProperty("max_event_sequence").GetInt64());
+        Assert.Single(snapshot.GetProperty("tickets").EnumerateArray());
+        Assert.Equal(before, EventWatermark());
+        Assert.Equal(bytes, File.ReadAllBytes(OutboxPath));
+        Assert.Equal(mtime, File.GetLastWriteTimeUtc(OutboxPath));
+    }
+
+    [Fact]
+    public void OutboxSettingSamePathPreservesUnchangedFileAndRestoresDeletedFile()
+    {
+        New("survey");
+        Ok("boss", "project", "outbox", OutboxPath);
+        File.SetLastWriteTimeUtc(OutboxPath, DateTime.UtcNow.AddDays(-1));
+        var bytes = File.ReadAllBytes(OutboxPath);
+        var mtime = File.GetLastWriteTimeUtc(OutboxPath);
+        var before = EventWatermark();
+        Ok("boss", "project", "outbox", OutboxPath);
+        Assert.Equal(bytes, File.ReadAllBytes(OutboxPath));
+        Assert.Equal(mtime, File.GetLastWriteTimeUtc(OutboxPath));
+        File.Delete(OutboxPath);
+        Ok("boss", "project", "outbox", OutboxPath);
+        Assert.True(File.Exists(OutboxPath));
+        Assert.Equal(before, OutboxWatermark());
+        Assert.Single(OutboxSnapshot().GetProperty("tickets").EnumerateArray());
+        Assert.Equal(before, EventWatermark());
+    }
+
+    [Fact]
+    public void OutboxShowingAndClearingDoNotRestoreDeletedFile()
+    {
+        New("survey");
+        Ok("boss", "project", "outbox", OutboxPath);
+        File.Delete(OutboxPath);
+        var before = EventWatermark();
+        Assert.Equal(OutboxPath, Ok("operator", "project", "outbox").GetProperty("snapshot_outbox").GetString());
+        Assert.False(File.Exists(OutboxPath));
+        Assert.Equal("not set", Ok("boss", "project", "outbox", "off").GetProperty("snapshot_outbox").GetString());
+        Assert.False(File.Exists(OutboxPath));
+        Assert.Equal(before, EventWatermark());
+    }
+
+    [Fact]
     public void OutboxExportsRegisterTransitionProgressVerdictAndAcceptance()
     {
         Ok("boss", "project", "outbox", OutboxPath);
@@ -129,7 +204,19 @@ public sealed partial class WorkflowCliTests
         // A file used as a parent directory fails reliably even for privileged test users.
         var blocked = OutboxPath; File.WriteAllText(blocked, "not a directory");
         var path = Path.Combine(blocked, "viewer.json");
-        Ok("boss", "project", "outbox", path);
+        using (var settingOutput = new StringWriter())
+        using (var settingError = new StringWriter())
+        {
+            Assert.Equal(0, Program.Run(["--db", Db, "--workspace", root, "--mew-mew", MewMew, "--actor", "boss",
+                .. (json ? new[] { "--json" } : []), "project", "outbox", path], settingOutput, settingError));
+            if (json) Assert.Equal(path, JsonSerializer.Deserialize<JsonElement>(settingOutput.ToString()).GetProperty("snapshot_outbox").GetString());
+            else Assert.Contains(path, settingOutput.ToString());
+            Assert.DoesNotContain("Warning:", settingOutput.ToString());
+            Assert.Contains(path, settingError.ToString()); Assert.Contains("Warning:", settingError.ToString());
+            Assert.Single(settingError.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        }
+        Assert.Equal(path, Ok("operator", "project", "outbox").GetProperty("snapshot_outbox").GetString());
+        Assert.Equal("not a directory", File.ReadAllText(blocked));
         using var output = new StringWriter(); using var error = new StringWriter();
         Assert.Equal(0, Program.Run(["--db", Db, "--workspace", root, "--mew-mew", MewMew, "--actor", "operator",
             .. (json ? new[] { "--json" } : []), "register", "--title", "Still succeeds"], output, error));
