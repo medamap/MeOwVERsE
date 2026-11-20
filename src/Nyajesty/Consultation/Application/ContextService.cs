@@ -48,7 +48,7 @@ public sealed class ContextService(IContextSource source, IContextStorage storag
                     $"未確認の手動操作の有無: {(data.HasUnacknowledgedManualOperations ? "あり" : "なし")}" }.Concat(data.OpenItems)),
                 ["40_next.md"] = Page("次チケットと指示書への参照", data.Next),
                 ["50_memory.md"] = Page($"MemoryItem（重要度順、上限 {MemoryLimit} 件）", new[] {
-                    data.MemoryStorageAvailable ? "正本: DB memory_items。置換済み項目は除外。" : "DB memory_items は未導入。記憶の正本は未提供（0件）。" }
+                    data.MemoryStorageAvailable ? "正本: DB memory_items。置換済み項目は要約で表示。要約内の id から原文を参照可能。" : "DB memory_items は未導入。記憶の正本は未提供（0件）。" }
                     .Concat(memory.Select(m => $"- {m.Importance}: {m.Body} (id={m.ItemId}; kind={m.Kind}; source={m.SourceRef}; created_at={m.CreatedAt:O})")))
             };
             if (language?.Line is { } line) files["00_purpose.md"] += line + "\n";

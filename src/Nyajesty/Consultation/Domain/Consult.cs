@@ -17,7 +17,11 @@ public interface IConsultStore
     InstructionProposal Resolve(Guid proposal, ActorId actor, DateTimeOffset at, bool approve);
     void AppendMemory(MemoryItem item, ActorId actor, TicketId? ticket);
     IReadOnlyList<MemoryItem> ListMemory();
+    MemoryItem? RollupMemory(ActorId actor, TicketId? ticket,
+        Func<IReadOnlyList<MemoryItem>, MemoryRollupPlan?> plan);
     void SavePrompt(GeneratedPrompt prompt, ActorId actor);
     (string Reference, string Text) ReadInstruction(TicketId ticket);
     string ReadRelatedArtifacts(TicketId ticket);
 }
+
+public sealed record MemoryRollupPlan(MemoryItem Summary, IReadOnlyList<string> SourceIds);
