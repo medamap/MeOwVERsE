@@ -2,7 +2,7 @@
 
 この巻は、MeOwVERsE で人間の boss と chief Muse が、目的、指示、監査、受理をどうつなぐかを学ぶ手引きです。Administrator は監査の席を表し、人間と AI の権限まで同一になる呼び名ではありません。初めて読む方は001章から、今日の監査を進める方は003章から読んでください。操作時は付録で必須項目と既定値を確認します。
 
-実行管理は [Operator 巻](../Operator/000000_Operator_Index.md)、作業と報告は [Worker 巻](../Worker/000000_Worker_Index.md)、保全・復旧は [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md) が担当する範囲です。他巻のリンクは予定配置で、本巻作成時点では未作成です。本巻は、どこまで確認し、何を人間が決め、次の役へ何を渡すかに重点を置きます。
+実行管理は [Operator 巻](../Operator/000000_Operator_Index.md)、作業と報告は [Worker 巻](../Worker/000000_Worker_Index.md)、保全・復旧は [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md) が担当する範囲です。各巻の索引から、それぞれの手順を参照できます。本巻は、どこまで確認し、何を人間が決め、次の役へ何を渡すかに重点を置きます。
 
 2026年11月21日の本枝の CLI・運用資料・実装を基にしています。例の Actor、チケット、モデル、セッション、パスは実値へ置き換えます。boss の意思を AI の名乗りで代替せず、最終受理の委任経路も範囲と期限を確認して使います。
 

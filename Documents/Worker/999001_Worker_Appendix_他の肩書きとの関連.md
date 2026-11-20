@@ -11,6 +11,6 @@ Worker は一人で閉じた仕事ではありません。判断を受け取り�
 
 Operator の一次確認が済むと、最終監査へ handoff（引き継ぎパッケージ）を渡します。Worker は差分と証拠をそろえることで、その確認を助けます。他人が読んだことを代筆したり、他人のモデル・セッションを名乗ったりしません。
 
-[Operator 巻](../Operator/000000_Operator_Index.md)では投入・再開・一次確認を、[Administrator 巻](../Administrator/000000_Administrator_Index.md)では承認・監査・最終受理を学べます。[Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)は予定配置です。
+[Operator 巻](../Operator/000000_Operator_Index.md)では投入・再開・一次確認を、[Administrator 巻](../Administrator/000000_Administrator_Index.md)では承認・監査・最終受理を学べます。[Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)では保全・復旧を学べます。
 
 根拠: [運用手順](../../docs/operations.md)、[MV6 の引き継ぎ支援](../../docs/MeOwVERsE_MV6_Nyajesty機能定義.md)、[Operator の他の肩書きとの関連](../Operator/999001_Operator_Appendix_他の肩書きとの関連.md)。

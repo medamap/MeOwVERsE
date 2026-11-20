@@ -2,7 +2,7 @@
 
 この巻は、監査者の指示を worker の実行へつなぐ Operator（オペレーター、実行管理者）の手引きです。人間でも AI でも、対象と条件を確認し、担当を投入して進捗を見守り、証拠を監査へ戻す役割を学べます。初めての方は001章から、今日の投入は002章から、操作の前提と既定値は付録から読んでください。
 
-目的・承認・最終監査は [Administrator 巻](../Administrator/000000_Administrator_Index.md)、作業と報告は [Worker 巻](../Worker/000000_Worker_Index.md)、保全・復旧は [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)へつながります。Administrator は既存、Worker と Maintenance は予定配置です。
+目的・承認・最終監査は [Administrator 巻](../Administrator/000000_Administrator_Index.md)、作業と報告は [Worker 巻](../Worker/000000_Worker_Index.md)、保全・復旧は [Maintenance 巻](../Maintenance/000000_Maintenance_Index.md)へつながります。各巻の索引から、それぞれの手順を参照できます。
 
 2026年11月21日の本枝の CLI・実装・運用資料に基づきます。例の ID、パス、本文、モデル、session は実値へ置き換えます。共通の DB／workspace／MewMew 指定は [コマンド付録](999000_Operator_Appendix_オペレーター向けコマンド・オプション詳細.md)で確認してください。Operator の一次確認は最終監査・最終受理とは別で、merge/push は通常手順に含めません。
 
