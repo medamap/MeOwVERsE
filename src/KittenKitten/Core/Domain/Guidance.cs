@@ -1,6 +1,18 @@
 namespace MeOwVERsE.KittenKitten.Core.Domain;
 
 public enum JunctureKind { ProjectStart, MilestoneStart, MilestoneEnd, TicketStart, TicketComplete, BeforeMerge, BeforeDelivery }
+
+public static class JuncturePresentationPolicy
+{
+    // Project/milestone boundaries require boss presentation; routine events are their own record.
+    public static bool RequiresBossPresentation(this JunctureKind kind) => kind switch
+    {
+        JunctureKind.ProjectStart or JunctureKind.MilestoneStart or JunctureKind.MilestoneEnd => true,
+        JunctureKind.TicketStart or JunctureKind.TicketComplete or JunctureKind.BeforeMerge or JunctureKind.BeforeDelivery => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+}
+
 public sealed record DevelopmentMilestone(string Id, string Name, string Repository, string Branch,
     string State, DateTimeOffset CreatedAt, DateTimeOffset? ClosedAt = null,
     string? ProgressNote = null, DateTimeOffset? ProgressNoteAt = null, string? ProgressNoteBy = null);

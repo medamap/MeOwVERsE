@@ -138,25 +138,67 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
         Assert.Contains(Findings(), d => d.Code == "verdict-chain" && d.Subject == second.VerdictId.ToString());
     }
     [Theory]
-    [InlineData(TicketEventKind.ProjectStarted, JunctureKind.ProjectStart)]
-    [InlineData(TicketEventKind.MilestoneStarted, JunctureKind.MilestoneStart)]
-    [InlineData(TicketEventKind.MilestoneClosed, JunctureKind.MilestoneEnd)]
-    [InlineData(TicketEventKind.StatusChanged, JunctureKind.TicketStart)]
-    [InlineData(TicketEventKind.ForceApplied, JunctureKind.TicketComplete)]
-    [InlineData(TicketEventKind.VcsOperationStarted, JunctureKind.BeforeMerge)]
-    [InlineData(TicketEventKind.ArchiveBuilt, JunctureKind.BeforeDelivery)]
-    public void AllPassedJuncturesRequirePresentation(TicketEventKind kind, JunctureKind juncture)
+    [InlineData(TicketEventKind.ProjectStarted, JunctureKind.ProjectStart, true)]
+    [InlineData(TicketEventKind.MilestoneStarted, JunctureKind.MilestoneStart, true)]
+    [InlineData(TicketEventKind.MilestoneClosed, JunctureKind.MilestoneEnd, true)]
+    [InlineData(TicketEventKind.StatusChanged, JunctureKind.TicketStart, false)]
+    [InlineData(TicketEventKind.ForceApplied, JunctureKind.TicketComplete, false)]
+    [InlineData(TicketEventKind.VcsOperationStarted, JunctureKind.BeforeMerge, false)]
+    [InlineData(TicketEventKind.ArchiveBuilt, JunctureKind.BeforeDelivery, false)]
+    public void OnlyBossPresentationKindsRequirePresentation(TicketEventKind kind, JunctureKind juncture, bool requiresPresentation)
     {
         var entry = new TicketEvent(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, kind,
             To: juncture == JunctureKind.TicketStart ? TicketStatus.InProgress : TicketStatus.Accepted,
             Vcs: new(Guid.NewGuid(), Guid.NewGuid(), "merge", root, "github", "branch", "main", null, null, null));
         Events.Append(entry);
-        var id = GuidanceService.Detect(Events.GetAll()).Single().Id;
-        Assert.Contains(Findings(), d => d.Code == "juncture-unpresented" && d.Subject == id);
+        var detected = Assert.Single(GuidanceService.Detect(Events.GetAll()));
+        Assert.Equal(juncture, detected.Kind);
+        Assert.True(detected.Passed);
+        var id = detected.Id;
+        Assert.Equal(requiresPresentation, Findings().Any(d => d.Code == "juncture-unpresented" && d.Subject == id));
         Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.WizardCompleted, Guidance: new(JunctureId: id)));
-        Assert.Contains(Findings(), d => d.Code == "juncture-unpresented");
+        Assert.Equal(requiresPresentation, Findings().Any(d => d.Code == "juncture-unpresented"));
         Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, default, TicketEventKind.WizardPresented, Guidance: new(JunctureId: id)));
         Assert.DoesNotContain(Findings(), d => d.Code == "juncture-unpresented");
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RoutineTicketHistoryOnlyReportsUnpresentedProjectAndMilestoneBoundaries(bool closeMilestone)
+    {
+        var guidance = provider.GetRequiredService<GuidanceService>();
+        guidance.DefineStrategy(new(), actor);
+        guidance.Create("M1", "M1", root, actor);
+        for (var i = 0; i < 5; i++)
+        {
+            var ticket = Ticket();
+            guidance.Assign("M1", ticket.Id, actor);
+            Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id,
+                TicketEventKind.StatusChanged, To: TicketStatus.InProgress));
+            Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id,
+                TicketEventKind.StatusChanged, To: TicketStatus.Accepted));
+            Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id, TicketEventKind.ArchiveBuilt));
+            var vcs = new VcsEvidence(Guid.NewGuid(), Guid.NewGuid(), "merge", root, "github", "ticket/" + ticket.Id,
+                "milestone/M1", null, null, null);
+            Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id, TicketEventKind.VcsOperationStarted, Vcs: vcs));
+            Events.Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow, actor, ticket.Id, TicketEventKind.VcsOperationCompleted,
+                Vcs: vcs with { MergedAt = DateTimeOffset.UtcNow }));
+        }
+        guidance.PrepareDelivery(actor, "Deliver M1");
+        if (closeMilestone) guidance.Close("M1", actor);
+
+        var history = Events.GetAll();
+        Assert.DoesNotContain(history, e => e.EventKind == TicketEventKind.WizardPresented);
+        var detected = guidance.Detect();
+        var expectedKinds = new[] { JunctureKind.ProjectStart, JunctureKind.MilestoneStart }
+            .Concat(closeMilestone ? new[] { JunctureKind.MilestoneEnd } : []).ToArray();
+        var boundaries = detected.Where(j => expectedKinds.Contains(j.Kind)).ToArray();
+        Assert.Equal(expectedKinds.Order(), boundaries.Select(j => j.Kind).Order());
+        foreach (var kind in new[] { JunctureKind.TicketStart, JunctureKind.TicketComplete, JunctureKind.BeforeMerge, JunctureKind.BeforeDelivery })
+            Assert.Equal(5, detected.Count(j => j.Kind == kind && j.Passed));
+        Assert.Single(detected, j => j.Kind == JunctureKind.BeforeDelivery && !j.Passed);
+        var findings = Findings().Where(d => d.Code == "juncture-unpresented").ToArray();
+        Assert.Equal(boundaries.Select(j => j.Id).Order(), findings.Select(d => d.Subject).Order());
     }
     [Fact]
     public void BeforeMergeAndDeliveryDoNotWarnBeforePassingAndUnrelatedPresentationDoesNotHideMissingOne()
