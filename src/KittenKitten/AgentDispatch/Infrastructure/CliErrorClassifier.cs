@@ -33,12 +33,12 @@ public sealed class CliErrorClassifier
         var kind = rules.FirstOrDefault(rule => rule.Patterns.Any(pattern =>
             evidence.Contains(pattern, StringComparison.OrdinalIgnoreCase)))?.Kind ?? ErrorKind.unknown;
         return new AdapterError("cli_failed", kind, "CLI execution or protocol failed.",
-            evidence.Length > 8192 ? evidence[^8192..] : evidence);
+            evidence.Length == 0 ? null : evidence.Length > 8192 ? evidence[^8192..] : evidence);
     }
 
-    internal static string EvidenceTail(IEnumerable<string> output, IEnumerable<string> stderr)
+    internal static string? EvidenceTail(IEnumerable<string> output, IEnumerable<string> stderr)
     {
         var evidence = string.Join('\n', output.Concat(stderr));
-        return evidence.Length > 8192 ? evidence[^8192..] : evidence;
+        return evidence.Length == 0 ? null : evidence.Length > 8192 ? evidence[^8192..] : evidence;
     }
 }

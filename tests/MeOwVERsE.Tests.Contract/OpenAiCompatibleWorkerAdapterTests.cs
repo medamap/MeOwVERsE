@@ -94,8 +94,8 @@ public sealed class OpenAiCompatibleWorkerAdapterTests
     {
         var error = new ApiErrorClassifier().Classify(new(418, "unrecognized", false, false, new string('x', 9000) + "TAIL"));
         Assert.Equal(ErrorKind.unknown, error.Kind);
-        Assert.Equal(8192, error.Details.Length);
-        Assert.EndsWith("TAIL", error.Details);
+        Assert.Equal(8192, Assert.IsType<string>(error.Details).Length);
+        Assert.EndsWith("TAIL", Assert.IsType<string>(error.Details));
         // Prose is not a structured code and cannot turn an unknown 400 into context.
         Assert.Equal(ErrorKind.unknown, new ApiErrorClassifier().Classify(new(400, null, false, false, "context_length_exceeded")).Kind);
     }

@@ -18,6 +18,23 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 - `system:zipdekure` は migration 0018 が登録する自動イベント主体。通常の Registry API で登録・変更せず、担当・worker・判定・boss・委任等の操作主体には使わない。
 - プロジェクト初期化が引き継ぐ Actor は boss のみ。その他はプロジェクト DB に `RegistryService.RegisterActor` / `UpdateProbe` / `SetState` 等のサービス API で登録する。既設 DB に bootstrap を再実行しない。
 
+### CLI JSON エラー形式（ERROR-DTO、v1.1 への移行）
+
+`--json` でコマンドが失敗したときの stdout は、従来の `{ "error": "message" }` から
+`{ "code": "cli_failed", "kind": "unknown", "message": "--db requires a value.", "details": null }`
+という統一 DTO に変更した。これは意図的な wire の破壊的変更。
+外部スクリプトで `.error` を読んでいた場合は `.message` に移行し、分岐には `.code` と `.kind` を使う。
+DTO の外側に `error` キーはない。通常モードは stderr へエラーを出し、終了コードは従来どおり。
+予期しない失敗は両モードで `An unexpected error occurred.` とし、内部情報やスタックトレースを公開しない。
+
+`kind` は adapter と共通の `auth / quota / context / model_unavailable / network / sandbox / unknown`。
+例外からの完全な対応表は [MV5 §1.1](MeOwVERsE_MV5_プロトコル設計.md#11-統一エラー-dtoerror-dto実装済み) を参照。
+既存 adapter エラーは `code`、`kind`、`message`、証拠を保持し、文脈がないエラーの `details` は `null`。
+`probe` / `actor probe` の成功応答に含まれる診断用 `error` は引き続きネストした DTO（または null）であり、
+プローブ診断が返れば終了コード0という既存動作を維持する。
+MCP ツール失敗も `isError: true` の text content に同じ DTO の JSON を返す。
+
+
 ## プローブと指示パッケージ
 
 ```sh
@@ -29,7 +46,7 @@ kk --actor operator --json prompt <ticket>
 
 `probe` は boss 専用。worker CLI をプローブして登録簿のスナップショットを更新し、認証成功かつエラーなしなら Disabled の担当者を Active にする。結果は `actor probe` と同じ `{snapshot, is_authenticated, error}`。失敗時は有効化しない。プローブ結果を取得できれば失敗結果でも終了コード0となる既存仕様なので、`is_authenticated` と `error` を確認する。
 
-`prompt` は Active な非 system Actor が利用できる。対象チケットの MewMew 相対 `instruction_ref` が指す非空の指示書、requires_info 先の最新レポート、生成した全6文脈を、既存サービスの共通アセンブラーで単一コードブロックにする。未提出レポートは既存経路どおり「成果物未提出」と表示し、参照済みファイルが欠落していればエラーにする。通常出力はコードブロックのみ。`--json` は `{ticket_id: {value}, instruction_ref, context_stamp: {generated_at, last_event_id, last_event_sequence}, text}` で、`text` が同じパッケージ本文。入力不足・読取失敗時は部分本文を出さず、通常は stderr、`--json` は `{error}` を返して終了コード1。
+`prompt` は Active な非 system Actor が利用できる。対象チケットの MewMew 相対 `instruction_ref` が指す非空の指示書、requires_info 先の最新レポート、生成した全6文脈を、既存サービスの共通アセンブラーで単一コードブロックにする。未提出レポートは既存経路どおり「成果物未提出」と表示し、参照済みファイルが欠落していればエラーにする。通常出力はコードブロックのみ。`--json` は `{ticket_id: {value}, instruction_ref, context_stamp: {generated_at, last_event_id, last_event_sequence}, text}` で、`text` が同じパッケージ本文。入力不足・読取失敗時は部分本文を出さず、通常は stderr、`--json` は `{code, kind, message, details}` を返して終了コード1。
 
 両コマンドともチケットの状態を遷移させず、チケットイベントを追記しない。通常起動時の実行復旧・委任の失効記録も行わない。`prompt` は ContextFiles を再生成するが、提案作成・承認や生成プロンプト行の保存は行わない。JSON アダプターの `generate_prompt` は従来どおり承認済み proposal UUID を受け取り、その来歴と生成結果を保存する。
 

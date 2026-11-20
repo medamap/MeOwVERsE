@@ -31,6 +31,15 @@ public sealed class DocumentCliTests : IDisposable
     {
         var r = Call(args); Assert.True(r.Code == 0, r.Body.ToString() + r.Error); Assert.Equal("", r.Error); return r.Body;
     }
+    private static void AssertUnexpected(JsonElement error)
+    {
+        Assert.Equal(new[] { "code", "kind", "message", "details" }, error.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("cli_failed", error.GetProperty("code").GetString());
+        Assert.Equal("unknown", error.GetProperty("kind").GetString());
+        Assert.Equal("An unexpected error occurred.", error.GetProperty("message").GetString());
+        Assert.Equal(JsonValueKind.Null, error.GetProperty("details").ValueKind);
+    }
+
     [Fact]
     public void RegisterAndBatchCaptureInstructions()
     {
@@ -58,8 +67,9 @@ public sealed class DocumentCliTests : IDisposable
         var existing = Ok("register", "--title", "existing").GetProperty("id").GetString()!;
         var result = Call("register", "--title", "failed", "--instruction", reference, "--relates", existing);
         Assert.NotEqual(0, result.Code); Assert.Equal("", result.Error);
-        var error = result.Body.GetProperty("error").GetString()!;
-        Assert.Contains("Instruction capture failed", error); Assert.Contains($"({reference}): ", error);
+        var error = result.Body.GetProperty("message").GetString()!;
+        if (reference == "unreadable.md") AssertUnexpected(result.Body);
+        else { Assert.Contains("Instruction capture failed", error); Assert.Contains($"({reference}): ", error); }
         Assert.Single(Ok("list").EnumerateArray());
         Assert.NotEqual(0, Call("show", "KKT-0002").Code);
         Assert.Empty(Ok("show", existing).GetProperty("relations").EnumerateArray());
@@ -85,9 +95,9 @@ public sealed class DocumentCliTests : IDisposable
         File.WriteAllText(batch, """{"tickets":[{"key":"good","title":"good","instruction_ref":"good.md"},{"key":"bad","title":"bad","instruction_ref":"bad.md"},{"key":"plain","title":"plain"}],"relations":[{"from":"good","to":"bad","kind":"relates"}]}""");
         var result = Call("register-batch", batch);
         Assert.NotEqual(0, result.Code); Assert.Equal("", result.Error);
-        var error = result.Body.GetProperty("error").GetString()!;
-        Assert.Contains("ticket 'bad' (bad.md): ", error);
-        if (storageFailure) Assert.Contains("capture storage failure", error);
+        var error = result.Body.GetProperty("message").GetString()!;
+        if (storageFailure) AssertUnexpected(result.Body);
+        else Assert.Contains("ticket 'bad' (bad.md): ", error);
         Assert.Empty(Ok("list").EnumerateArray());
         foreach (var id in new[] { "KKT-0001", "KKT-0002", "KKT-0003" }) Assert.NotEqual(0, Call("show", id).Code);
         Assert.Empty(Ok("document", "versions", "good.md").EnumerateArray());
@@ -116,7 +126,12 @@ public sealed class DocumentCliTests : IDisposable
         }
         var result = Call("register", "--title", "failed", "--instruction", "instruction.md");
         Assert.NotEqual(0, result.Code);
-        Assert.Contains("ticket storage failure", result.Body.GetProperty("error").GetString());
+        AssertUnexpected(result.Body);
+        using var humanOutput = new StringWriter(); using var humanError = new StringWriter();
+        Assert.Equal(1, Program.Run(["--db", Db, "--workspace", root, "--mew-mew", Mew, "--actor", "operator",
+            "register", "--title", "failed", "--instruction", "instruction.md"], humanOutput, humanError));
+        Assert.Equal("", humanOutput.ToString());
+        Assert.Equal("An unexpected error occurred." + Environment.NewLine, humanError.ToString());
         Assert.Empty(Ok("list").EnumerateArray());
         AssertCounts(0, 0, 0, 0, 0);
     }

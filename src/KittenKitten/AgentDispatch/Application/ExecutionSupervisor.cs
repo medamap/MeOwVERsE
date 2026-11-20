@@ -449,5 +449,5 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     private static ExecutionResult Failure(string code, string message) =>
-        new(false, null, new(code, ErrorKind.unknown, message, ""));
+        new(false, null, new(code, ErrorKind.unknown, message));
 }

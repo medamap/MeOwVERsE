@@ -98,7 +98,7 @@ public sealed class WorkerAdapterTests : IDisposable
         var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
         Assert.False(result.Succeeded);
         Assert.Equal(kind, result.Error!.Kind);
-        Assert.Contains("type", result.Error.Details);
+        Assert.Contains("type", Assert.IsType<string>(result.Error.Details));
     }
 
     [Fact(DisplayName = "T-ADP04: Probe supplies the MV5 snapshot JSON shape")]
@@ -191,8 +191,10 @@ public sealed class WorkerAdapterTests : IDisposable
     public async Task MissingExecutableReturnsFailure()
     {
         await using var adapter = new FakeWorkerAdapter(new(Path.Combine(directory, "missing")));
-        Assert.False((await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout)).Succeeded);
-        Assert.NotNull((await adapter.ProbeAsync().WaitAsync(Timeout)).Error);
+        var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
+        Assert.False(result.Succeeded);
+        Assert.Equal(ErrorMapper.UnexpectedError, result.Error);
+        Assert.Equal(ErrorMapper.UnexpectedError, (await adapter.ProbeAsync().WaitAsync(Timeout)).Error);
     }
 
     private string CustomScript(string body)
@@ -327,7 +329,7 @@ public sealed class WorkerAdapterTests : IDisposable
         Assert.Equal(ErrorKind.quota, classifier.Classify(1, ["CUSTOM MARKER"], [])!.Kind);
         Assert.Equal(ErrorKind.unknown, classifier.Classify(1, ["authentication failed"], [])!.Kind);
         Assert.Null(classifier.Classify(0, ["custom marker"], []));
-        Assert.Equal(8192, classifier.Classify(1, [new string('x', 10000)], [])!.Details.Length);
+        Assert.Equal(8192, Assert.IsType<string>(classifier.Classify(1, [new string('x', 10000)], [])!.Details).Length);
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(classifier.Classify(1, ["custom marker"], [])));
         Assert.Equal(new[] { "code", "details", "kind", "message" },
             json.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray());

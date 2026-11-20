@@ -573,7 +573,7 @@ public sealed class ProjectInitializationTests : IDisposable
         using var output = new StringWriter(); using var error = new StringWriter();
         Assert.Equal(1, MeOwVERsE.Cli.Program.Run(["--registry-db", Database, "--actor", "boss", "--json",
             "project", "init", "--plan", file], output, error));
-        var message = JsonDocument.Parse(output.ToString()).RootElement.GetProperty("error").GetString()!;
+        var message = JsonDocument.Parse(output.ToString()).RootElement.GetProperty("message").GetString()!;
         Assert.Contains("snake_case", message);
         Assert.Contains(key, message);
         Assert.Equal(0L, Scalar(Database, "SELECT COUNT(*) FROM project_initializations"));

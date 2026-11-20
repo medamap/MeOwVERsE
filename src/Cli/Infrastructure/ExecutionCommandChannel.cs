@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.Core.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 
 namespace MeOwVERsE.Cli.Infrastructure;
 
@@ -11,7 +12,7 @@ namespace MeOwVERsE.Cli.Infrastructure;
 /// The owner alone calls ExecutionSupervisor, preserving its completion/interruption serialization.</summary>
 public static class ExecutionCommandChannel
 {
-    private sealed record Reply(ExecutionSession? Session, string? Error);
+    private sealed record Reply(ExecutionSession? Session, AdapterError? Error);
 
     private static string Name(string scope, TicketId ticket) => "meowverse-" +
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(scope + "\n" + ticket.Value)))[..32];
@@ -32,9 +33,9 @@ public static class ExecutionCommandChannel
         try
         {
             var result = await interrupt();
-            reply = new(result.Session, result.Succeeded ? null : result.Error?.Message ?? "Interruption failed.");
+            reply = new(result.Session, result.Succeeded ? null : result.Error ?? ErrorMapper.UnexpectedError);
         }
-        catch (Exception ex) { reply = new(null, ex.Message); }
+        catch (Exception ex) { reply = new(null, ErrorMapper.FromException(ex)); }
         try { await writer.WriteLineAsync(JsonSerializer.Serialize(reply).AsMemory(), deadline.Token); }
         catch (IOException) { /* Requester disconnected; the supervisor's result is already persisted. */ }
     }
@@ -51,6 +52,6 @@ public static class ExecutionCommandChannel
         await writer.WriteLineAsync("interrupt".AsMemory(), deadline.Token);
         var reply = JsonSerializer.Deserialize<Reply>(await reader.ReadLineAsync(deadline.Token)
             ?? throw new IOException("Execution owner disconnected."))!;
-        return reply.Error is null && reply.Session is not null ? reply.Session : throw new InvalidOperationException(reply.Error);
+        return reply.Error is null && reply.Session is not null ? reply.Session : throw new FrameworkErrorException(reply.Error ?? ErrorMapper.UnexpectedError);
     }
 }

@@ -141,7 +141,7 @@ public sealed class CodexWorkerAdapterTests : IDisposable
         var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
         Assert.False(result.Succeeded);
         Assert.Equal(kind, result.Error!.Kind);
-        Assert.NotEmpty(result.Error.Details);
+        Assert.NotEmpty(Assert.IsType<string>(result.Error.Details));
     }
 
     [Fact(DisplayName = "T-ADP04 Codex: runtime version, stderr auth and model slugs snapshot")]
@@ -259,8 +259,10 @@ public sealed class CodexWorkerAdapterTests : IDisposable
     public async Task MissingExecutableReturnsOperationalFailures()
     {
         await using var adapter = new CodexWorkerAdapter(Path.Combine(directory, "missing"));
-        Assert.False((await adapter.SpawnAsync(Spawn())).Succeeded);
-        Assert.NotNull((await adapter.ProbeAsync()).Error);
+        var result = await adapter.SpawnAsync(Spawn());
+        Assert.False(result.Succeeded);
+        Assert.Equal(ErrorMapper.UnexpectedError, result.Error);
+        Assert.Equal(ErrorMapper.UnexpectedError, (await adapter.ProbeAsync()).Error);
     }
 
     [Fact]

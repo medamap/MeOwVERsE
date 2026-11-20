@@ -188,8 +188,8 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
                 // Failure to launch is an operational failure, not an uncaught spawn exception.
                 run = new Run(new Process());
                 run.Process.Dispose();
-                run.Completion = Task.FromResult(new WorkerCompletion(null, false,
-                    errors.Classify(null, [], [ex.Message]), [], [ex.Message]));
+                var failure = ErrorMapper.FromException(ex);
+                run.Completion = Task.FromResult(new WorkerCompletion(null, false, failure, [], [failure.Message]));
                 captured.TrySetResult(null);
             }
             pending.Add(run);
@@ -223,7 +223,7 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
         catch (InvalidOperationException) { /* Already exited/disposed. */ }
     }
 
-    private static AdapterError ProtocolError(string code, string message) => new(code, ErrorKind.unknown, message, "");
+    private static AdapterError ProtocolError(string code, string message) => new(code, ErrorKind.unknown, message);
 
     public async ValueTask DisposeAsync()
     {
