@@ -11,7 +11,7 @@ internal sealed class SqliteContextSource(string connectionString, string worksp
 {
     public ContextSnapshot Read()
     {
-        var activeDelegations = delegations?.ListActive() ?? [];
+        var activeDelegations = delegations?.ListActive(reconcile: false) ?? [];
         using var connection = new SqliteConnection(connectionString);
         connection.Open();
         using var transaction = connection.BeginTransaction(deferred: true);

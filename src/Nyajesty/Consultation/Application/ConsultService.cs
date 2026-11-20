@@ -80,14 +80,33 @@ public sealed class InstructionProposalService(IConsultStore store, RegistryServ
             ?? throw new KeyNotFoundException("Proposal does not exist.");
         if (source.State != ProposalState.Registered || source.ConfirmedAt is null || source.InstructionRef is null)
             throw new InvalidOperationException("Prompt requires a registered, approved proposal.");
-        var generated = await context.RegenerateAsync(cancellationToken);
-        var body = $"# 指示パッケージ: {source.TicketId}\nproposal_id: {source.ProposalId:D}\nconfirmed_at: {source.ConfirmedAt:O}\ninstruction_ref: {source.InstructionRef}\n\n" +
-            source.Draft + "\n\n# requires_info 成果物\n" + store.ReadRelatedArtifacts(source.TicketId) +
-            "\n\n# 関連文脈\n" + string.Join("\n", generated.Files.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"## {p.Key}\n{p.Value}"));
-        var fence = new string('`', Math.Max(3, System.Text.RegularExpressions.Regex.Matches(body, "`+").Select(m => m.Length + 1).DefaultIfEmpty(3).Max()));
+        var package = await AssembleAsync(source.TicketId, source.InstructionRef, source.Draft,
+            $"proposal_id: {source.ProposalId:D}\nconfirmed_at: {source.ConfirmedAt:O}\n", cancellationToken);
         var result = new GeneratedPrompt(Guid.NewGuid(), clock.UtcNow, source.ProposalId, source.ConfirmedAt.Value,
-            source.InstructionRef, generated.Stamp, fence + "text\n" + body + "\n" + fence);
+            source.InstructionRef, package.ContextStamp, package.Text);
         store.SavePrompt(result, actor);
         return result;
+    }
+
+    public async Task<GeneratedTicketPrompt> GeneratePromptAsync(ActorId actor, TicketId ticket,
+        CancellationToken cancellationToken = default)
+    {
+        if (!registry.CanAssign(actor))
+            throw new UnauthorizedAccessException("An active registered Actor is required.");
+        var instruction = store.ReadInstruction(ticket);
+        return await AssembleAsync(ticket, instruction.Reference, instruction.Text, "", cancellationToken);
+    }
+
+    private async Task<GeneratedTicketPrompt> AssembleAsync(TicketId ticket, string instructionRef, string instruction,
+        string provenance, CancellationToken cancellationToken)
+    {
+        // Read required artifacts before publishing context or emitting any package.
+        var artifacts = store.ReadRelatedArtifacts(ticket);
+        var generated = await context.RegenerateAsync(cancellationToken);
+        var body = $"# 指示パッケージ: {ticket}\n" + provenance + $"instruction_ref: {instructionRef}\n\n" +
+            instruction + "\n\n# requires_info 成果物\n" + artifacts +
+            "\n\n# 関連文脈\n" + string.Join("\n", generated.Files.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"## {p.Key}\n{p.Value}"));
+        var fence = new string('`', Math.Max(3, System.Text.RegularExpressions.Regex.Matches(body, "`+").Select(m => m.Length + 1).DefaultIfEmpty(3).Max()));
+        return new(ticket, instructionRef, generated.Stamp, fence + "text\n" + body + "\n" + fence);
     }
 }

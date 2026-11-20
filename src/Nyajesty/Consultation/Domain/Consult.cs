@@ -9,6 +9,7 @@ public sealed record InstructionProposal(Guid ProposalId, TicketId TicketId, str
     DateTimeOffset? ConfirmedAt = null, ActorId? ResolvedBy = null, string? InstructionRef = null);
 public sealed record GeneratedPrompt(Guid PromptId, DateTimeOffset GeneratedAt, Guid ProposalId, DateTimeOffset ConfirmedAt, string InstructionRef,
     ContextStamp ContextStamp, string Text);
+public sealed record GeneratedTicketPrompt(TicketId TicketId, string InstructionRef, ContextStamp ContextStamp, string Text);
 public interface IConsultStore
 {
     void AddProposal(InstructionProposal proposal);
@@ -17,5 +18,6 @@ public interface IConsultStore
     void AppendMemory(MemoryItem item, ActorId actor, TicketId? ticket);
     IReadOnlyList<MemoryItem> ListMemory();
     void SavePrompt(GeneratedPrompt prompt, ActorId actor);
+    (string Reference, string Text) ReadInstruction(TicketId ticket);
     string ReadRelatedArtifacts(TicketId ticket);
 }

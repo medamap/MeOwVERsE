@@ -28,10 +28,12 @@ public sealed class DelegationService(IDelegationStore store, IGuidanceStore gui
         store.Save(grant); Record(grant, boss, TicketEventKind.DelegationGranted); tx.Commit();
         Publish(grant, MessageType.DelegationGranted); return grant;
     }
-    public IReadOnlyList<Delegation> ListActive()
+    public IReadOnlyList<Delegation> ListActive(bool reconcile = true)
     {
-        Reconcile();
-        return store.List().Where(g => g.RevokedAt is null).ToArray();
+        if (reconcile) Reconcile();
+        return store.List().Where(g => g.RevokedAt is null &&
+            !(g.ExpiresAt <= clock.UtcNow) &&
+            (g.Scope.Milestone is not { } id || guidance.Milestones().Any(m => m.Id == id && m.State == "active"))).ToArray();
     }
     public void Reconcile()
     {

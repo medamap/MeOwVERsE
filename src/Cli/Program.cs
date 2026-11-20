@@ -101,7 +101,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "actor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -207,7 +207,7 @@ public static class Program
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
-            services.AddContextFiles(connection, workspace, mewMew);
+            services.AddConsultSqlite(connection, workspace, mewMew);
             if (projectCommand || help)
             {
                 services.AddProjectRegistrySqlite(connection);
@@ -248,7 +248,7 @@ public static class Program
                     worker ? "probe" : null, state: worker ? ActorState.Disabled : ActorState.Active));
                 Emit(ActorView(registered));
             });
-            app.Add("actor probe", async ([Argument] string id) =>
+            async Task ProbeActor([Argument] string id)
             {
                 registryService.RequireBoss(actor);
                 var target = new ActorId(id);
@@ -259,10 +259,17 @@ public static class Program
                 // ProbeResult deliberately ignores Error and IsAuthenticated in its persisted
                 // contract. Surface both explicitly without changing that contract.
                 Emit(new { snapshot = probe, is_authenticated = probe.IsAuthenticated, error = probe.Error });
+            }
+            app.Add("actor probe", ProbeActor);
+            app.Add("probe", ProbeActor);
+            app.Add("prompt", async ([Argument] string id) =>
+            {
+                var prompt = await provider.GetRequiredService<InstructionProposalService>().GeneratePromptAsync(actor, new TicketId(id));
+                if (json) Emit(prompt); else output.WriteLine(prompt.Text);
             });
             app.Add("actor list", () => Emit(registryService.ListActors().Select(ActorView).ToArray()));
             var ticketing = provider.GetRequiredService<TicketingService>();
-            if (!help && !projectCommand && remaining.FirstOrDefault() is not ("context" or "handoff" or "handoff-confirm" or "handoff-status"))
+            if (!help && !projectCommand && remaining.FirstOrDefault() is not ("probe" or "prompt" or "context" or "handoff" or "handoff-confirm" or "handoff-status"))
             {
                 var hub = new CentralHub();
                 foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
@@ -286,7 +293,7 @@ public static class Program
             var vcs = provider.GetRequiredService<VcsService>();
             var guidance = provider.GetRequiredService<GuidanceService>();
             var delegations = provider.GetRequiredService<DelegationService>();
-            if (!help) delegations.Reconcile();
+            if (!help && remaining.FirstOrDefault() is not ("probe" or "prompt")) delegations.Reconcile();
             app.Add("delegation grant", (string operations, string reason, string? milestone = null, DateTimeOffset? expires = null) =>
                 Emit(delegations.Grant(actor, workspace, milestone,
                     operations.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Parse<DelegatedOperation>).ToArray(), expires, reason)));

@@ -116,6 +116,23 @@ internal sealed class SqliteConsultStore(SqliteTicketingDatabase database, ITick
         return true;
     });
 
+    public (string Reference, string Text) ReadInstruction(TicketId ticket) => database.Run(() =>
+    {
+        using var command = database.Command("SELECT instruction_ref FROM tickets WHERE ticket_id=$ticket", ("$ticket", ticket.Value));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) throw new KeyNotFoundException("Ticket does not exist.");
+        var reference = Optional(reader, 0);
+        if (string.IsNullOrWhiteSpace(reference))
+            throw new InvalidOperationException($"Ticket '{ticket}' requires an instruction document.");
+        var path = Path.GetFullPath(reference, mewMew);
+        if (Path.IsPathRooted(reference) || !path.StartsWith(Path.GetFullPath(mewMew) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidDataException("Instruction reference must be relative to MewMew.");
+        if (!File.Exists(path)) throw new FileNotFoundException($"Instruction document '{reference}' for ticket '{ticket}' is missing.");
+        var text = File.ReadAllText(path);
+        if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException($"Instruction document '{reference}' is empty.");
+        return (reference, text);
+    });
+
     public string ReadRelatedArtifacts(TicketId ticket) => database.Run(() =>
     {
         using var command = database.Command("""
