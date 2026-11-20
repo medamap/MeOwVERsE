@@ -402,6 +402,55 @@ and `--full` behavior are retained. An existing format-1 file with the same
 watermark is left unchanged; use `--full` to force its upgrade. Editing only a
 live instruction file also requires `--full` when no new event was recorded.
 
+### Automatic snapshot outbox (CLI only)
+
+Configure one destination file per project:
+
+```sh
+kk project outbox --actor operator                  # show path, or "not set"
+kk project outbox ../viewer/project.json --actor boss
+kk project outbox off --actor boss                  # remove setting
+```
+
+The `snapshot_outbox` project `meta` key stores the path without a schema
+migration. Absolute paths are accepted; relative paths resolve against the
+project workspace, not the invoking shell's directory. Setting stores an
+absolute path and reading also normalizes it against the workspace. With an
+installation registry, this command uses the selected project's datastore,
+like `project wind` and `project language`. Showing requires an active registered
+non-system actor; setting and clearing require an active human boss through
+the existing `RegistryService.RequireBoss` authorization. Setting the destination
+does not itself record an event or force an initial export; use `kk snapshot
+--out <path>` for an immediate initial publication if needed.
+
+For CLI commands, the events watermark (`MAX(events.rowid)`, zero for an empty
+log) is captured before dispatch, including before ordinary startup work.
+After successful completion, an advanced watermark triggers the existing
+format-2 `SnapshotExporter` at the configured destination. This includes
+registration, transitions, progress, verdict and acceptance events. Commands
+that append no events leave the file's content and modification time unchanged;
+argument binding failures happen before startup, record nothing and do not
+export. Failed commands do not publish. `snapshot` itself is excluded and
+writes only to its explicit `--out` destination. With no outbox configured,
+the hook returns after the meta read and performs no watermark query or export.
+Clearing stops publication and retains the last exported file.
+
+Publication is read-only with respect to project state, records no events,
+uses the exporter's existing atomic replacement, and preserves an existing file
+when its watermark is unchanged. The destination's parent directory must already
+exist and be writable. Existing exporter protection applies: choose a destination
+outside the datastore's directory and the MewMew directory. If publication fails,
+the original command output and exit status stand; one warning line on stderr
+names the outbox path and failure. In `--json` mode stdout remains the normal
+command payload. The next successful CLI command that advances the watermark
+will retry publication; a read-only command does not retry it.
+
+A file watcher on the outbox file (or its parent directory to observe atomic
+replacement) is the intended transport trigger for a progress viewer. Changes
+made through the Nyajesty Host/panels do **not** trigger auto-export in this
+implementation; a future Host hook can add that boundary. A later CLI export
+includes those persisted changes along with its own events.
+
 Progress is self-reported: the framework records and displays it, never verifies
 or gates it. Percentages may decrease; there is no monotonicity or truthfulness
 check, and progress reports do not change the ticket status.

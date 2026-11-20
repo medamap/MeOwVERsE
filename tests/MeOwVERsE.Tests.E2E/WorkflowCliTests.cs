@@ -20,7 +20,7 @@ using Xunit;
 
 namespace MeOwVERsE.Tests.E2E;
 
-public sealed class WorkflowCliTests : IDisposable
+public sealed partial class WorkflowCliTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "kkt0208-" + Guid.NewGuid().ToString("N"));
     private string Db => Path.Combine(root, "project.db");
@@ -1097,5 +1097,10 @@ public sealed class WorkflowCliTests : IDisposable
         }
     }
 
-    public void Dispose() => Directory.Delete(root, true);
+    public void Dispose()
+    {
+        Directory.Delete(root, true);
+        File.Delete(OutboxPath);
+        File.Delete(ManualSnapshotPath);
+    }
 }
