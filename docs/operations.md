@@ -224,3 +224,45 @@ the tickets in the cycle, including self-blocking.
 `register-batch` retains its explicit `relations: [{"from": ..., "to": ..., "kind": ...}]`
 format and stored direction; its ticket items do not mirror registration relation
 options. It validates the resulting graph, including existing tickets, atomically.
+
+
+## In-flight progress: calm, breeze, gout
+
+Choose a project default with `kk project wind calm|breeze|gout --actor <actor>`;
+`kk project wind --actor <actor>` shows it. The default is `calm` when unset.
+The value is stored in the project's `meta.progress_wind` setting. Setting it
+requires an active registered non-system actor, as with project switching;
+it does not require boss authority. Reading uses the usual registered
+non-system CLI actor requirement.
+
+- **calm**（無風）: silent until completion; the worker prompt is unchanged.
+- **breeze**（温風）: one line describing what is being built now, such as
+  `[42%] Display()メソッド実装中`.
+- **gout**（痛風）: also include problems encountered, impressions, and current state.
+
+`kk spawn <ticket-id> --actor <actor> --progress-wind breeze` overrides the
+project default for that execution only, without saving the override.
+Workers classify their own ticket's size and follow this cadence:
+
+| Ticket size | Report cadence |
+| --- | --- |
+| Small | Every 50% (or only at completion) |
+| Medium | Every 25% |
+| Large | Every 10% or 5% |
+
+From the worker's working directory, report with:
+
+```sh
+kk progress <ticket-id> --actor <actor> --percent 42 --note "[42%] Display()メソッド実装中"
+```
+
+The ticket must be `InProgress`, percent must be an integer from 0 through 100,
+and the required note must contain 1–500 characters (not just whitespace).
+Report completion before leaving `InProgress`. An active registered non-system
+actor may report; boss authority and ticket assignment are not required.
+Snapshot format 1 exposes each ticket's newest report as
+`latest_progress: {percent, note, at, by}`, or `null` when absent.
+
+Progress is self-reported: the framework records and displays it, never verifies
+or gates it. Percentages may decrease; there is no monotonicity or truthfulness
+check, and progress reports do not change the ticket status.

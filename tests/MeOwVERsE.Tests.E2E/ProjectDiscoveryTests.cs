@@ -85,6 +85,31 @@ public sealed class ProjectDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task WorkerCanReportProgressAndSetWindFromNestedWorkingDirectory()
+    {
+        Seed(Database);
+        string id;
+        var connection = new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString();
+        var services = new ServiceCollection(); services.AddTicketingSqlite(connection).AddRegistrySqlite(connection);
+        using (var provider = services.BuildServiceProvider())
+        {
+            var ticketing = provider.GetRequiredService<TicketingService>();
+            var ticket = ticketing.RegisterTicket("Working", new("boss")).Value!;
+            id = ticket.Id.Value;
+            Assert.True(ticketing.Transition(ticket.Id, TicketStatus.Ready, new("boss")).Success);
+            Assert.True(ticketing.Transition(ticket.Id, TicketStatus.InProgress, new("boss")).Success);
+        }
+        var set = await Invoke(Deep, ["kk", "project", "wind", "breeze"]);
+        Assert.True(set.Code == 0, set.Json.ToString());
+        var get = await Invoke(Deep, ["kk", "project", "wind"]);
+        Assert.Equal("breeze", get.Json.GetProperty("progress_wind").GetString());
+        var progress = await Invoke(Deep, ["kk", "progress", id, "--percent", "42", "--note", "[42%] Working"]);
+        Assert.True(progress.Code == 0, progress.Json.ToString());
+        Assert.Equal(42, progress.Json.GetProperty("progress").GetProperty("percent").GetInt32());
+        Assert.False(File.Exists(Path.Combine(Deep, ".mewmew", "project.db")));
+    }
+
+    [Fact]
     public async Task NearestProjectWins()
     {
         Seed(Database);
