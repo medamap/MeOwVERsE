@@ -9,6 +9,13 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
     ITicketRepository tickets, ITicketEventStore events, ITicketingTransaction transactions, IClock clock)
 {
     public ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files)
+        => BuildArchive(ticketId, actionKind, files, reuseAction: false);
+
+    // Workflow tokens identify a single committed action, unlike reusable manual action kinds.
+    public ArchiveRecord BuildActionArchive(TicketId ticketId, string actionToken, IEnumerable<ArchiveSourceFile> files)
+        => BuildArchive(ticketId, actionToken, files, reuseAction: true);
+
+    private ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files, bool reuseAction)
     {
         ArgumentNullException.ThrowIfNull(files);
         // Action names are portable filename tokens; callers never supply the zip filename or sequence.
@@ -18,6 +25,11 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
         var sources = files.ToArray();
         using var transaction = transactions.Begin();
         if (tickets.Get(ticketId) is null) throw new InvalidOperationException("Ticket does not exist.");
+        if (reuseAction && archives.GetByTicket(ticketId).FirstOrDefault(a => a.ActionKind == actionKind) is { } existing)
+        {
+            transaction.Commit();
+            return existing;
+        }
         var seq = archives.NextSequence(ticketId);
         var created = clock.UtcNow.ToUniversalTime();
         using var staged = storage.Stage(ticketId, seq, actionKind, created, sources);

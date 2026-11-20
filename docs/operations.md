@@ -163,6 +163,21 @@ DB 追記失敗はコマンドを失敗にし、残った trash は doctor と�
 
 ## アーカイブと文書の保全・復元
 
+`report / review / verdict / accept` は状態・台帳・events のコミット成功後、自動で ZipDeKure を呼ぶ（AUTO-ARCHIVE）。他のコマンドは自動構築しない。出力の既存フィールドは保持し、`action_token`、`archive`、`archive_warning` を追加する。成功時は `archive` が既存形式の ArchiveRecord、`archive_warning` は null。保存失敗時も終了コードは0、操作の成功結果は保持し、`archive` は null、`archive_warning` は `{message, action_token, files}`（message は `Archive warning: action completed` で始まる）。JSON 以外の通常出力でも同じ警告フィールドが表示される。
+
+| コマンド | action token | 収集ファイル（MewMew 内） |
+|---|---|---|
+| report | `report_<report UUID の N 形式>` | コピー済み `Reports/<ticket>/<生成 UUID>.md` と `Actions/<ticket>/<token>.json`（report・claims・検証結果・verified） |
+| review | `review_<verdict UUID の N 形式>` | 対象の最新 report の body_ref と `Actions/<ticket>/<token>.json`（Stage1 の RecordedVerdict） |
+| verdict | `verdict_<verdict UUID の N 形式>` | 最新 report の body_ref（存在時）と `Actions/<ticket>/<token>.json`（FinalAudit の RecordedVerdict） |
+| accept | `accept_<verdict UUID の N 形式>` | 最新 report の body_ref（存在時）と `Actions/<ticket>/<token>.json`（受理の RecordedVerdict） |
+
+manifest のファイル名は明示 `archive --files` と同じ workspace 相対パス。MewMew が既定の `.mewmew` なら `.mewmew/Reports/...` 等になる。レコード JSON は既存ドメインレコードをそのまま serialize した保存形式（CLI 出力の snake_case 形式とは異なる）。入力 claims ファイルの空白等は収集せず、report 内の確定 claims を保存する。claims の参照先、指示書、差分、任意の作業成果物は自動収集しない。別途必要なら明示 archive にファイルを指定する。
+
+警告が出た場合は出力先の問題を解消し、`archive_warning.files` の各パスをそのまま `--files` に渡し、`archive_warning.action_token` を `--action` に使って下記の明示コマンドを実行する。確定操作そのものをやり直す必要はない。生成 JSON の書込み自体が失敗した場合は、`show <ticket>` に残る report/verifications または verdict から対象 UUID のレコードを JSON に保存して警告のパスへ配置してからリトライする（自動保存の失敗は DB の確定レコードに影響しない）。
+
+同じ ticket と上記 UUID token の組合せには既存 archive を返す。重複 ZIP・sequence・ArchiveBuilt を作らず、既存ファイルも変更しない。既存 ZIP が欠落・破損している場合は `archive restore` の経路を使う。異なる UUID の判定は別のアクションとして保存する。従来の `--action report` や `--action accept` などの手動 action 名は引き続き実行ごとに新しい連番を作る。
+
 ARCHIVE-REBUILD / A-DOCS の DB 単独回復対象は、保全済みアーカイブと採取済み参照文書である。worker と旧バイナリの書込みを止め、WAL を含めた整合世代を SQLite backup API 等で取得し、別の障害領域で保管して復元試験を行う。稼働中の project.db だけをコピーしてバックアップ完了とは扱わない。DB 内の hash は実ファイルのバックアップの代わりにならない。
 
 ```text

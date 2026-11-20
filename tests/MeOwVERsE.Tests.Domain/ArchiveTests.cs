@@ -53,6 +53,30 @@ public sealed class ArchiveTests : IDisposable
         ? Directory.GetFiles(Path.Combine(Root, ".staging"), "*", SearchOption.AllDirectories) : []);
 
     [Fact]
+    public async Task ActionTokenIsIdempotentAcrossConcurrentBuildersAndRestartWithoutChangingManualKinds()
+    {
+        using var first = Provider();
+        using var second = Provider();
+        var ticket = Ticket(first);
+        var source = Source();
+        var token = "report_" + Guid.NewGuid().ToString("N");
+        var built = await Task.WhenAll(new[] { first, second }.Select(provider => Task.Run(() =>
+            provider.GetRequiredService<ZipDeKure>().BuildActionArchive(ticket, token, [source]))));
+        Assert.Equal(built[0], built[1]);
+        var bytes = File.ReadAllBytes(ZipPath(built[0]));
+        File.Delete(source.SourcePath);
+        using var restarted = Provider();
+        var service = restarted.GetRequiredService<ZipDeKure>();
+        Assert.Equal(built[0], service.BuildActionArchive(ticket, token, [source]));
+        Assert.Equal(bytes, File.ReadAllBytes(ZipPath(built[0])));
+        Assert.Single(restarted.GetRequiredService<IArchiveRepository>().GetByTicket(ticket));
+        Assert.Single(restarted.GetRequiredService<ITicketEventStore>().GetAll(), e => e.EventKind == TicketEventKind.ArchiveBuilt);
+        Assert.True(service.VerifyArchive(built[0].ArchiveId).IsMatch);
+        Assert.Equal(2, service.BuildArchive(ticket, "report", []).Seq);
+        Assert.Equal(3, service.BuildArchive(ticket, "report", []).Seq);
+    }
+
+    [Fact]
     public void BuildUsesSystemNamesManifestHashesSequentialActionsAndPersistsAcrossRestart()
     {
         ArchiveRecord first;

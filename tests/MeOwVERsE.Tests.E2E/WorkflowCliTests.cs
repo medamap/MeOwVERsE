@@ -254,6 +254,12 @@ public sealed class WorkflowCliTests : IDisposable
         return id;
     }
 
+    private int ArchiveCount(string id)
+    {
+        using var provider = Provider();
+        return provider.GetRequiredService<IArchiveRepository>().GetByTicket(new(id)).Count;
+    }
+
     private JsonElement Show(string id) => Ok("operator", "show", id);
     private void Status(string id, string status) => Assert.Equal(status, Show(id).GetProperty("ticket").GetProperty("status").GetString());
     private JsonElement Report(string id, bool claims = true) => Ok("worker", ["report", id, "--file", Path.Combine(root, "report.md"),
@@ -327,6 +333,135 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Equal(new[] { "new", "ready", "in_progress", "processed", "in_review", "accepted" },
             events.Where(e => e.GetProperty("to").ValueKind != JsonValueKind.Null).Select(e => e.GetProperty("to").GetString()));
         Assert.Equal(session.GetProperty("external_session_id").GetString(), show.GetProperty("sessions")[0].GetProperty("external_session_id").GetString());
+    }
+
+    private (string Id, Func<JsonElement> Complete) PrepareAutoArchive(string command)
+    {
+        var id = New();
+        Ok("worker", "spawn", id);
+        if (command == "report") return (id, () => Report(id));
+        Report(id);
+        if (command == "review") return (id, () => Ok("operator", "review", id));
+        Ok("operator", "review", id);
+        if (command == "verdict") return (id, () => Verdict(id, "accept"));
+        Verdict(id, "accept");
+        return (id, () => Ok("boss", "accept", id));
+    }
+
+    [Theory]
+    [InlineData("report", "processed")]
+    [InlineData("review", "in_review")]
+    [InlineData("verdict", "in_review")]
+    [InlineData("accept", "accepted")]
+    public void AutoArchiveCapturesExactActionFilesAndExplicitRetryIsIdempotent(string command, string status)
+    {
+        var (id, complete) = PrepareAutoArchive(command);
+        var result = complete();
+        Status(id, status);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("archive_warning").ValueKind);
+        var actionId = command == "report" ? result.GetProperty("report").GetProperty("report_id").GetGuid()
+            : result.GetProperty("verdict").GetProperty("verdict_id").GetGuid();
+        var token = $"{command}_{actionId:N}";
+        Assert.Equal(token, result.GetProperty("action_token").GetString());
+        var archive = result.GetProperty("archive");
+        Assert.Equal(token, archive.GetProperty("action_kind").GetString());
+        var report = Show(id).GetProperty("reports")[0].GetProperty("report");
+        var document = Path.Combine(MewMew, report.GetProperty("body_ref").GetString()!);
+        var record = Path.Combine(MewMew, "Actions", id, token + ".json");
+        var zipPath = Path.Combine(MewMew, archive.GetProperty("zip_path").GetString()!);
+        var before = File.ReadAllBytes(zipPath);
+        using (var zip = ZipFile.OpenRead(zipPath))
+        {
+            var manifest = JsonSerializer.Deserialize<ArchiveManifest>(Read(zip.GetEntry("manifest.json")!))!;
+            Assert.Equal(new[] { record, document }.Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal),
+                manifest.Files.Select(f => f.Path));
+            Assert.Equal("Work completed.\n", Read(zip.GetEntry(Path.GetRelativePath(root, document))!));
+            using var action = JsonDocument.Parse(Read(zip.GetEntry(Path.GetRelativePath(root, record))!));
+            if (command == "report")
+            {
+                Assert.Equal(actionId, action.RootElement.GetProperty("report").GetProperty("ReportId").GetGuid());
+                Assert.Single(action.RootElement.GetProperty("verifications").EnumerateArray());
+                Assert.True(action.RootElement.GetProperty("verified").GetBoolean());
+            }
+            else Assert.Equal(actionId, action.RootElement.GetProperty("Verdict").GetProperty("VerdictId").GetGuid());
+        }
+        var count = ArchiveCount(id);
+        // Even unavailable input files do not matter once this action has a preserved archive.
+        for (var i = 0; i < 2; i++)
+        {
+            var retry = Ok("operator", "archive", id, "--action", token, "--files", "missing.json");
+            Assert.Equal(archive.GetProperty("archive_id").GetGuid(), retry.GetProperty("archive_id").GetGuid());
+        }
+        Assert.Equal(count, ArchiveCount(id));
+        Assert.Equal(before, File.ReadAllBytes(zipPath));
+        if (command != "verdict")
+        {
+            var repeat = command == "report"
+                ? Call("worker", "report", id, "--file", Path.Combine(root, "report.md"), "--claims", Path.Combine(root, "claims.json"))
+                : Call(command == "accept" ? "boss" : "operator", command, id);
+            Assert.Equal(1, repeat.Code);
+            Assert.Equal(count, ArchiveCount(id));
+        }
+        using var provider = Provider();
+        Assert.True(provider.GetRequiredService<ZipDeKure>().VerifyArchive(archive.GetProperty("archive_id").GetGuid()).IsMatch);
+        Assert.Single(Show(id).GetProperty("events").EnumerateArray(), e =>
+            e.GetProperty("event_kind").GetString() == "archive_built" &&
+            e.GetProperty("archive_id").GetGuid() == archive.GetProperty("archive_id").GetGuid());
+    }
+
+    [Theory]
+    [InlineData("report", "processed")]
+    [InlineData("review", "in_review")]
+    [InlineData("verdict", "in_review")]
+    [InlineData("accept", "accepted")]
+    public void AutoArchiveFailureWarnsWithoutUndoingActionAndExplicitArchiveRetries(string command, string status)
+    {
+        var (id, complete) = PrepareAutoArchive(command);
+        // A file at the per-ticket archive directory forces a deterministic failure even as root.
+        var archiveDirectory = Path.Combine(MewMew, "Archive", id);
+        var saved = archiveDirectory + ".saved";
+        Directory.CreateDirectory(Path.GetDirectoryName(archiveDirectory)!);
+        if (Directory.Exists(archiveDirectory)) Directory.Move(archiveDirectory, saved);
+        File.WriteAllText(archiveDirectory, "blocked archive output");
+        var result = complete();
+        Status(id, status);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("archive").ValueKind);
+        var warning = result.GetProperty("archive_warning");
+        Assert.Contains("Archive warning: action completed", warning.GetProperty("message").GetString());
+        Assert.False(result.TryGetProperty("error", out _));
+        var token = result.GetProperty("action_token").GetString()!;
+        Assert.Equal(token, warning.GetProperty("action_token").GetString());
+        File.Delete(archiveDirectory);
+        if (Directory.Exists(saved)) Directory.Move(saved, archiveDirectory);
+        var files = warning.GetProperty("files").EnumerateArray().Select(f => f.GetString()!).ToArray();
+        Assert.All(files, f => Assert.True(File.Exists(f)));
+        var retry = Ok("operator", ["archive", id, "--action", token, "--files", .. files]);
+        Assert.Equal(token, retry.GetProperty("action_kind").GetString());
+        var again = Ok("operator", ["archive", id, "--action", token, "--files", .. files]);
+        Assert.Equal(retry.GetProperty("archive_id").GetGuid(), again.GetProperty("archive_id").GetGuid());
+        Status(id, status);
+        using var provider = Provider();
+        Assert.True(provider.GetRequiredService<ZipDeKure>().VerifyArchive(retry.GetProperty("archive_id").GetGuid()).IsMatch);
+    }
+
+    [Fact]
+    public void AutoArchiveRecordWriteFailureKeepsActionAndWarnsInHumanOutput()
+    {
+        var (id, _) = PrepareAutoArchive("review");
+        var actions = Path.Combine(MewMew, "Actions", id);
+        Directory.Move(actions, actions + ".saved");
+        File.WriteAllText(actions, "blocked record directory");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var count = ArchiveCount(id);
+        Assert.Equal(0, Program.Run(["--db", Db, "--workspace", root, "--actor", "operator", "review", id], output, error));
+        Assert.Equal("", error.ToString());
+        using var result = JsonDocument.Parse(output.ToString());
+        Assert.Equal(JsonValueKind.Null, result.RootElement.GetProperty("archive").ValueKind);
+        Assert.Contains("Archive warning: action completed", result.RootElement.GetProperty("archive_warning").GetProperty("message").GetString());
+        Status(id, "in_review");
+        Assert.Single(Show(id).GetProperty("verdicts").EnumerateArray());
+        Assert.Equal(count, ArchiveCount(id));
     }
 
     [Fact]
