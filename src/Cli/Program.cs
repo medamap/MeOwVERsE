@@ -188,7 +188,14 @@ public static class Program
                     throw new ArgumentException("Usage: anchor init|checkpoint (global --actor required).");
                 var anchor = new TrustAnchorStore(connection, Path.GetFullPath(workspace ?? Environment.CurrentDirectory));
                 if (remaining[1] == "init") Emit(anchor.Initialize(actorName!));
-                else Emit(anchor.Checkpoint(actorName!));
+                else
+                {
+                    var generation = anchor.Checkpoint(actorName!);
+                    var result = JsonSerializer.SerializeToNode(generation, Json)!;
+                    result["projection_path"] = anchor.ProjectionPath;
+                    result["projection_seq"] = generation.Seq;
+                    Emit(result);
+                }
                 return 0;
             }
             var services = new ServiceCollection();

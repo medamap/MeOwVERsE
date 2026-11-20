@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
@@ -194,6 +196,115 @@ public sealed class TrustAnchorTests : IDisposable
         var bytes = paths.ToDictionary(p => p, File.ReadAllBytes);
         Codes(); Assert.Equal(paths.Order(), Directory.GetFiles(root, "*", SearchOption.AllDirectories).Order());
         foreach (var p in paths) Assert.Equal(bytes[p], File.ReadAllBytes(p));
+    }
+    [Fact] public void CheckpointsProjectExactlyTheHeadAndAdvanceAtomically()
+    {
+        Store.Initialize("operator");
+        foreach (var seq in new[] { 1L, 2L })
+        {
+            var head = Store.Checkpoint("operator");
+            using var json = JsonDocument.Parse(File.ReadAllBytes(Store.ProjectionPath));
+            var p = json.RootElement;
+            Assert.Equal(new[] { "anchor_digest", "domain", "epoch", "format", "project_id", "projection_format", "seq" },
+                p.EnumerateObject().Select(v => v.Name).Order());
+            Assert.Equal("trust-anchor-projection-v1", p.GetProperty("projection_format").GetString());
+            Assert.Equal(head.Domain, p.GetProperty("domain").GetString());
+            Assert.Equal(head.ProjectId, p.GetProperty("project_id").GetString());
+            Assert.Equal(head.Epoch, p.GetProperty("epoch").GetInt64());
+            Assert.Equal(head.Format, p.GetProperty("format").GetInt64());
+            Assert.Equal(seq, p.GetProperty("seq").GetInt64());
+            Assert.Equal(head.AnchorDigest, p.GetProperty("anchor_digest").GetString());
+            Assert.Empty(Store.Inspect());
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(Store.ProjectionPath)!));
+        }
+    }
+    [Fact] public void ProjectionBehindMatchingChainIsValidButDoesNotReplacePrefixVerification()
+    {
+        Store.Initialize("operator"); Event("a"); Store.Checkpoint("operator");
+        var first = File.ReadAllBytes(Store.ProjectionPath);
+        Event("b"); Store.Checkpoint("operator"); File.WriteAllBytes(Store.ProjectionPath, first);
+        Assert.Empty(Store.Inspect());
+        Sql("UPDATE events SET payload_json='changed' WHERE event_id='a'");
+        Assert.Contains(Store.Inspect(), f => f.Code == "anchor-prefix-mismatch" && !f.Warning);
+        Assert.DoesNotContain(Store.Inspect(), f => f.Code.StartsWith("anchor-projection", StringComparison.Ordinal));
+    }
+    [Theory] [InlineData(false)] [InlineData(true)]
+    public void ProjectionDetectsTruncationEvenWhenConfigurationIsRolledBack(bool rollbackConfig)
+    {
+        Store.Initialize("operator"); Store.Checkpoint("operator");
+        var config = Path.Combine(root, ".mewmew-anchor/config.json");
+        var oldConfig = File.ReadAllBytes(config);
+        Store.Checkpoint("operator");
+        var path = Path.Combine(root, ".mewmew-anchor/anchors.jsonl");
+        File.WriteAllText(path, File.ReadLines(path).First() + "\n");
+        if (rollbackConfig) File.WriteAllBytes(config, oldConfig);
+        var finding = Assert.Single(Store.Inspect(), f => f.Code == "anchor-projection-mismatch");
+        Assert.False(finding.Warning);
+        Assert.Contains("projection_seq=2", finding.Evidence);
+        Assert.Contains("local_latest_seq=1", finding.Evidence);
+        Assert.Contains("local_digest=missing", finding.Evidence);
+        if (!rollbackConfig) Assert.Contains(Store.Inspect(), f => f.Code == "anchor-rollback");
+    }
+    [Theory] [InlineData("directory")] [InlineData("chain")] [InlineData("empty")]
+    public void SurvivingProjectionDetectsDestroyedLocalAnchor(string loss)
+    {
+        Store.Initialize("operator"); Store.Checkpoint("operator");
+        var directory = Path.Combine(root, ".mewmew-anchor");
+        if (loss == "directory") Directory.Delete(directory, true);
+        else if (loss == "chain") File.Delete(Path.Combine(directory, "anchors.jsonl"));
+        else File.WriteAllText(Path.Combine(directory, "anchors.jsonl"), "");
+        Assert.Contains(Store.Inspect(), f => f.Code == "anchor-projection-mismatch" && !f.Warning);
+        Assert.Contains(Store.Inspect(), f => f.Code == (loss == "directory" ? "anchor-unconfigured" : loss == "chain" ? "anchor-invalid" : "anchor-rollback"));
+    }
+    [Theory] [InlineData(false)] [InlineData(true)]
+    public void AlteredProjectionDigestIsErrorIncludingBehindHead(bool behind)
+    {
+        Store.Initialize("operator"); var head = Store.Checkpoint("operator");
+        var json = JsonNode.Parse(File.ReadAllText(Store.ProjectionPath))!;
+        if (behind) Store.Checkpoint("operator");
+        var altered = new string(head.AnchorDigest[0] == 'a' ? 'b' : 'a', 64);
+        json["anchor_digest"] = altered;
+        File.WriteAllText(Store.ProjectionPath, json.ToJsonString());
+        var finding = Assert.Single(Store.Inspect());
+        Assert.Equal("anchor-projection-mismatch", finding.Code); Assert.False(finding.Warning);
+        Assert.Contains($"projection_digest={altered}", finding.Evidence);
+        Assert.Contains($"local_digest={head.AnchorDigest}", finding.Evidence);
+    }
+    [Fact] public void DifferentProjectIdentityIsErrorEvenWithMatchingDigest()
+    {
+        Store.Initialize("operator"); Store.Checkpoint("operator");
+        var json = JsonNode.Parse(File.ReadAllText(Store.ProjectionPath))!;
+        json["project_id"] = Guid.NewGuid().ToString("D");
+        File.WriteAllText(Store.ProjectionPath, json.ToJsonString());
+        Assert.Contains(Store.Inspect(), f => f.Code == "anchor-projection-mismatch" && !f.Warning);
+    }
+    [Fact] public void AbsentProjectionPreservesStageOneFindings()
+    {
+        Store.Initialize("operator"); Store.Checkpoint("operator"); File.Delete(Store.ProjectionPath);
+        Assert.Empty(Store.Inspect());
+        Event("a"); var finding = Assert.Single(Store.Inspect());
+        Assert.Equal("anchor-uncovered", finding.Code); Assert.True(finding.Warning);
+    }
+    [Theory] [InlineData("{")] [InlineData("null")] [InlineData("{}")] [InlineData("{\"projection_format\":\"trust-anchor-projection-v1\"}")] [InlineData("{\"unrelated\":true}")]
+    public void CorruptFileAtProjectionPathWarnsWithoutHidingPrefixErrors(string content)
+    {
+        Store.Initialize("operator"); Event("a"); Store.Checkpoint("operator");
+        File.WriteAllText(Store.ProjectionPath, content);
+        var finding = Assert.Single(Store.Inspect());
+        Assert.Equal("anchor-projection-invalid", finding.Code); Assert.True(finding.Warning);
+        Sql("DELETE FROM events");
+        Assert.Contains(Store.Inspect(), f => f.Code == "anchor-prefix-mismatch" && !f.Warning);
+    }
+    [Fact] public void FailedProjectionWriteDoesNotUndoAppendedGenerationOrLeaveTemporaryFiles()
+    {
+        Store.Initialize("operator");
+        Directory.CreateDirectory(Store.ProjectionPath);
+        Assert.ThrowsAny<IOException>(() => Store.Checkpoint("operator"));
+        Assert.Single(File.ReadAllLines(Path.Combine(root, ".mewmew-anchor/anchors.jsonl")));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(Store.ProjectionPath)!));
+        Directory.Delete(Store.ProjectionPath);
+        Assert.Equal(2, Store.Checkpoint("operator").Seq);
+        Assert.Empty(Store.Inspect());
     }
     public void Dispose() { SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
 }

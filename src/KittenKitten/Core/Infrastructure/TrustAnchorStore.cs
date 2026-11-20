@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MeOwVERsE.KittenKitten.Core.Infrastructure;
 
-// No DB writes, migrations, event generation or recovery. The local file is the trust boundary.
+// No DB writes, migrations, event generation, recovery or Git operations.
 public sealed class TrustAnchorStore(string connectionString, string workspace)
 {
     public sealed record Finding(string Code, string Subject, string Evidence, bool Warning = false);
@@ -16,6 +16,8 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
     public sealed record TableProof(string Name, string[] Columns, long Count, string Root, RowProof[] Keys, string? TailId, string? TailHash);
     public sealed record Generation(string Domain, string ProjectId, long Epoch, long Format, long Seq,
         string PrevAnchorDigest, string CreatedAt, long SchemaVersion, TableProof[] Tables, string AnchorDigest);
+    public sealed record Projection(string ProjectionFormat, string Domain, string ProjectId, long Epoch,
+        long Format, long Seq, string AnchorDigest);
     private sealed record Definition(string Name, string Columns, string Order, int KeyLength = 1, bool Ordered = false);
     private static readonly Definition[] Definitions =
     [
@@ -32,6 +34,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
     private string DirectoryPath => Path.Combine(workspace, ".mewmew-anchor");
     private string ConfigPath => Path.Combine(DirectoryPath, "config.json");
     private string AnchorsPath => Path.Combine(DirectoryPath, "anchors.jsonl");
+    public string ProjectionPath => Path.GetFullPath(Path.Combine(workspace, "MewMew", "anchor-projection.json"));
 
     // Canonical F encoding is independent of the JSON representation.
     public static byte[] Encode(object? value)
@@ -233,12 +236,59 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             File.Move(temp, ConfigPath, true);
         }
         finally { File.Delete(temp); }
+        WriteProjection(g);
         return g;
+    }
+    private void WriteProjection(Generation head)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ProjectionPath)!);
+        var temp = ProjectionPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var projection = new Projection("trust-anchor-projection-v1", head.Domain, head.ProjectId,
+                head.Epoch, head.Format, head.Seq, head.AnchorDigest);
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            { output.Write(JsonSerializer.SerializeToUtf8Bytes(projection, Json)); output.Flush(true); }
+            File.Move(temp, ProjectionPath, true);
+        }
+        finally { File.Delete(temp); }
     }
     public IReadOnlyList<Finding> Inspect()
     {
+        var findings = InspectLocal(out var chain).ToList();
+        findings.AddRange(InspectProjection(chain));
+        return findings;
+    }
+    private IReadOnlyList<Finding> InspectProjection(List<Generation>? chain)
+    {
+        Projection p;
+        try
+        {
+            p = JsonSerializer.Deserialize<Projection>(Utf8.GetString(File.ReadAllBytes(ProjectionPath)), Json)
+                ?? throw new InvalidDataException("Empty projection.");
+            if (p.ProjectionFormat != "trust-anchor-projection-v1" || p.Domain != "trust-anchor-generation-v1" ||
+                !Guid.TryParseExact(p.ProjectId, "D", out _) || p.Epoch != 1 || p.Format != 1 || p.Seq < 1 || !IsHash(p.AnchorDigest))
+                throw new InvalidDataException("Unsupported or incomplete projection.");
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        { return [new("anchor-projection-invalid", ProjectionPath, ex.Message, true)]; }
+
+        // The fixed projection path itself claims to be a projection. Corruption is a warning;
+        // a valid witness without a verifiable local chain is an error, including total loss.
+        var head = chain?.LastOrDefault();
+        var local = chain?.SingleOrDefault(g => g.Seq == p.Seq);
+        if (local is null || local.Domain != p.Domain || local.ProjectId != p.ProjectId ||
+            local.Epoch != p.Epoch || local.Format != p.Format || local.AnchorDigest != p.AnchorDigest)
+            return [new("anchor-projection-mismatch", ProjectionPath,
+                $"projection_seq={p.Seq}; projection_digest={p.AnchorDigest}; local_latest_seq={head?.Seq ?? 0}; local_latest_digest={head?.AnchorDigest ?? "missing"}; local_seq={p.Seq}; local_digest={local?.AnchorDigest ?? "missing"}; projection_identity={p.Domain}/{p.ProjectId}/{p.Epoch}/{p.Format}; local_identity={(local is null ? "missing" : $"{local.Domain}/{local.ProjectId}/{local.Epoch}/{local.Format}")}")];
+        return [];
+    }
+    private IReadOnlyList<Finding> InspectLocal(out List<Generation>? chain)
+    {
+        chain = null;
         if (!File.Exists(ConfigPath)) return [new("anchor-unconfigured", "checkpoint", "No .mewmew-anchor/config.json; external history verification is not configured.", true)];
-        Configuration config; List<Generation> chain;
+        Configuration config;
         try { config = ReadConfig(); using var file = new FileStream(AnchorsPath, FileMode.Open, FileAccess.Read, FileShare.Read); chain = ReadChain(file, config); }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException or OverflowException)
         { return [new("anchor-invalid", "checkpoint", ex.Message)]; }

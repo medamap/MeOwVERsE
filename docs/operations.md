@@ -165,7 +165,7 @@ archive は明示構築で、アクション名は小文字 ASCII 英数字／un
 
 document restore は版省略時に最新を使い、明示した出力先へ原バイトを書き出す。既存出力は内容一致でも上書きしない。workspace へ自動で書き戻さない。doctor の archive-legacy / archive-snapshot-invalid / archive-missing-recoverable、document-uncaptured / document-version-invalid / document-diverged / artifact-missing を読み分ける。未採取文書や作業ツリー全体の回復は保証範囲に含めない。
 
-## ローカル信頼アンカー（第1段）
+## ローカル信頼アンカーと Git projection（第1・2段）
 
 ```text
 kk <共通指定> anchor init
@@ -175,7 +175,13 @@ kk <共通指定> doctor
 
 TRUST-ANCHOR の init は workspace の `.mewmew-anchor/config.json` と `anchors.jsonl` を新規作成し、既存設定・世代を上書きしない。Active な登録済み非 system actor を使う。boss の承認・受理を消費する操作ではない。checkpoint は SQLite の整合一時コピーから履歴を計算し、既存世代の全検証と確定 prefix／旧 key の照合後だけ追記する。元 DB の移行・イベント追記・文脈生成はしない。
 
-診断は anchor-unconfigured（未導入）、anchor-uncovered（未発行・追加未確定）、anchor-invalid（形式・部分行等）、anchor-prefix-mismatch（確定履歴の不一致）、anchor-rollback（確定済み件数／key や世代の不足）を区別する。不一致を init やファイル削除で消して新 baseline にしない。doctor は発行・修復をしない。アンカーは復旧資料ではなく、DB とアンカー両方の改変や同時巻戻しへの独立した耐性はない。対象表・schema 18/19 の固定列と第2段の保証外は [MV4](MeOwVERsE_MV4_データ設計.md) を参照する。
+診断は anchor-unconfigured（未導入）、anchor-uncovered（未発行・追加未確定）、anchor-invalid（形式・部分行等）、anchor-prefix-mismatch（確定履歴の不一致）、anchor-rollback（確定済み件数／key や世代の不足）を区別する。不一致を init やファイル削除で消して新 baseline にしない。doctor は発行・修復をしない。アンカーは復旧資料ではなく、第1段単独では DB とアンカー両方の改変や同時巻戻しへの独立した耐性はない。第1段の対象表・固定列と保証範囲は [MV4](MeOwVERsE_MV4_データ設計.md) を参照する。
+
+第2段（ANCHOR-GIT）では checkpoint のローカル世代追記・high-water 更新後に、同じ workspace の `MewMew/anchor-projection.json` を一時ファイル＋rename で原子的に置換する。`--mew-mew` による別の文書配置とは独立した固定パスで、anchor と同じ workspace 解決を使う。ファイルは最新 head だけで、`projection_format`（`trust-anchor-projection-v1`）、世代の `domain`（`trust-anchor-generation-v1`）、`project_id`、`epoch`、`format`、`seq`、`anchor_digest` を含む。checkpoint 出力の `projection_path` と `projection_seq` は書込み成功を示す。書込みに失敗した場合はコマンドも失敗するが、追記済みローカル世代は巻き戻さない。
+
+kk は Git コマンド・commit・notes 等を実行しない。projection は利用者の通常の承認付き commit に含める。**コミット済み projection が Git 履歴に残っている限り、ローカルアンカーの巻戻し・消失を検出できる**。doctor は現在の作業ツリーの projection を読むため、履歴にしか残っていない projection は利用者が通常の承認付き Git 操作で比較先に配置する必要がある。コミット前の projection は独立した保全にはならず、DB／anchor と Git 履歴の両方を支配する攻撃者への保護はない。独立ストレージ・収集サービス・バックアップ／自動復元機能ではない。
+
+Inspect／doctor は projection の seq がローカル head より先、同じ seq の digest／世代識別子が不一致、または有効なローカル chain を失った場合に `anchor-projection-mismatch`（error）を出す。根拠には projection とローカルの seq／digest を併記する。古い projection が対応する世代と一致すれば finding は増えない。projection 不在なら第1段と同じ動作。固定ファイル名自体を projection の宣言とみなし、壊れた JSON・不完全／未対応の形式・読取り失敗は `anchor-projection-invalid`（warning）にする。projection は既存の DB prefix 検証に代用せず、既存 finding と severity も維持する。
 
 ## 起動所有とクラッシュ後の明示復旧
 
