@@ -34,7 +34,7 @@ public readonly record struct ActorId
 public enum TicketKind { Implement, Survey, Question, Design, Debug, Document, Chore }
 public enum TicketStatus { New, Ready, InProgress, Processed, InReview, Accepted, Failed, Rejected, Interrupted, OnHold, Cancelled }
 public enum RelationKind { Blocks, RequiresInfo, Relates }
-public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed, ProjectStarted, MilestoneStarted, MilestoneClosed, MilestoneAssigned, BranchStrategyDefined, DeliveryPrepared, WizardPresented, WizardCompleted, ProjectInitializationStarted, ProjectStepCompleted, ProjectStepFailed, ProjectInitializationCompleted, ProjectSwitched, DelegationGranted, DelegationRevoked, FailureLessonRecorded, RollbackStarted, RollbackCompleted, RollbackFailed, ArchiveRestored, ArchivePreserved, ContextGenerationsPruned, MilestoneProgressNoteUpdated, ProjectInitializationAbandoned, RelationRemoved }
+public enum TicketEventKind { Registered, StatusChanged, RelationAdded, ForceApplied, ReportRegistered, VerificationCompleted, VerdictRegistered, VerdictReversed, VerdictEscalationWarning, ArchiveBuilt, HandoffGenerated, HandoffConfirmed, InstructionProposed, InstructionRegistered, InstructionProposalRejected, MemoryAppended, ManualOperationAcknowledged, VcsApprovalGranted, VcsApprovalValidated, VcsOperationDenied, VcsOperationStarted, VcsOperationCompleted, VcsOperationFailed, ProjectStarted, MilestoneStarted, MilestoneClosed, MilestoneAssigned, BranchStrategyDefined, DeliveryPrepared, WizardPresented, WizardCompleted, ProjectInitializationStarted, ProjectStepCompleted, ProjectStepFailed, ProjectInitializationCompleted, ProjectSwitched, DelegationGranted, DelegationRevoked, FailureLessonRecorded, RollbackStarted, RollbackCompleted, RollbackFailed, ArchiveRestored, ArchivePreserved, ContextGenerationsPruned, MilestoneProgressNoteUpdated, ProjectInitializationAbandoned, RelationRemoved, ProgressReported }
 public enum TransitionPermission { Forbidden, Allowed, ResumeRequired, PreviousStatusRequired }
 
 public static class TicketTransitions
@@ -176,7 +176,7 @@ public sealed record TicketEvent(Guid EventId, DateTimeOffset OccurredAt, ActorI
     TicketEventKind EventKind, TicketStatus? From = null, TicketStatus? To = null, string? Reason = null,
     bool IsManual = false, bool IsForce = false, string? AuthorizationRef = null,
     ActorId? ApprovedBy = null, string? SessionRef = null, TicketRelation? Relation = null, Guid? ReportId = null, Guid? VerdictId = null, bool EscalationWarning = false,
-    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null, VcsEvidence? Vcs = null, GuidanceEvidence? Guidance = null, DelegationEvidence? Delegation = null);
+    string? ReasonCode = null, int? RejectCount = null, Guid? ArchiveId = null, HandoffEvidence? Handoff = null, VcsEvidence? Vcs = null, GuidanceEvidence? Guidance = null, DelegationEvidence? Delegation = null, ProgressEvidence? Progress = null);
 
 public sealed record ForceOperation(Guid OperationId, TicketId TicketId, TicketStatus FromStatus,
     TicketStatus ToStatus, string AuthorizationRef, ActorId ExecutedBy, ActorId ApprovedBy,
@@ -216,3 +216,11 @@ public sealed record HandoffEvidence(Guid HandoffId, DateTimeOffset GeneratedAt,
 public sealed record VcsEvidence(Guid OperationId, Guid LinkId, string Operation, string RepositoryPath,
     string HostKind, string BranchName, string BaseBranch, string? PrUrl, string? PrState,
     DateTimeOffset? MergedAt, string? CommitRef = null, string? Detail = null);
+
+public sealed record ProgressEvidence(int Percent, string Note);
+
+public interface IProgressWindStore
+{
+    string Get();
+    void Set(string wind);
+}

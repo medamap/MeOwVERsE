@@ -321,6 +321,8 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal("active", milestone.GetProperty("state").GetString());
         foreach (var field in new[] { "progress_note", "progress_note_at", "progress_note_by" })
             Assert.Equal(JsonValueKind.Null, milestone.GetProperty(field).ValueKind);
+        Assert.All(snapshot.GetProperty("tickets").EnumerateArray(), ticket =>
+            Assert.Equal(JsonValueKind.Null, ticket.GetProperty("latest_progress").ValueKind));
         var counts = milestone.GetProperty("ticket_counts");
         Assert.Equal(4, counts.GetProperty("total").GetInt32()); Assert.Equal(1, counts.GetProperty("completed").GetInt32());
         Assert.Equal(1, counts.GetProperty("cancelled").GetInt32()); Assert.Equal(1, counts.GetProperty("failed").GetInt32());
@@ -330,6 +332,45 @@ public sealed class SnapshotCliTests : IDisposable
                 ticket.GetProperty("cancel_reason").GetString());
         Assert.Equal(JsonValueKind.Object, snapshot.GetProperty("doctor").ValueKind);
         Assert.Equal(bytes, File.ReadAllBytes(historicalDb)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(historicalDb));
+    }
+
+    [Fact]
+    public void LatestProgressUsesRecordedOrderAcrossAllEventsAndAbsentProgressIsNull()
+    {
+        var ticket = Register("Progress"); Register("No progress");
+        var events = provider.GetRequiredService<ITicketEventStore>();
+        events.Append(new(Guid.NewGuid(), at.AddDays(1), new("boss"), ticket.Id, TicketEventKind.ProgressReported, Progress: new(80, "older")));
+        events.Append(new(Guid.NewGuid(), at, new("worker"), ticket.Id, TicketEventKind.ProgressReported, Progress: new(42, "[42%] building")));
+        for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
+        Call();
+        var snapshot = Read(); Assert.Equal(1, snapshot.GetProperty("format").GetInt32());
+        var progress = snapshot.GetProperty("tickets")[0].GetProperty("latest_progress");
+        Assert.Equal(42, progress.GetProperty("percent").GetInt32()); Assert.Equal("[42%] building", progress.GetProperty("note").GetString());
+        Assert.Equal(at, progress.GetProperty("at").GetDateTimeOffset()); Assert.Equal("worker", progress.GetProperty("by").GetString());
+        Assert.Equal(JsonValueKind.Null, snapshot.GetProperty("tickets")[1].GetProperty("latest_progress").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("invalid JSON")]
+    [InlineData("{\"Progress\":null}")]
+    [InlineData("{\"Progress\":{\"Percent\":42}}")]
+    [InlineData("{\"Progress\":{\"Percent\":\"42\",\"Note\":\"working\"}}")]
+    [InlineData("{\"Progress\":{\"Percent\":2147483648,\"Note\":\"working\"}}")]
+    public void MalformedProgressPayloadIsTolerated(string payload)
+    {
+        var ticket = Register("Malformed progress");
+        provider.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id,
+            TicketEventKind.ProgressReported, Progress: new(42, "working")));
+        using (var connection = new SqliteConnection(Connection))
+        {
+            connection.Open(); using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE events SET payload_json=$payload WHERE event_kind='progress_reported'";
+            command.Parameters.AddWithValue("$payload", payload); command.ExecuteNonQuery();
+        }
+        Call();
+        Assert.Equal(JsonValueKind.Null, Read().GetProperty("tickets")[0].GetProperty("latest_progress").ValueKind);
     }
 
     public void Dispose() { provider.Dispose(); SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }

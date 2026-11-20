@@ -646,5 +646,143 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Empty(Show(id).GetProperty("verdicts").EnumerateArray());
     }
 
+    [Fact]
+    public void ProgressRecordsExactPayloadAndAllowsDecreasingPercent()
+    {
+        var id = New();
+        Ok("worker", "spawn", id);
+        const string note = "  [42%] Display()メソッド実装中  ";
+        Ok("worker", "progress", id, "--percent", "100", "--note", new string('猫', 500));
+        var result = Ok("operator", "progress", id, "--percent", "42", "--note", note);
+        Assert.Equal(42, result.GetProperty("progress").GetProperty("percent").GetInt32());
+        Assert.Equal(note, result.GetProperty("progress").GetProperty("note").GetString());
+        using var provider = Provider();
+        var entries = provider.GetRequiredService<ITicketEventStore>().GetAll()
+            .Where(e => e.EventKind == TicketEventKind.ProgressReported).ToArray();
+        Assert.Equal(2, entries.Length);
+        Assert.Equal(new ProgressEvidence(42, note), entries[1].Progress);
+        Assert.Equal("operator", entries[1].ActorId.Value);
+        Assert.Equal(id, entries[1].TicketId.Value);
+        using var connection = new SqliteConnection(Connection); connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT payload_json FROM events WHERE event_kind='progress_reported' ORDER BY rowid DESC LIMIT 1";
+        var payload = JsonSerializer.Deserialize<JsonElement>((string)command.ExecuteScalar()!);
+        Assert.Equal(JsonSerializer.SerializeToElement(new { Percent = 42, Note = note }).ToString(), payload.GetProperty("Progress").ToString());
+        Ok("worker", "progress", id, "--percent", "0", "--note", "x");
+        Status(id, "in_progress");
+    }
+
+    [Theory]
+    [InlineData(-1, "valid")]
+    [InlineData(101, "valid")]
+    [InlineData(42, "")]
+    [InlineData(42, "   ")]
+    [InlineData(42, "long")]
+    public void InvalidProgressDoesNotRecordEvents(int percent, string note)
+    {
+        var id = New(); Ok("worker", "spawn", id);
+        if (note == "long") note = new string('x', 501);
+        var count = Show(id).GetProperty("events").GetArrayLength();
+        Fails("worker", "progress", id, "--percent", percent.ToString(), "--note", note);
+        Assert.Equal(count, Show(id).GetProperty("events").GetArrayLength());
+    }
+
+    [Fact]
+    public void ProgressRequiresInProgressAndRegisteredNonSystemActorAndRequiredOptions()
+    {
+        var id = New();
+        Assert.Contains("InProgress", Fails("worker", "progress", id, "--percent", "42", "--note", "working").GetProperty("error").GetString());
+        Ok("worker", "spawn", id);
+        Fails("unknown", "progress", id, "--percent", "42", "--note", "working");
+        Fails("system:zipdekure", "progress", id, "--percent", "42", "--note", "working");
+        Fails("worker", "progress", id, "--percent", "42");
+        Fails("worker", "progress", id, "--note", "working");
+        using var provider = Provider();
+        foreach (var status in Enum.GetValues<TicketStatus>().Where(s => s != TicketStatus.InProgress))
+        {
+            // Exercise every status through the service with a synthetic aggregate.
+            using var connection = new SqliteConnection(Connection); connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE tickets SET status=$status WHERE ticket_id=$id";
+            command.Parameters.AddWithValue("$status", status.ToWireName()); command.Parameters.AddWithValue("$id", id);
+            command.ExecuteNonQuery();
+            Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<ProgressService>().Report(new(id), new("worker"), 42, "working"));
+        }
+    }
+
+    [Fact]
+    public void WindDefaultsRoundTripsAndRejectsInvalidValuesAndUnauthorizedActors()
+    {
+        Assert.Equal("calm", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
+        foreach (var wind in new[] { "breeze", "gout", "calm" })
+        {
+            Assert.Equal(wind, Ok("operator", "project", "wind", wind).GetProperty("progress_wind").GetString());
+            Assert.Equal(wind, Ok("worker", "project", "wind").GetProperty("progress_wind").GetString());
+        }
+        Fails("operator", "project", "wind", "storm");
+        Fails("unknown", "project", "wind", "gout");
+        Fails("disabled", "project", "wind", "gout");
+        Fails("system:zipdekure", "project", "wind", "gout");
+        Assert.Equal("calm", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
+    }
+
+    [Fact]
+    public void WindWithInstallationRegistryUsesSelectedProjectDatastore()
+    {
+        var registryPath = Path.Combine(root, "registry.db");
+        var registryConnection = new SqliteConnectionStringBuilder { DataSource = registryPath, Pooling = false }.ToString();
+        using (var database = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(registryConnection))
+        {
+            var store = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteProjectStore(database);
+            var at = DateTimeOffset.UtcNow;
+            var plan = new ProjectPlan("Selected project", root, "remote", "github", "framework", "main", "Prompt", new());
+            store.Save(new("selected", plan, ProjectInitStep.Complete, at));
+            store.Register(new("selected", "Selected project", root, "remote", "github", new(), Db, at));
+            store.Select("selected");
+        }
+        using var output = new StringWriter(); using var error = new StringWriter();
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "wind", "gout"], output, error));
+        Assert.Equal("", error.ToString());
+        Assert.Equal("gout", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
+        using var connection = new SqliteConnection(registryConnection); connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT value FROM meta WHERE key='progress_wind'";
+        Assert.Null(command.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData(null, null, "calm", null)]
+    [InlineData("gout", "calm", "calm", "verbatim\n猫\n")]
+    [InlineData("breeze", null, "breeze", null)]
+    [InlineData("gout", null, "gout", "custom prompt")]
+    [InlineData("gout", "breeze", "breeze", "custom prompt")]
+    [InlineData("calm", "gout", "gout", null)]
+    public void SpawnUsesEffectiveWindWithoutPersistingOverride(string? projectWind, string? windOverride, string expected, string? prompt)
+    {
+        if (projectWind is not null) Ok("operator", "project", "wind", projectWind);
+        var id = New();
+        var capture = Path.Combine(root, "prompt.txt");
+        var wrapper = Path.Combine(root, "capture.sh");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh");
+        File.WriteAllText(wrapper, $"#!/bin/sh\nprevious=\nfor arg do\n  if [ \"$previous\" = --prompt ]; then printf '%s' \"$arg\" > '{capture}'; fi\n  previous=$arg\ndone\nexec '{fixture}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var args = new List<string> { "spawn", id, "--fake-script", wrapper };
+        if (windOverride is not null) args.AddRange(["--progress-wind", windOverride]);
+        if (prompt is not null) args.AddRange(["--prompt", prompt]);
+        Ok("worker", args.ToArray());
+        var actual = File.ReadAllText(capture);
+        var original = prompt ?? "instruction.md";
+        if (expected == "calm") Assert.Equal(original, actual);
+        else
+        {
+            Assert.StartsWith(original + "\n\n# In-flight progress reporting (" + expected + ")", actual);
+            Assert.Contains($"kk progress {id} --actor worker --percent <n> --note \"<one line>\"", actual);
+            foreach (var text in new[] { "Classify your own ticket's size", "Every 50% (or only at completion)", "Every 25%", "Every 10% or 5%", "[42%]" })
+                Assert.Contains(text, actual);
+            Assert.Equal(expected == "gout", actual.Contains("problems encountered, impressions, and current state"));
+        }
+        Assert.Equal(projectWind ?? "calm", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
+    }
+
     public void Dispose() => Directory.Delete(root, true);
 }

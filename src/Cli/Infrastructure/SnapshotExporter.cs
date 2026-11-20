@@ -99,8 +99,12 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
         var verdicts = Rows("SELECT ticket_id,decision FROM verdicts ORDER BY rowid DESC");
         var attempts = Rows("SELECT ticket_id,cli_kind FROM session_attempts ORDER BY recorded_order DESC");
         var events = Rows("SELECT rowid,event_id,occurred_at,event_kind,actor_id,ticket_id,payload_json FROM events ORDER BY rowid DESC");
-        static JsonElement Payload(string?[] e) => JsonSerializer.Deserialize<JsonElement>(e[6]!);
-        static string? Evidence(JsonElement payload, string field) => payload.TryGetProperty("Guidance", out var g) && g.ValueKind == JsonValueKind.Object &&
+        static JsonElement Payload(string?[] e)
+        {
+            try { return JsonSerializer.Deserialize<JsonElement>(e[6] ?? "null"); }
+            catch (JsonException) { return default; }
+        }
+        static string? Evidence(JsonElement payload, string field) => payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("Guidance", out var g) && g.ValueKind == JsonValueKind.Object &&
             g.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         static TicketStatus Status(string?[] t) => Enum.Parse<TicketStatus>(t[3]!.Replace("_", ""), true);
         // Viewer completion means accepted work; failure is a separate terminal outcome.
@@ -121,11 +125,23 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
             }
             return null;
         }
+        object? LatestProgress(string?[] t)
+        {
+            var e = events.FirstOrDefault(e => e[5] == t[0] && e[3] == "progress_reported");
+            if (e is null) return null;
+            var payload = Payload(e);
+            if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("Progress", out var progress) ||
+                progress.ValueKind != JsonValueKind.Object || !progress.TryGetProperty("Percent", out var percent) ||
+                percent.ValueKind != JsonValueKind.Number || !percent.TryGetInt32(out var value) ||
+                !progress.TryGetProperty("Note", out var note) || note.ValueKind != JsonValueKind.String)
+                return null;
+            return new { percent = value, note = note.GetString(), at = e[2], by = e[4] };
+        }
         var completedPresentations = events.Where(e => e[3] == "wizard_completed").Select(e => Evidence(Payload(e), "PresentationId")).ToHashSet();
         var ticketViews = tickets.Select(t => new
         {
             id = t[0], title = t[1], kind = t[2], status = Status(t).ToWireName(), is_completed = Completed(t), is_cancelled = Cancelled(t), is_failed = Failed(t),
-            cancel_reason = CancelReason(t),
+            cancel_reason = CancelReason(t), latest_progress = LatestProgress(t),
             assignee = t[4], milestone = t[5], summary = Summary(t[6], t[1]!), created_at = t[7], updated_at = t[8],
             reject_count = verdicts.Count(v => v[0] == t[0] && v[1] == "reject"),
             blocks = relations.Where(r => r[0] == t[0] && r[2] == "blocks").Select(r => r[1]).ToArray(),

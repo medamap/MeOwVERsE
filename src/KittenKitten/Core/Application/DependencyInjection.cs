@@ -26,6 +26,8 @@ public static class DependencyInjection
         services.AddProjectDatabaseSqlite(connectionString);
         services.TryAddSingleton<IGuidanceStore, SqliteGuidanceStore>();
         services.TryAddSingleton<GuidanceService>();
+        services.TryAddSingleton<IProgressWindStore, SqliteProgressWindStore>();
+        services.TryAddSingleton<ProgressService>();
         services.TryAddSingleton<IDelegationStore, SqliteDelegationStore>();
         services.TryAddSingleton<DelegationService>();
         services.Replace(ServiceDescriptor.Singleton<ITicketRepository, SqliteTicketRepository>());

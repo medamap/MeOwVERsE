@@ -101,7 +101,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["snapshot", "anchor", "doctor", "actor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "actor", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -116,7 +116,7 @@ public static class Program
             }
             // Help is available before project/actor setup.
             var help = remaining.Count == 0 || remaining.Any(a => a is "--help" or "-h");
-            var projectCommand = remaining.FirstOrDefault() == "project";
+            var projectCommand = remaining.FirstOrDefault() == "project" && remaining.ElementAtOrDefault(1) != "wind";
             var snapshotCommand = remaining.FirstOrDefault() == "snapshot";
             ProjectInitialization? snapshotProject = null;
             if (!help && snapshotCommand && registryDb is not null && db is null)
@@ -320,6 +320,10 @@ public static class Program
                 app.Add("project list", () => Emit(new { projects = projects.List(), selected = projects.Selected?.ProjectId }));
                 app.Add("project switch", ([Argument] string id) => Emit(projects.Switch(id, actor)));
             }
+            var progress = provider.GetRequiredService<ProgressService>();
+            app.Add("progress", ([Argument] string id, int percent, string note) => Emit(progress.Report(new(id), actor, percent, note)));
+            app.Add("project wind", ([Argument] string? value = null) =>
+                Emit(new { progress_wind = value is null ? progress.Wind : progress.SetWind(value, actor) }));
             app.Add("milestone strategy", (string main = "main", string develop = "develop", string milestonePattern = "milestone/<id>", string ticketPattern = "ticket/<ticket-id>") =>
                 Emit(guidance.DefineStrategy(new(main, develop, milestonePattern, ticketPattern), actor)));
             app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Create(id, name, workspace, actor)));
@@ -430,8 +434,8 @@ public static class Program
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
                 EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
             var workflow = provider.GetRequiredService<WorkflowCommands>();
-            app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null) =>
-                Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt)));
+            app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null, string? progressWind = null) =>
+                Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt, progressWind)));
             app.Add("resume", async ([Argument] string id) => Emit(await workflow.Resume(new(id), actor)));
             app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Interrupt(new(id))));
             var supervisor = provider.GetRequiredService<ExecutionSupervisor>();

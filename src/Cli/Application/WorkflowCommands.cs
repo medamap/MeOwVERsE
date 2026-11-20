@@ -22,10 +22,11 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null)
 {
-    public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt)
+    public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
+        var wind = ProgressService.ValidateWind(progressWind ?? progressWindStore?.Get() ?? "calm");
         var ticket = Required(id);
         model ??= registry.GetActor(actor)?.AllowedModels.FirstOrDefault()
             ?? throw new ArgumentException("Actor has no probed model; specify --model.");
@@ -36,10 +37,36 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             if (lessons.Contains("失敗経験:", StringComparison.Ordinal))
                 prompt = (prompt ?? ticket.InstructionRef) + "\n\n# 委任と失敗経験\n" + lessons;
         }
+        if (wind != "calm")
+            prompt = (prompt ?? ticket.InstructionRef) + ProgressSection(id, actor, wind);
         var result = await execution.StartExecution(id, actor, new(id.Value,
             ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
             paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));
         return await Complete(id, result);
+    }
+
+    private static string ProgressSection(TicketId id, ActorId actor, string wind)
+    {
+        // Actor IDs are free text; quote unusual values as one shell argument.
+        var actorArgument = actor.Value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+            ? actor.Value : "'" + actor.Value.Replace("'", "'\"'\"'", StringComparison.Ordinal) + "'";
+        return $"""
+
+
+            # In-flight progress reporting ({wind})
+            Run from your working directory, replacing <n> and <one line>:
+            kk progress {id.Value} --actor {actorArgument} --percent <n> --note "<one line>"
+
+            Classify your own ticket's size and use this cadence:
+            | Ticket size | Report cadence |
+            | --- | --- |
+            | Small | Every 50% (or only at completion) |
+            | Medium | Every 25% |
+            | Large | Every 10% or 5% |
+
+            Write one line on what you are building now, in the form `[42%] …`.
+            """ + (wind == "gout" ? "\nAlso include problems encountered, impressions, and current state." : "") +
+            "\nProgress is self-reported: recorded and displayed, never verified or gated. Report while the ticket is InProgress; keep notes within 1–500 characters.";
     }
 
     public async Task<ExecutionSession> Resume(TicketId id, ActorId actor)
