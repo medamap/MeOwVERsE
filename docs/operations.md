@@ -86,7 +86,7 @@ kk <新担当の共通指定> handoff-status <directory> --session <new-session>
 
 出力先は未存在にする。実在する指示書と参照アーカイブが必要。新担当は handoff.md、manifest.json、全6文脈、instruction.md、archive-reference.txt と参照先を読み、DB の実状態と照合する。生成イベントに対応する manifest hash と必要ファイルのハッシュは本体が検査する。
 
-理解度確認の正本は events の `HandoffConfirmed`。パッケージ・Actor・新 session を結び、Memory に別記録を作らない（[MV6 §2.5](MeOwVERsE_MV6_Nyajesty機能定義.md)）。`confirmed` と `audit_ready` を確認し、新しい手動操作や `audit_events_without_confirmation` があれば調べる。同じ Actor の別 session の確認を流用しない。API は要約を自動採点せず、確認前の監査を全経路で強制拒否するものでもないため、運用として監査前に照合する。
+理解度確認の正本は events の `HandoffConfirmed`。パッケージ・Actor・新 session を結び、Memory に別記録を作らない（[MV6 §2.5](MeOwVERsE_MV6_Nyajesty機能定義.md)）。`confirmed` と `audit_ready` を確認し、`audit_events_without_confirmation` があれば調べる。同じ Actor の別 session の確認を流用しない。トップ判定の提出は CLI `verdict`、MCP `submit_top_verdict`、JSON アダプター `submit_verdict`、`ConsultService.SubmitTopVerdict` の直接呼び出しで `audit_ready` を必須とする。boss にも迂回指定はない。対象チケットの最新生成パッケージがない場合は `no_handoff`、提出 Actor・session に一致する確認がなければ `not_confirmed` として拒否する。生成時点の DB イベント連番以降に対象チケットの新しい報告・指示・判定・状態変更など、またはプロジェクト内の新しい手動操作があれば、確認済みでも `stale` として拒否する（handoff の生成・確認とアーカイブ生成だけでは古くならない）。拒否時には判定・イベント・状態変更を記録しない。`no_handoff` は生成→読了→確認、`not_confirmed` は最新パッケージの読了→確認、`stale` は再生成→読了→確認で解消する。API は要約の正しさを自動採点しない。CLI `review` は Stage1 の報告・検証確認であり、このトップ判定ゲートの対象ではない。
 
 理解度確認は DB 上の手動操作の確認解除とは独立。Nyajesty の Doctor で内容を確認して acknowledge すると、確認者・UTC 時刻・`ManualOperationAcknowledged` が残り、文脈とボードの未確認表示が解除される。CLI に acknowledge コマンドはない。
 

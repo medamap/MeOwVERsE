@@ -10,7 +10,7 @@ namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 /// <summary>The top-level port. No worker/session dispatch or boss acceptance operation.</summary>
 public sealed class ConsultService(ContextService context, IConsultStore store, RegistryService registry,
-    ITicketRepository tickets, JudgmentService judgment, IClock clock)
+    ITicketRepository tickets, JudgmentService judgment, IClock clock, HandoffService handoff)
 {
     // Explicit capability in the existing Registry vocabulary; never infer it from name or CLI kind.
     public const string TopLevelTag = "top-level";
@@ -47,7 +47,8 @@ public sealed class ConsultService(ContextService context, IConsultStore store, 
         string reason, string model, string sessionRef, string? reasonCode = null,
         string? reasonLocation = null, Guid? reversesVerdictId = null)
     {
-        RequireTopLevel(actor);
+        RequireTopLevel(actor); RequireTicket(ticket);
+        handoff.RequireAuditReady(ticket, actor, sessionRef);
         return judgment.Submit(new(Guid.NewGuid(), ticket, VerdictStage.FinalAudit, decision, reasonCode,
             reason, actor, model, sessionRef, clock.UtcNow, reversesVerdictId, reasonLocation));
     }

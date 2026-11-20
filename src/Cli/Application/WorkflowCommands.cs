@@ -26,7 +26,7 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
 {
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
@@ -144,6 +144,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     public WorkflowVerdictResult Verdict(TicketId id, ActorId actor, VerdictDecision result, string reason,
         string model, string session, string? code, string? location, Guid? reverses)
     {
+        handoff.RequireAuditReady(id, actor, session);
         var recorded = judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, result, code, reason,
             actor, model, session, clock.UtcNow, reverses, location));
         return ArchiveVerdict(id, "verdict", recorded, reports.GetByTicket(id).LastOrDefault());

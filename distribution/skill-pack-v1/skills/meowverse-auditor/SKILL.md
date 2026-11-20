@@ -29,7 +29,7 @@ kk --db <db> --workspace <workspace> --mew-mew <mew-mew> --actor <new-auditor> -
 kk --db <db> --workspace <workspace> --mew-mew <mew-mew> --actor <new-auditor> --json handoff-status <directory> --session <new-session>
 ```
 
-confirmed と audit_ready を確認する。新たな手動操作や audit_events_without_confirmation があれば解消してから監査する。同じ Actor でも別セッションの確認を流用しない。確認はパック読了の証拠であり DB の未確認フラグを解除しない。API は理解内容の正しさを自動採点せず、理解度確認なしの監査を全経路で強制拒否するものでもないので、この照合を省略しない。
+confirmed と audit_ready を確認する。新たな手動操作や audit_events_without_confirmation があれば解消してから監査する。同じ Actor でも別セッションの確認を流用しない。確認はパック読了の証拠であり DB の未確認フラグを解除しない。トップ判定の提出は全提出経路で audit_ready を必須とする。最新の対象チケットのパッケージを提出 Actor・session で確認する。no_handoff は生成→読了→確認、not_confirmed は最新パッケージの読了→確認、stale（生成後の新しい報告・指示など、または新しい手動操作）は再生成→読了→確認で解消する。拒否時には判定・イベント・状態変更は記録されず、boss の迂回もない。API は理解内容の正しさを自動採点しないため、内容の照合は引き続き行う。
 
 ## ZipDeKure と ChatGPT 第二監査者パイロット
 

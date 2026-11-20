@@ -79,6 +79,11 @@ public sealed class McpTests : IDisposable
         Assert.Equal(6, before.GetProperty("files").EnumerateObject().Count());
         var proposal = Success(await Call(client, "propose_instruction", values: [("ticket", ticket), ("draft", "next instruction")]));
         Assert.Equal("pending", proposal.GetProperty("state").GetString());
+        using (var provider = Provider())
+        {
+            HandoffFixture.SeedInputs(Connection, Path.Combine(root, "MewMew"), new(ticket));
+            await HandoffFixture.Confirm(provider, root, new(ticket), new("auditor"), "mcp-session");
+        }
         var result = Success(await Call(client, "submit_top_verdict", values: [("ticket", ticket), ("decision", "accept"),
             ("reason", "checked evidence"), ("model", "actual-model"), ("session_ref", "mcp-session")]));
         var verdict = result.GetProperty("verdict");
@@ -100,7 +105,41 @@ public sealed class McpTests : IDisposable
         Assert.True(reopened.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         Assert.Single(reopened.GetRequiredService<IVerdictLedger>().GetAll());
         Assert.Single(reopened.GetRequiredService<IConsultStore>().ListProposals());
-        Assert.Null(reopened.GetRequiredService<ITicketRepository>().Get(new(ticket))!.InstructionRef);
+        Assert.Equal("audit-instruction.md", reopened.GetRequiredService<ITicketRepository>().Get(new(ticket))!.InstructionRef);
+    }
+
+    [Theory]
+    [InlineData("no_handoff")]
+    [InlineData("not_confirmed")]
+    [InlineData("stale")]
+    public async Task HandoffGateRejectsOverStdioWithoutWritesAndConfirmationUnlocks(string state)
+    {
+        using var provider = Provider();
+        var handoff = provider.GetRequiredService<HandoffService>();
+        HandoffFixture.SeedInputs(Connection, Path.Combine(root, "MewMew"), new(ticket));
+        if (state != "no_handoff")
+        {
+            var package = await HandoffFixture.Generate(provider, root, new(ticket), new("auditor"));
+            if (state == "stale")
+            {
+                handoff.Confirm(package.Directory, new("auditor"), "gate-session", "understood");
+                provider.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow,
+                    new("worker"), new(ticket), TicketEventKind.ReportRegistered, ReportId: Guid.NewGuid()));
+            }
+        }
+        var before = JsonSerializer.Serialize(provider.GetRequiredService<ITicketEventStore>().GetAll());
+        await using var client = await Connect();
+        var rejected = await Submit();
+        Assert.True(rejected.IsError);
+        Assert.Contains("Handoff " + state, string.Join("", rejected.Content.OfType<TextContentBlock>().Select(c => c.Text)));
+        Assert.Equal(before, JsonSerializer.Serialize(provider.GetRequiredService<ITicketEventStore>().GetAll()));
+        AssertNoWrites();
+        await HandoffFixture.Confirm(provider, root, new(ticket), new("auditor"), "gate-session");
+        var accepted = Success(await Submit());
+        Assert.Equal("final_audit", accepted.GetProperty("verdict").GetProperty("stage").GetString());
+        Assert.Equal(1L, Scalar("SELECT COUNT(*) FROM verdicts"));
+        Task<CallToolResult> Submit() => Call(client, "submit_top_verdict", values: [("ticket", ticket), ("decision", "accept"),
+            ("reason", "checked"), ("model", "model"), ("session_ref", "gate-session")]);
     }
 
     [Fact]
@@ -182,6 +221,11 @@ public sealed class McpTests : IDisposable
         await using var client = await Connect();
         Assert.True((await Call(client, "append_note", values: [("body", "note"), ("importance", "99")])).IsError);
         Assert.True((await Call(client, "propose_instruction", values: [("ticket", ticket), ("draft", " ")])).IsError);
+        using (var provider = Provider())
+        {
+            HandoffFixture.SeedInputs(Connection, Path.Combine(root, "MewMew"), new(ticket));
+            await HandoffFixture.Confirm(provider, root, new(ticket), new("auditor"), "session");
+        }
         Assert.True((await Call(client, "submit_top_verdict", values: [("ticket", ticket), ("decision", "reject"),
             ("reason", "bad claim"), ("model", "model"), ("session_ref", "session")])).IsError);
         var missingActor = await client.CallToolAsync("append_note", new Dictionary<string, object?> { ["body"] = "note", ["importance"] = "high" }, cancellationToken: timeout.Token);

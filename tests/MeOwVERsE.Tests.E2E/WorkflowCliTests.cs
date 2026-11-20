@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using MeOwVERsE.Cli;
+using MeOwVERsE.Nyajesty.Consultation.Application;
 using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 using MeOwVERsE.KittenKitten.Archive.Application;
 using MeOwVERsE.KittenKitten.Archive.Domain;
@@ -205,6 +206,7 @@ public sealed class WorkflowCliTests : IDisposable
     {
         var services = new ServiceCollection();
         services.AddTicketingSqlite(Connection).AddRegistrySqlite(Connection).AddVerificationSqlite(Connection).AddJudgmentSqlite(Connection).AddArchiveSqlite(Connection, MewMew);
+        services.AddContextFiles(Connection, root, MewMew);
         return services.BuildServiceProvider();
     }
 
@@ -264,8 +266,57 @@ public sealed class WorkflowCliTests : IDisposable
     private void Status(string id, string status) => Assert.Equal(status, Show(id).GetProperty("ticket").GetProperty("status").GetString());
     private JsonElement Report(string id, bool claims = true) => Ok("worker", ["report", id, "--file", Path.Combine(root, "report.md"),
         .. (claims ? new[] { "--claims", Path.Combine(root, "claims.json") } : Array.Empty<string>())]);
-    private JsonElement Verdict(string id, string result, params string[] extra) => Ok("operator", ["verdict", id,
-        "--result", result, "--reason", "Audited result", "--model", "auditor-model", "--session", "audit-session", .. extra]);
+    private void ConfirmAudit(string id, string actor = "operator", string session = "audit-session")
+    {
+        using var provider = Provider();
+        if (provider.GetRequiredService<HandoffService>().GetStatus(new TicketId(id), new(actor), session).AuditReady) return;
+        HandoffFixture.SeedInputs(Connection, MewMew, new(id));
+        HandoffFixture.Confirm(provider, root, new(id), new(actor), session).GetAwaiter().GetResult();
+    }
+    private JsonElement Verdict(string id, string result, params string[] extra)
+    {
+        ConfirmAudit(id);
+        return Ok("operator", ["verdict", id, "--result", result, "--reason", "Audited result",
+            "--model", "auditor-model", "--session", "audit-session", .. extra]);
+    }
+
+    [Theory]
+    [InlineData("operator", "no_handoff")]
+    [InlineData("operator", "not_confirmed")]
+    [InlineData("operator", "stale")]
+    [InlineData("boss", "no_handoff")]
+    [InlineData("boss", "not_confirmed")]
+    [InlineData("boss", "stale")]
+    public void FinalVerdictCliEnforcesHandoffBeforeRecordingOrArchiving(string actor, string state)
+    {
+        var id = New();
+        Ok("worker", "spawn", id);
+        Report(id);
+        Ok("operator", "review", id); // Stage1 remains the existing report/verification flow.
+        if (state != "no_handoff")
+        {
+            var package = Ok(actor, "handoff", id, "--output", "gate-package").GetProperty("directory").GetString()!;
+            if (state == "stale")
+            {
+                Ok(actor, "handoff-confirm", package, "--session", "session", "--summary", "Reviewed purpose, principles and resume point.");
+                using var provider = Provider();
+                provider.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), DateTimeOffset.UtcNow,
+                    new("worker"), new(id), TicketEventKind.ReportRegistered, ReportId: Guid.NewGuid()));
+            }
+        }
+        var before = Show(id).ToString();
+        var archives = ArchiveCount(id);
+        var files = Directory.GetFiles(MewMew, "*", SearchOption.AllDirectories).Order().ToArray();
+        var error = Fails(actor, "verdict", id, "--result", "accept", "--reason", "checked", "--model", "model", "--session", "session");
+        Assert.Contains("Handoff " + state, error.GetProperty("error").GetString());
+        Assert.Equal(before, Show(id).ToString());
+        Assert.Equal(archives, ArchiveCount(id));
+        Assert.Equal(files, Directory.GetFiles(MewMew, "*", SearchOption.AllDirectories).Order());
+        ConfirmAudit(id, actor, "session");
+        Ok(actor, "verdict", id, "--result", "accept", "--reason", "checked", "--model", "model", "--session", "session");
+        Status(id, "in_review");
+        Assert.Equal(2, Show(id).GetProperty("verdicts").GetArrayLength());
+    }
 
     [Fact]
     public void ExecutionRecoveryCommandsRequireEvidenceAndPreserveUnknownResult()
@@ -343,7 +394,11 @@ public sealed class WorkflowCliTests : IDisposable
         Report(id);
         if (command == "review") return (id, () => Ok("operator", "review", id));
         Ok("operator", "review", id);
-        if (command == "verdict") return (id, () => Verdict(id, "accept"));
+        if (command == "verdict")
+        {
+            ConfirmAudit(id);
+            return (id, () => Verdict(id, "accept"));
+        }
         Verdict(id, "accept");
         return (id, () => Ok("boss", "accept", id));
     }
@@ -586,6 +641,7 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Empty(Show(id).GetProperty("reports").EnumerateArray());
         Report(id);
         Ok("operator", "review", id);
+        ConfirmAudit(id, session: "s");
         Fails("operator", "verdict", id, "--result", "accept", "--reason", "unsigned");
         Fails("operator", "verdict", id, "--result", "reject", "--reason", "vague", "--model", "m", "--session", "s");
         Fails("boss", "accept", id); // Requires final audit first.
@@ -605,6 +661,7 @@ public sealed class WorkflowCliTests : IDisposable
         Report(id);
         Ok("operator", "review", id);
         var audit = Verdict(id, "accept").GetProperty("verdict").GetProperty("verdict_id").GetString()!;
+        ConfirmAudit(id, session: "s");
         Fails("operator", "verdict", id, "--result", "reject", "--reason", "correction", "--model", "m", "--session", "s",
             "--reason-code", "incorrect", "--reason-location", "result.txt:1");
         Status(id, "in_review");
@@ -751,6 +808,7 @@ public sealed class WorkflowCliTests : IDisposable
         Sql("DROP TRIGGER fail_status");
         Report(id);
         Ok("operator", "review", id);
+        ConfirmAudit(id, session: "s");
         count = Show(id).GetProperty("events").GetArrayLength();
         Sql(failStatus);
         Fails("operator", "verdict", id, "--result", "reject", "--reason", "wrong", "--model", "m", "--session", "s",

@@ -68,6 +68,8 @@ public sealed class ConsultTests : IDisposable
         Assert.Equal(6, context.Files.Count); Assert.Equal(1, context.Stamp.LastEventSequence);
         var proposal = consult.ProposeInstruction(Top, ticket.Id, "next instruction");
         Assert.Equal(ProposalState.Pending, proposal.State);
+        HandoffFixture.SeedInputs(Connection, Path.Combine(root, "MewMew"), ticket.Id);
+        await HandoffFixture.Confirm(p, root, ticket.Id, Top, "audit-session");
         var verdict = consult.SubmitTopVerdict(Top, ticket.Id, VerdictDecision.Accept, "evidence checked", "model", "audit-session");
         Assert.Equal(VerdictStage.FinalAudit, verdict.Verdict.Stage);
         Assert.Equal(Top, verdict.Verdict.JudgeActorId);
@@ -212,6 +214,8 @@ public sealed class ConsultTests : IDisposable
         var ticket = p.GetRequiredService<TicketingService>().RegisterTicket("audit", Worker).Value!;
         Sql("UPDATE tickets SET status='in_review'");
         var consult = p.GetRequiredService<ConsultService>();
+        HandoffFixture.SeedInputs(Connection, Path.Combine(root, "MewMew"), ticket.Id);
+        await HandoffFixture.Confirm(p, root, ticket.Id, Top, "session");
         Assert.Throws<ArgumentException>(() => consult.SubmitTopVerdict(Top, ticket.Id, VerdictDecision.Accept, "reason", "", "session"));
         Assert.Throws<ArgumentNullException>(() => consult.SubmitTopVerdict(Top, ticket.Id, VerdictDecision.Reject, "reason", "model", "session"));
         Assert.Empty(p.GetRequiredService<IVerdictLedger>().GetAll());

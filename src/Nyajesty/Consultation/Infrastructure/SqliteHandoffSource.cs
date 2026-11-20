@@ -7,6 +7,19 @@ namespace MeOwVERsE.Nyajesty.Consultation.Infrastructure;
 
 internal sealed class SqliteHandoffSource(string connectionString, string mewMew) : IHandoffSource
 {
+    public IReadOnlySet<Guid> EventsAfter(long sequence)
+    {
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT event_id FROM events WHERE rowid > $sequence";
+        command.Parameters.AddWithValue("$sequence", sequence);
+        using var reader = command.ExecuteReader();
+        var result = new HashSet<Guid>();
+        while (reader.Read()) result.Add(Guid.Parse(reader.GetString(0)));
+        return result;
+    }
+
     public HandoffInputs Read(TicketId ticket)
     {
         using var connection = new SqliteConnection(connectionString);

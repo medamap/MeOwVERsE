@@ -49,7 +49,7 @@
 | handoff 生成と表示 | 交代パッケージの生成、内容の確認、受け渡し先への提示形式（フォルダ／zip） | Context.generate_handoff |
 | 理解度チェック支援 | 新セッション側の確認項目（目的・原則・再開点の要約入力欄）を表示し、結果を記録 | HandoffService.Confirm により events の HandoffConfirmed へ記録 |
 
-追記（2026-11-13、KKT-0603／KKT-0405 の実装判断反映）: 理解度確認の正本は `HandoffConfirmed` イベントとし、生成パッケージの manifest hash・Actor・新 session と結び付ける。Memory への別記録・投影は現実装では行わない。証拠との対応を二重管理せず、MemoryItem.kind（decision/fact/summary/note）とも整合させるため、従来の「Memory.append_memory に種別=理解度確認」を訂正した。監査前の照合と手動操作の確認解除との違いは [運用手順](operations.md#handoff-と理解度確認) を参照。
+追記（2026-11-13、KKT-0603／KKT-0405 の実装判断反映）: 理解度確認の正本は `HandoffConfirmed` イベントとし、生成パッケージの manifest hash・Actor・新 session と結び付ける。Memory への別記録・投影は現実装では行わない。証拠との対応を二重管理せず、MemoryItem.kind（decision/fact/summary/note）とも整合させるため、従来の「Memory.append_memory に種別=理解度確認」を訂正した。トップ判定の提出は `HandoffService` の `audit_ready` を必須とし、対象チケットの最新パッケージ・Actor・提出 session が一致する確認を要求する。確認後も生成時点以降の新しい報告などの対象チケットのイベントや新しい手動操作があれば `stale` として、書き込み前に拒否する。CLI・MCP・JSON アダプター・直接サービス呼び出しに適用し、boss の迂回も設けない。再生成→読了→確認が解除手順となる。要約内容の自動採点は行わない。監査前の照合と手動操作の確認解除との違いは [運用手順](operations.md#handoff-と理解度確認) を参照。
 
 ### 2.6 健全性（Doctor）パネル
 | 機能 | 内容 | 実装の割り当て |
