@@ -14,6 +14,12 @@ public static class DependencyInjection
     public static IServiceCollection AddCore(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.AddGlobal();
+        services.TryAddSingleton<GatewayBufferOptions>();
+        services.TryAddSingleton<MeOwVERsE.Global.Domain.IDeadLetterSink, MeOwVERsE.Global.Infrastructure.InMemoryDeadLetterSink>();
+        services.TryAddSingleton<MessageWatchDoctorHook>();
+        services.TryAddSingleton<IDoctorHook>(p => p.GetRequiredService<MessageWatchDoctorHook>());
+        services.TryAddSingleton<ResponsibilityGatewayFactory>();
         return services;
     }
 
@@ -88,6 +94,7 @@ public static class DependencyInjection
         TicketId.ValidatePrefix(prefix);
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton(provider => new EnvelopeStamper(() => provider.GetRequiredService<IClock>().UnixTimeSeconds));
+        services.AddCore();
         services.AddMessagePipe();
         services.TryAddSingleton<ITicketRepository, InMemoryTicketRepository>();
         services.TryAddSingleton<ITicketEventStore, InMemoryTicketEventStore>();

@@ -4,18 +4,24 @@ using MeOwVERsE.Global.Domain;
 
 namespace MeOwVERsE.KittenKitten.Core.Application;
 
-// Temporary local observation port; signatures must use Domain types only.
-// Do not use this port as a direct call path to Doctor. Reconsider boundary
-// notifications when the Doctor responsibility is implemented.
+// Local observation port, never a direct call to the Doctor responsibility.
 public interface IDoctorHook
 {
     void BufferOverflow(MessageAddress destination, MvMessage message);
+    void BufferExpired(MessageAddress destination, MvMessage message) => BufferOverflow(destination, message);
 }
 
-// Transport delegates are intentionally supplied by the host in a later wiring ticket.
+public sealed class GatewayBufferOptions
+{
+    public const int DefaultCapacity = 1024;
+    public static readonly TimeSpan DefaultRetention = TimeSpan.FromMinutes(5);
+    public int Capacity { get; set; } = DefaultCapacity;
+    public TimeSpan Retention { get; set; } = DefaultRetention;
+}
+
 public abstract class ResponsibilityGateway
 {
-    private sealed record Pending(MvMessage Message, RouteResult Route, long Order);
+    private sealed record Pending(MvMessage Message, RouteResult Route, long Order, long BufferedAt);
     private readonly object gate = new();
     private readonly List<Pending> pending = [];
     private readonly HashSet<(MessageAddress Source, ulong Serial)> delivered = [];
@@ -26,15 +32,24 @@ public abstract class ResponsibilityGateway
     private readonly Action<MvMessage> deliverLocal;
     private readonly Func<long> now;
     private readonly int capacity;
-    private long order;
+    private readonly TimeSpan retention;
+    private readonly BoundaryDebugService? debug;
+    private readonly GlobalMessageRelay? globalRelay;
+    private long order, capacityDrops, retentionDrops;
+    public GatewayDropState DropState { get { lock (gate) { Expire(); return new(capacityDrops, retentionDrops); } } }
     public MessageAddress Address { get; }
-    public int BufferedCount { get { lock (gate) return pending.Count; } }
+    public int BufferedCount { get { lock (gate) { Expire(); return pending.Count; } } }
 
     protected ResponsibilityGateway(MessageAddress address, IDeadLetterSink deadLetters, IDoctorHook doctor,
         Func<MessageAddress, bool> available, Action<MessageAddress, MvMessage> forward,
-        Action<MvMessage> deliverLocal, int capacity = 1024, Func<long>? unixTimeSeconds = null)
+        Action<MvMessage> deliverLocal, int capacity = GatewayBufferOptions.DefaultCapacity, Func<long>? unixTimeSeconds = null,
+        TimeSpan? retention = null, BoundaryDebugService? debug = null, GlobalMessageRelay? globalRelay = null)
     {
         if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));
+        this.retention = retention ?? GatewayBufferOptions.DefaultRetention;
+        if (this.retention <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(retention));
+        this.debug = debug;
+        this.globalRelay = globalRelay;
         Address = address;
         this.deadLetters = deadLetters;
         this.doctor = doctor;
@@ -49,6 +64,7 @@ public abstract class ResponsibilityGateway
     {
         lock (gate)
         {
+            Expire();
             var route = RoutingTable.Resolve(message.Envelope);
             if (route.Kind == RouteKind.DeadLetter) { Reject(message, route.Reason!); return; }
             var e = message.Envelope;
@@ -74,8 +90,8 @@ public abstract class ResponsibilityGateway
             }
             if (pending.Any(p => p.Route.NextHop == route.NextHop) || !available(route.NextHop))
             {
-                if (pending.Count == capacity) { doctor.BufferOverflow(route.NextHop, message); return; }
-                pending.Add(new(message, route, order++));
+                if (pending.Count == capacity) { capacityDrops++; doctor.BufferOverflow(route.NextHop, message); return; }
+                pending.Add(new(message, route, order++, now()));
                 return;
             }
             Dispatch(message, route);
@@ -87,6 +103,7 @@ public abstract class ResponsibilityGateway
     {
         lock (gate)
         {
+            Expire();
             foreach (var item in pending.OrderBy(p => p.Message.Envelope.Serial).ThenBy(p => p.Order).ToArray())
             {
                 if (!available(item.Route.NextHop)) continue;
@@ -95,12 +112,33 @@ public abstract class ResponsibilityGateway
             }
         }
     }
+    private void Expire()
+    {
+        var timestamp = now();
+        foreach (var item in pending.Where(p => timestamp - p.BufferedAt >= retention.TotalSeconds).ToArray())
+        {
+            pending.Remove(item);
+            retentionDrops++;
+            doctor.BufferExpired(item.Route.NextHop, item.Message);
+        }
+    }
     private void Dispatch(MvMessage message, RouteResult route)
     {
-        if (route.Kind != RouteKind.DeliverLocal) { forward(route.NextHop, message); return; }
+        if (route.Kind != RouteKind.DeliverLocal)
+        {
+            if (route.Kind == RouteKind.ForwardOtherGroup && globalRelay is not null)
+                globalRelay.Forward(Address, route.NextHop, message, forward);
+            else
+            {
+                debug?.Record(Address, route.NextHop, message);
+                forward(route.NextHop, message);
+            }
+            return;
+        }
         var e = message.Envelope;
         var key = (e.Source, e.Serial);
         if (e.Serial != 0 && delivered.Contains(key)) return;
+        debug?.Record(Address, route.NextHop, message);
         deliverLocal(message);
         if (e.Serial != 0) delivered.Add(key);
     }
