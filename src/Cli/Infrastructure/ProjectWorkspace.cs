@@ -24,6 +24,16 @@ public sealed class ProjectWorkspace(IActorRepository actors) : IProjectWorkspac
             registry.RegisterActor(actors.Get(boss) ?? throw new InvalidOperationException("Boss not found in installation registry."));
         var guidance = provider.GetRequiredService<GuidanceService>();
         if (guidance.Strategy is null) guidance.DefineStrategy(plan.Strategy, boss);
+        provider.GetRequiredService<IUserLanguageStore>().SetPlan(plan.Prompt, boss);
+    }
+    public async Task CompleteInitializationAsync(ProjectPlan plan, CancellationToken cancellationToken = default)
+    {
+        var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(plan.LocalPath, plan.Datastore, "project.db"), Pooling = false }.ToString();
+        var services = new ServiceCollection();
+        services.AddContextFiles(connection, plan.LocalPath, Path.Combine(plan.LocalPath, "MewMew"));
+        await using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<UserLanguageService>().Refresh(force: true);
+        await provider.GetRequiredService<ContextService>().RegenerateAsync(cancellationToken);
     }
     public async Task CreateMewMewAsync(ProjectPlan plan, CancellationToken cancellationToken = default)
     {

@@ -6,7 +6,7 @@ namespace MeOwVERsE.KittenKitten.Core.Application;
 
 /// <summary>Project-scoped milestone management and replayable juncture reconciliation.</summary>
 public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tickets, ITicketEventStore events,
-    ITicketingTransaction transactions, IClock clock, DelegationService? delegations = null)
+    ITicketingTransaction transactions, IClock clock, DelegationService? delegations = null, UserLanguageService? languages = null)
 {
     public BranchStrategy? Strategy => store.GetStrategy();
     public IReadOnlyList<DevelopmentMilestone> Milestones() => store.Milestones();
@@ -137,20 +137,24 @@ public sealed class GuidanceService(IGuidanceStore store, ITicketRepository tick
     }
     public TicketEvent Present(string id, ActorId actor)
     {
+        store.RequireActor(actor);
+        var language = languages?.Refresh();
         using var tx = transactions.Begin(); store.RequireActor(actor);
         var juncture = Detect().SingleOrDefault(j => j.Id == id) ?? throw new ArgumentException("Juncture not found.");
         var template = Template(juncture.Kind);
         var result = Record(actor, TicketEventKind.WizardPresented, new(juncture.MilestoneId, id, juncture.Kind,
-            template.Id, template.Version, template.Body), juncture.TicketId);
+            template.Id, template.Version, template.Body + (language?.Line is { } line ? "\n" + line : "")), juncture.TicketId);
         tx.Commit(); return result;
     }
     internal TicketEvent PresentProjectInitialization(string junctureId, string body, ActorId actor)
     {
+        store.RequireActor(actor);
+        var language = languages?.Refresh();
         using var tx = transactions.Begin(); store.RequireActor(actor);
         var template = Template(JunctureKind.ProjectStart);
         var result = Record(actor, TicketEventKind.WizardPresented,
             new(JunctureId: junctureId, Kind: JunctureKind.ProjectStart, TemplateId: template.Id,
-                TemplateVersion: template.Version, Body: template.Body + "\n" + body));
+                TemplateVersion: template.Version, Body: template.Body + "\n" + body + (language?.Line is { } line ? "\n" + line : "")));
         tx.Commit(); return result;
     }
     public TicketEvent Complete(Guid presentationId, ActorId boss, string result, string decision)

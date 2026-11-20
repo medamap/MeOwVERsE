@@ -24,7 +24,7 @@ public static class DependencyInjection
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         TicketId.ValidatePrefix(prefix);
         services.AddProjectDatabaseSqlite(connectionString);
-        services.TryAddSingleton<IGuidanceStore, SqliteGuidanceStore>();
+        services.AddUserLanguageSqlite(connectionString);
         services.TryAddSingleton<GuidanceService>();
         services.TryAddSingleton<IProgressWindStore, SqliteProgressWindStore>();
         services.TryAddSingleton<ProgressService>();
@@ -39,6 +39,17 @@ public static class DependencyInjection
         services.Replace(ServiceDescriptor.Singleton<ITicketingTransaction>(p => p.GetRequiredService<SqliteTicketingDatabase>()));
         services.Replace(ServiceDescriptor.Singleton(new TicketingOptions(prefix)));
         return services.AddTicketing(prefix);
+    }
+
+    public static IServiceCollection AddUserLanguageSqlite(this IServiceCollection services, string connectionString)
+    {
+        services.AddProjectDatabaseSqlite(connectionString);
+        services.TryAddSingleton<IGuidanceStore, SqliteGuidanceStore>();
+        services.TryAddSingleton<IUserLanguageStore, SqliteUserLanguageStore>();
+        services.TryAddSingleton<ITicketingTransaction>(p => p.GetRequiredService<SqliteTicketingDatabase>());
+        services.TryAddSingleton<UserLanguageService>();
+        services.TryAddSingleton<IClock, SystemClock>();
+        return services;
     }
 
     /// <summary>Register the single project database shared by Ticketing and Registry.</summary>

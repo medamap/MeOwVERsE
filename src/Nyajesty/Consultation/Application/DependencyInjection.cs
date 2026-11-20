@@ -46,6 +46,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         workspace = Path.GetFullPath(workspace);
         mewMew = Path.GetFullPath(mewMew, workspace);
+        MeOwVERsE.KittenKitten.Core.Application.DependencyInjection.AddUserLanguageSqlite(services, connectionString);
         services.AddMessagePipe();
         services.TryAddSingleton<IClock, SystemClock>();
         services.AddSingleton<IContextSource>(p => new SqliteContextSource(connectionString, workspace, mewMew,

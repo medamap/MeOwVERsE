@@ -24,6 +24,7 @@ public interface IProjectVcsAdapter
 }
 public interface IProjectWorkspace
 {
+    Task CompleteInitializationAsync(ProjectPlan plan, CancellationToken cancellationToken = default);
     Task CreateDatastoreAsync(ProjectPlan plan, ActorId boss, CancellationToken cancellationToken = default);
     Task CreateMewMewAsync(ProjectPlan plan, CancellationToken cancellationToken = default);
 }

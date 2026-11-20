@@ -22,7 +22,7 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
 {
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
@@ -39,6 +39,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         }
         if (wind != "calm")
             prompt = (prompt ?? ticket.InstructionRef) + ProgressSection(id, actor, wind);
+        var language = languages?.Refresh();
+        if (language?.Language is not null) prompt = (prompt ?? ticket.InstructionRef) + language.WorkerSection;
         var result = await execution.StartExecution(id, actor, new(id.Value,
             ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
             paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));

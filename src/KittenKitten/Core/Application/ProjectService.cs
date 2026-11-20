@@ -101,6 +101,8 @@ public sealed class ProjectService(IProjectStore store, IGuidanceStore actors, G
             if (run.Step == ProjectInitStep.Datastore) await workspace.CreateDatastoreAsync(run.Plan, actor, cancellationToken);
             else if (run.Step == ProjectInitStep.MewMew) await workspace.CreateMewMewAsync(run.Plan, cancellationToken);
             else await vcs.ExecuteProjectStepAsync(run.Step, run.Plan, cancellationToken);
+            if (run.Step + 1 == ProjectInitStep.Complete)
+                await workspace.CompleteInitializationAsync(run.Plan, cancellationToken);
             using var tx = transactions.Begin();
             var next = run with { Step = run.Step + 1 };
             Record(actor, TicketEventKind.ProjectStepCompleted, new { run.Id, run.Step, presentation = presentation.EventId, approval = approval.EventId });

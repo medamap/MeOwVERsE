@@ -266,3 +266,68 @@ Snapshot format 1 exposes each ticket's newest report as
 Progress is self-reported: the framework records and displays it, never verifies
 or gates it. Percentages may decrease; there is no monotonicity or truthfulness
 check, and progress reports do not change the ticket status.
+
+## User-facing language detection
+
+The framework derives a language from the boss's own writing, without asking for
+locale or storing nationality. Only human actors with `is_boss=1` supply samples:
+the wizard's project-plan prompt (retained as an authored snapshot in the project
+DB), immutable instruction captures made by the boss, registered instruction
+proposals actually drafted by the boss, and explicit free-text boss inputs
+(verdict/manual-status/force reasons, force authorization notes, VCS approval reasons,
+milestone notes, progress notes, delivery notes, wizard results/decisions, and
+delegation grant reasons). Approving an agent's instruction proposal does not make its
+draft boss-authored. Presentation/template bodies, reports, generated context,
+agent/operator writing, identifiers, URLs, hashes and fenced/inline code are not
+language samples. Uncaptured live files are not read: a later agent edit cannot
+silently become a boss sample. Projects created before this mechanism can supply
+boss-authored instructions/notes or use an override; unprovenanced plan files
+are not automatically attributed to the boss.
+
+Detection is deterministic: Unicode script ratios identify ja (kana, plus Han in
+the same sample), ko, ru, zh (Han without kana), ar, hi, el and he. Latin text uses
+small built-in stopword sets for en, fr, de, es, pt, it and nl, with diacritic
+hints. There must be at least 40 scored letters, at least 3 stopword hits to use
+Latin evidence, confidence of at least 0.60, and a winner/runner-up margin of at
+least 0.20 of retained supported-script letters. Latin evidence is distributed
+among languages in proportion to stopword hits plus half-point diacritic hints.
+Unrecognized Latin prose lowers confidence rather than implying English.
+
+Initialization records the boss's plan prompt, detects while generating the first
+context, and forces detection again when the wizard finishes. Before subsequent
+context regeneration a SHA-256 watermark of the ordered boss sample IDs and
+contents determines whether to recompute. Agent events do not change that
+watermark. An unchanged watermark preserves `detected_at`. Presentations and
+worker spawning also refresh changed samples before using the value.
+
+```sh
+kk project language --actor operator                    # show provenance and confidence
+kk project language --detect --actor operator           # force automatic recomputation
+kk project language ja --actor operator                 # manual override
+kk project language --clear-override --actor operator   # remove override and recompute
+```
+
+These commands use the selected project's DB with `--registry-db`, or the usual
+explicit/discovered `--db`, like `project wind`. Any active registered non-system
+actor may read, detect, set or clear the value. Code and options are mutually
+exclusive; a manual code must be a recognized language/culture code (e.g. `ja`,
+`en`, `pt-BR`). The override has source `override`, confidence 1, and is never
+clobbered by automatic detection or `--detect`; clear it explicitly first.
+
+The existing `meta` table stores `user_language` (`undetermined` when unknown),
+`user_language_source` (`detected` or `override`), `user_language_confidence`,
+`user_language_detected_at`, and `user_language_watermark`. `user_language_plan`
+holds the boss-authored initialization prompt. No schema migration is required.
+A never-detected value displays as `undetermined` with a null timestamp.
+
+When determined, `ContextFiles/00_purpose.md` and recorded juncture presentation
+bodies receive `User-facing language: <code> (detected from the user's own writing).`
+(or `(set manually).`). Worker prompts append a section asking for report
+summaries and progress notes in that language. When undetermined, these three
+outputs have no added language content and retain their previous bytes for the
+same underlying data and generation timestamp.
+
+This is heuristic steering, not a guarantee of the writer's language. Script
+families and shared Latin vocabulary can be ambiguous; insufficient evidence
+remains undetermined. The framework performs no translation, language validation,
+or acceptance gating.
