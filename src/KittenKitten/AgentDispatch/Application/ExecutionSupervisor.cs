@@ -265,7 +265,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         {
             var actor = registry.GetExecutionActor(actorId.Value)
                 ?? throw new KeyNotFoundException("Actor is not registered.");
-            var adapter = actor.CliKind is { } cli ? adapters.Resolve(cli) : null;
+            var adapter = adapters.Resolve(actor);
             if (adapter is null) throw new InvalidOperationException("No adapter is registered for this actor.");
             var probe = await adapter.ProbeAsync(cancellationToken);
             registry.UpdateProbe(actorId.Value, probe);
@@ -278,7 +278,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         out ExecutionActor? actor, out IWorkerAdapter? adapter)
     {
         actor = registry.GetExecutionActor(actorId.Value);
-        adapter = actor?.CliKind is { } cli ? adapters.Resolve(cli) : null;
+        adapter = actor is null ? null : adapters.Resolve(actor);
         if (actor?.CanAssign != true) return Failure("actor_unavailable", "Actor is not assignable.");
         if (actor.ProbeSnapshot is not { IsAuthenticated: true, Error: null })
             return Failure("probe_required", "An authenticated probe snapshot is required.");

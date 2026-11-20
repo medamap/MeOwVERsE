@@ -52,7 +52,11 @@ public sealed record ApiMessage(ApiMessageRole Role, string Content);
 /// in this text-only contract. Never silently claim the requested sandbox was enforced.
 /// </summary>
 public sealed record ApiConversation(string LogicalSessionId, string ActorId,
-    string EndpointReference, string Model, long Revision, IReadOnlyList<ApiMessage> Messages);
+    string EndpointReference, string Model, long Revision, IReadOnlyList<ApiMessage> Messages)
+{
+    // Non-secret endpoint identity prevents a changed configuration from redirecting a continuation.
+    public string? EndpointIdentity { get; init; }
+}
 
 /// <summary>
 /// Authoritative adapter-owned conversation history, separate from execution-attempt
@@ -63,7 +67,7 @@ public sealed record ApiConversation(string LogicalSessionId, string ActorId,
 /// endpoint and model BEFORE any mutation or HTTP request; missing history fails,
 /// never creates a fresh conversation. Storage failures must be observable failures.
 /// Interrupted/failed partial turns must not become a committed assistant message.
-/// No implementation is supplied by the interface-only ticket.
+/// The file-backed implementation requires no database schema migration.
 /// </summary>
 public interface IApiConversationStore
 {
@@ -79,7 +83,7 @@ public interface IApiConversationStore
 /// request and completes with Interrupted=true; provider-side cancellation/billing
 /// cessation is not guaranteed. There is no OS process or external session to kill.
 /// Unknown/not-running IDs fail explicitly. ProbeAsync returns ProbeApiAsync.Snapshot.
-/// This ticket's stub supports none of these operations and never sends HTTP.
+/// An unbound adapter supports none of these operations and never sends HTTP.
 /// </summary>
 public interface IOpenAiCompatibleWorkerAdapter : IWorkerAdapter
 {
@@ -94,7 +98,7 @@ public interface IOpenAiCompatibleWorkerAdapter : IWorkerAdapter
 /// Timeout/transport failure can have no HTTP status; caller cancellation is an
 /// interruption, never a retryable network error. No automatic model substitution.
 /// Only network permits up to one configured retry; default zero. Auth never retries;
-/// quota goes on_hold through the existing supervisor. No retry engine is supplied.
+/// quota goes on_hold through the existing supervisor.
 /// </summary>
 public sealed record ApiFailure(int? HttpStatus, string? ApiCode,
     bool TransportFailure, bool TimedOut, string SanitizedEvidenceTail);

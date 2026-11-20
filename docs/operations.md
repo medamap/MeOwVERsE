@@ -441,3 +441,84 @@ behavior. `get_memory` reads the complete item even after supersession; use the
 source IDs in the digest to drill down and SupersededBy to follow upward.
 `IConsultStore.ListMemory` and the SQLite context source retain all raw rows for
 internal access. There is no schema change and no LLM call.
+
+## OpenAI-compatible API workers
+
+Register an `Api` actor with `CliKind.OpenAiCompatible`. Its `ExecutablePath` is a
+non-secret endpoint JSON file reference, absolute or relative to the project DB's
+containing directory. Missing or invalid files fail closed with
+`api_endpoint_invalid`. An adapter constructed without an actor binding retains
+`api_adapter_not_supported` behaviour. Each actor receives its own bound adapter.
+
+```json
+{
+  "baseUri": "http://127.0.0.1:8080/v1/",
+  "authentication": "None",
+  "credentialReference": null,
+  "modelsPath": "models"
+}
+```
+
+For authenticated services use `"authentication": "BearerApiKey"` and set
+`"credentialReference": "MY_API_KEY"`; export the actual credential as the
+`MY_API_KEY` environment variable in the host process. The reference is a variable
+NAME, never a literal key. No existing vault resolver is available. Presence means
+that variable is set; it does not validate the credential or inference rights.
+Keys are resolved in memory for each operation and used only in Bearer headers.
+Never put a key in actor registrations, endpoint files, prompts or model names.
+Response bodies/headers and exception prose are omitted from failure evidence;
+known credential values are redacted from returned text and stored messages.
+
+`baseUri` must be HTTP(S), include any API prefix and end with `/`; user info,
+query and fragment are forbidden. `modelsPath` defaults to `models`, must be a
+relative path without query/fragment, backslash or dot traversal. Unknown JSON
+properties and invalid authentication methods are rejected. `None` requires a
+null credential reference. Bearer references must be environment variable names
+matching `[A-Za-z_][A-Za-z0-9_]*`. Redirects are disabled by the default transport.
+
+Probe sends `GET {baseUri}{modelsPath}`. Receiving an HTTP response establishes
+reachability independently of discovery. Discovery requires a successful response
+with nonempty `data[].id`; these are the only source of allowed models. Activation
+requires successful discovery, reachability and credential presence (or explicit
+`None`). Version is `unknown`; inference is never used as an authentication probe.
+
+Spawn issues `kk-api-<Guid:N>` and durably creates the conversation before sending
+`POST {baseUri}chat/completions` with `model` and text `messages`. SpawnRequest's
+`InstructionReference` and `PromptReference` strings become the system and user
+content respectively; they are passed verbatim as text, not read as local files.
+The exact requested model is retained without substitution. Only a complete
+`stop` assistant text response is committed and returned as standard output.
+Tools, function calls, audio, multimodal and partial responses are rejected.
+
+History lives in `<project DB directory>/api-conversations/<session ID>.json`.
+Each write holds a persistent exclusive `.lock` file, writes a unique temporary
+file, flushes it to disk and atomically renames it in the same directory. Create is
+insert-only; save compares the expected revision under the lock and increments
+it once. Lock contention and stale revisions are observable storage failures.
+Lock files must not be deleted during use. Atomic rename prevents a process crash
+from exposing a partial JSON snapshot; an orphan temporary file can be removed
+when no worker is running. This uses no database migration. As with existing
+file stores, parent-directory fsync and power-loss guarantees depend on the OS
+and filesystem; ordinary process restart reads the last published snapshot.
+
+Resume validates the recorded ID, actor, endpoint reference, endpoint configuration,
+model and ordered history before mutation or HTTP. Missing history fails explicitly.
+It sends the stored system/user/assistant history followed by the new user text.
+A failed initial attempt retains system/user only; resume replaces that uncompleted
+user turn. Successful later turns are saved together as user/assistant pairs by
+CAS. Changing endpoint configuration cannot redirect an existing conversation.
+
+Interrupt cancels the local in-flight HTTP operation and yields an interrupted
+completion, without committing partial assistant output. Unknown/not-running IDs
+fail explicitly. Provider-side cancellation and billing cessation are not guaranteed.
+The requested sandbox is unsupported/advisory; completion standard error records
+that isolation belongs to the host, following OpenCode's advisory treatment.
+`WorkingDirectory` does not grant an API worker filesystem access.
+
+HTTP failures, transport failures and timeouts use `IApiErrorClassifier`. Quota
+continues through the supervisor's existing `on_hold` path. Default retries are
+zero; the adapter constructor permits one retry only for classified network
+failures (including HTTP 5xx), never auth/quota/model errors or caller cancellation.
+Default request timeout is 100 seconds; embedding code can configure it through
+the adapter constructor. No external API is contacted by the contract tests.
+The request/response shape follows the [official Chat Completions reference](https://developers.openai.com/api/reference/typescript/resources/chat/subresources/completions/methods/create).

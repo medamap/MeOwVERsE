@@ -30,11 +30,16 @@ public static class DependencyInjection
         services.TryAddSingleton<CodexWorkerAdapter>();
         services.TryAddSingleton<OpenCodeWorkerAdapter>();
         services.TryAddSingleton<OpenAiCompatibleWorkerAdapter>();
+        services.TryAddSingleton<IApiErrorClassifier, ApiErrorClassifier>();
+        var databasePath = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString).DataSource;
+        var dataDirectory = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
+        services.TryAddSingleton<IApiConversationStore>(new FileApiConversationStore(Path.Combine(dataDirectory, "api-conversations")));
         services.TryAddSingleton<IWorkerAdapterResolver>(p => new WorkerAdapterResolver(
             new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>(),
                 [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>(),
                 [CliKind.OpenCode] = p.GetRequiredService<OpenCodeWorkerAdapter>(),
-                [CliKind.OpenAiCompatible] = p.GetRequiredService<OpenAiCompatibleWorkerAdapter>() }));
+                [CliKind.OpenAiCompatible] = p.GetRequiredService<OpenAiCompatibleWorkerAdapter>() },
+            p.GetRequiredService<IApiConversationStore>(), dataDirectory, p.GetRequiredService<IApiErrorClassifier>()));
         return services;
     }
 }

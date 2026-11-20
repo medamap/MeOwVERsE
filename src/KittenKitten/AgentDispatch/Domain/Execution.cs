@@ -27,6 +27,7 @@ public interface IBaselineCapture
 public interface IWorkerAdapterResolver
 {
     IWorkerAdapter? Resolve(CliKind cliKind);
+    IWorkerAdapter? Resolve(ExecutionActor actor) => actor.CliKind is { } cli ? Resolve(cli) : null;
 }
 
 public sealed record ExecutionResult(bool Succeeded, ExecutionSession? Session, AdapterError? Error,
