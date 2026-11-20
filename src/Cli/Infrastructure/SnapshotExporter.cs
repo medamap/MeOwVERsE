@@ -107,10 +107,25 @@ public sealed class SnapshotExporter(string connectionString, string workspace, 
         static bool Completed(string?[] t) => Status(t) == TicketStatus.Accepted;
         static bool Failed(string?[] t) => Status(t) == TicketStatus.Failed;
         static bool Cancelled(string?[] t) => Status(t) == TicketStatus.Cancelled;
+        string? CancelReason(string?[] t)
+        {
+            if (!Cancelled(t)) return null;
+            // Events are in descending recorded order, matching the snapshot watermark.
+            foreach (var e in events.Where(e => e[5] == t[0] && e[3] is "status_changed" or "force_applied"))
+            {
+                var payload = Payload(e);
+                if (payload.TryGetProperty("To", out var to) && to.ValueKind == JsonValueKind.Number &&
+                    to.GetInt32() == (int)TicketStatus.Cancelled)
+                    return payload.TryGetProperty("Reason", out var reason) && reason.ValueKind == JsonValueKind.String
+                        ? reason.GetString() : null;
+            }
+            return null;
+        }
         var completedPresentations = events.Where(e => e[3] == "wizard_completed").Select(e => Evidence(Payload(e), "PresentationId")).ToHashSet();
         var ticketViews = tickets.Select(t => new
         {
             id = t[0], title = t[1], kind = t[2], status = Status(t).ToWireName(), is_completed = Completed(t), is_cancelled = Cancelled(t), is_failed = Failed(t),
+            cancel_reason = CancelReason(t),
             assignee = t[4], milestone = t[5], summary = Summary(t[6], t[1]!), created_at = t[7], updated_at = t[8],
             reject_count = verdicts.Count(v => v[0] == t[0] && v[1] == "reject"),
             blocks = relations.Where(r => r[0] == t[0] && r[2] == "blocks").Select(r => r[1]).ToArray(),
