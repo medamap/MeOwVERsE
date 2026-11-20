@@ -105,6 +105,29 @@ internal sealed class SqliteConsultStore(SqliteTicketingDatabase database, ITick
         return (IReadOnlyList<MemoryItem>)result.AsReadOnly();
     });
 
+    public MemoryItem? RollupMemory(ActorId actor, TicketId? ticket,
+        Func<IReadOnlyList<MemoryItem>, MemoryRollupPlan?> plan) => database.Run(() =>
+    {
+        // Memory has no scope column. The append event is the authoritative ticket association.
+        // Legacy rows without an append event belong to the project-common scope.
+        if (ticket is { } id)
+        {
+            using var check = database.Command("SELECT COUNT(*) FROM tickets WHERE ticket_id=$id", ("$id", id.Value));
+            if ((long)check.ExecuteScalar()! == 0) throw new KeyNotFoundException("Ticket does not exist.");
+        }
+        var scopes = events.GetAll().Where(e => e.EventKind == TicketEventKind.MemoryAppended && e.Reason is not null)
+            .GroupBy(e => e.Reason!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().TicketId.Value, StringComparer.Ordinal);
+        var scoped = ListMemory().Where(m => scopes.GetValueOrDefault($"memory:{m.ItemId}") == ticket?.Value).ToArray();
+        var result = plan(scoped);
+        if (result is null) return null;
+        AppendMemory(result.Summary, actor, ticket);
+        foreach (var source in result.SourceIds)
+            database.Execute("UPDATE memory_items SET superseded_by=$summary WHERE item_id=$id AND superseded_by IS NULL",
+                ("$summary", result.Summary.ItemId), ("$id", source));
+        return result.Summary;
+    });
+
     public void SavePrompt(GeneratedPrompt prompt, ActorId actor) => database.Run(() =>
     {
         database.Execute("""

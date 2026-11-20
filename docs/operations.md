@@ -384,3 +384,60 @@ This is heuristic steering, not a guarantee of the writer's language. Script
 families and shared Latin vocabulary can be ambiguous; insufficient evidence
 remains undetermined. The framework performs no translation, language validation,
 or acceptance gating.
+
+
+## Mechanical memory rollup (MEMORY-ROLLUP)
+
+Memory is managed through the MCP `append_note` tool and the human panel;
+rollup is exposed on that same MCP consultation surface:
+
+```json
+{"name":"rollup_memory","arguments":{"actor":"auditor","max_age_days":30,"keep_count":100}}
+{"name":"rollup_memory","arguments":{"actor":"auditor","ticket":"KKT-0001","max_age_days":30,"keep_count":100}}
+{"name":"get_memory","arguments":{"actor":"auditor","item_id":"<source or summary ID>"}}
+```
+
+These tools require an active non-system actor with the `top-level` tag and an
+actor ID matching the MCP connection. They do not require boss authority.
+The service API `MemoryService.RollupMemory` accepts an active registered
+non-system actor. There is no automatic rollup or new CLI command.
+
+Omitting `ticket` selects project-common memory in the selected project DB;
+specifying it selects only that existing ticket's memory. Membership comes from
+the original `MemoryAppended` event's ticket, not editable/free-form SourceRef.
+Legacy rows with no append event belong to project-common memory. Scopes never
+mix. The panel's append path writes project-common memory.
+
+Defaults are named constants `DefaultMaxAgeDays=30`, `DefaultKeepCount=100`;
+both operation parameters must be nonnegative integers. Only unsuperseded,
+non-critical, non-summary candidates participate in either threshold. Age is
+strictly older than `now - max_age_days` (exact equality is retained unless count
+selects it). Count retains the newest `keep_count` candidates by creation time,
+then ordinal ID ascending for ties; exactly that many creates no count overflow.
+Age and count selection are ORed. Zero keep count selects all candidates; zero
+age selects only items strictly before now unless count selects them.
+
+One new summary is returned as `{"summary": <MemoryItem>}`, or `{"summary": null}`
+when no candidates qualify. Running again without new eligible items is a no-op:
+no new summary or event. Summary insertion, original SupersededBy updates and
+one `MemoryAppended` event commit atomically; source bodies are never changed or
+deleted. Existing context change notifications therefore see committed links.
+
+The body begins `Mechanical extractive digest (not authored synthesis).` Each
+subsequent line contains importance, kind, UTC created_at, original id,
+source_ref and excerpt, sorted by importance descending, time ascending, ordinal
+ID ascending. SourceRef and excerpt are JSON strings (null refs remain null);
+newlines/control characters are escaped. Excerpts contain at most 200 Unicode
+scalars plus an ellipsis when truncated. Summary importance is the maximum of
+its sources, and SourceRef is `memory-rollup:project` or `memory-rollup:<ticket>`.
+Critical items and existing summaries are never folded. Automatic hierarchy is
+one source-to-summary level; no synthetic or recursive summary pass is provided.
+
+`MemoryService.ListMemory` (including the panel) and ContextService's generated
+`50_memory.md` already omit superseded originals and now expose these summary
+items. Existing importance ordering and context's 50-item limit still apply.
+Consult `pull_context`, prompt/handoff assembly and CLI `context` inherit this
+behavior. `get_memory` reads the complete item even after supersession; use the
+source IDs in the digest to drill down and SupersededBy to follow upward.
+`IConsultStore.ListMemory` and the SQLite context source retain all raw rows for
+internal access. There is no schema change and no LLM call.

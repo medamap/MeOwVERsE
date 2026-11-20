@@ -76,5 +76,17 @@ public sealed class ConsultTools(ConsultService consult, ConnectionActor connect
         string? ticket = null, CancellationToken cancellationToken = default) =>
         Invoke(actor, () => Task.FromResult<object>(consult.AppendNote(connection.Id, body, Parse<MemoryImportance>(importance), Ticket(ticket))), cancellationToken);
 
+    [McpServerTool(Name = "rollup_memory", ReadOnly = false, Destructive = false, OpenWorld = false),
+     Description("Create a mechanical extractive memory digest in the project-common scope, or one ticket scope. Critical items and summaries are excluded. Requires an active top-level Actor.")]
+    public Task<string> RollupMemory(string actor, string? ticket = null,
+        int max_age_days = MemoryService.DefaultMaxAgeDays, int keep_count = MemoryService.DefaultKeepCount,
+        CancellationToken cancellationToken = default) =>
+        Invoke(actor, () => Task.FromResult<object>(new { summary = consult.RollupMemory(connection.Id, Ticket(ticket), max_age_days, keep_count) }), cancellationToken);
+
+    [McpServerTool(Name = "get_memory", ReadOnly = true, OpenWorld = false),
+     Description("Read a full memory item by ID, including its superseded_by link. Digest source IDs allow drill-down. Requires an active top-level Actor.")]
+    public Task<string> GetMemory(string actor, string item_id, CancellationToken cancellationToken = default) =>
+        Invoke(actor, () => Task.FromResult<object>(consult.GetMemory(connection.Id, item_id)), cancellationToken);
+
     public void Dispose() => gate.Dispose();
 }

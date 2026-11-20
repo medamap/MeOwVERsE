@@ -68,7 +68,7 @@ public sealed class McpTests : IDisposable
     }
     private static JsonElement Success(CallToolResult result)
     {
-        Assert.True(result.IsError != true);
+        Assert.True(result.IsError != true, string.Join("\n", result.Content.OfType<TextContentBlock>().Select(c => c.Text)));
         return JsonDocument.Parse(Assert.Single(result.Content.OfType<TextContentBlock>()).Text).RootElement.Clone();
     }
 
@@ -145,11 +145,30 @@ public sealed class McpTests : IDisposable
     }
 
     [Fact]
+    public async Task MemoryRollupAndDrillDownUseExistingMcpSurface()
+    {
+        await using var client = await Connect("auditor");
+        var original = Success(await Call(client, "append_note", values: [("body", "source body"), ("importance", "high"), ("ticket", ticket)]));
+        var id = original.GetProperty("item_id").GetString()!;
+        Assert.True((await Call(client, "rollup_memory", values: [("keep_count", 0.5)])).IsError);
+        Assert.True((await Call(client, "rollup_memory", values: [("max_age_days", "30")])).IsError);
+        Assert.True((await Call(client, "rollup_memory", values: [("keep_count", -1)])).IsError);
+        var result = Success(await Call(client, "rollup_memory", values: [("ticket", ticket), ("keep_count", 0)]));
+        var summary = result.GetProperty("summary");
+        Assert.Equal("summary", summary.GetProperty("kind").GetString());
+        Assert.Contains(id, summary.GetProperty("body").GetString());
+        var source = Success(await Call(client, "get_memory", values: [("item_id", id)]));
+        Assert.Equal("source body", source.GetProperty("body").GetString());
+        Assert.Equal(summary.GetProperty("item_id").GetString(), source.GetProperty("superseded_by").GetString());
+        Assert.Equal(JsonValueKind.Null, Success(await Call(client, "rollup_memory", values: [("ticket", ticket), ("keep_count", 0)])).GetProperty("summary").ValueKind);
+    }
+
+    [Fact]
     public async Task ToolAllowlistRequiresActorAndNeverOffersFinalAcceptanceEvenToBoss()
     {
         await using var client = await Connect("boss");
         var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
-        Assert.Equal(new[] { "append_note", "list_proposals", "propose_instruction", "pull_context", "submit_top_verdict" },
+        Assert.Equal(new[] { "append_note", "get_memory", "list_proposals", "propose_instruction", "pull_context", "rollup_memory", "submit_top_verdict" },
             tools.Select(tool => tool.Name).Order(StringComparer.Ordinal));
         foreach (var tool in tools)
             Assert.Contains("actor", tool.JsonSchema.GetProperty("required").EnumerateArray().Select(value => value.GetString()));
@@ -172,6 +191,8 @@ public sealed class McpTests : IDisposable
 
     private async Task Rejected(McpClient client, string actor)
     {
+        Assert.True((await Call(client, "rollup_memory", actor)).IsError);
+        Assert.True((await Call(client, "get_memory", actor, ("item_id", "missing"))).IsError);
         Failure(await Call(client, "pull_context", actor), "auth_required", "auth");
         Assert.True((await Call(client, "list_proposals", actor)).IsError);
         Assert.True((await Call(client, "propose_instruction", actor, ("ticket", ticket), ("draft", "draft"))).IsError);

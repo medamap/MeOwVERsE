@@ -34,7 +34,8 @@ internal static class ToolErrorFilter
                             JsonValueKind.Number => "number", JsonValueKind.True or JsonValueKind.False => "boolean",
                             JsonValueKind.Array => "array", _ => "object"
                         };
-                        if (!types.Contains(actual)) throw new ArgumentException($"Invalid argument type: {name}");
+                        var integer = actual == "number" && types.Contains("integer") && value.TryGetInt64(out _);
+                        if (!types.Contains(actual) && !integer) throw new ArgumentException($"Invalid argument type: {name}");
                         if (actual == "string" && property.TryGetProperty("format", out var format) && format.GetString() == "uuid" && !Guid.TryParse(value.GetString(), out _))
                             throw new ArgumentException($"Invalid UUID argument: {name}");
                     }

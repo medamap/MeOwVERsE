@@ -10,7 +10,7 @@ namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 /// <summary>The top-level port. No worker/session dispatch or boss acceptance operation.</summary>
 public sealed class ConsultService(ContextService context, IConsultStore store, RegistryService registry,
-    ITicketRepository tickets, JudgmentService judgment, IClock clock, HandoffService handoff)
+    ITicketRepository tickets, JudgmentService judgment, IClock clock, HandoffService handoff, MemoryService memory)
 {
     // Explicit capability in the existing Registry vocabulary; never infer it from name or CLI kind.
     public const string TopLevelTag = "top-level";
@@ -52,6 +52,18 @@ public sealed class ConsultService(ContextService context, IConsultStore store, 
         return judgment.Submit(new(Guid.NewGuid(), ticket, VerdictStage.FinalAudit, decision, reasonCode,
             reason, actor, model, sessionRef, clock.UtcNow, reversesVerdictId, reasonLocation));
     }
+    public MemoryItem? RollupMemory(ActorId actor, TicketId? ticket = null,
+        int maxAgeDays = MemoryService.DefaultMaxAgeDays, int keepCount = MemoryService.DefaultKeepCount)
+    {
+        RequireTopLevel(actor); RequireTicket(ticket);
+        return memory.RollupMemory(actor, ticket, maxAgeDays, keepCount);
+    }
+    public MemoryItem GetMemory(ActorId actor, string itemId)
+    {
+        RequireTopLevel(actor);
+        return memory.GetMemory(itemId);
+    }
+
     public MemoryItem AppendNote(ActorId actor, string body, MemoryImportance importance, TicketId? ticket = null)
     {
         RequireTopLevel(actor); RequireTicket(ticket);

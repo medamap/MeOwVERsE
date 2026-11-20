@@ -53,7 +53,8 @@
 
 ### 1.8 記憶（Consultation コンテキスト）
 - **エンティティ: MemoryItem**（重要度付き履歴: Importance（critical / high / normal / low)、Kind（decision / fact / summary / note)、Body、SourceRef、CreatedAt、SupersededBy（任意））
-- 要約の階層化: 古い MemoryItem は要約され、上位の要約アイテムから辿れる形にする（詳細は MV6 の Consultation 設計と MV 後のコンテキスト基盤設計で扱う）
+- 要約の階層化: 実装済み（MEMORY-ROLLUP）。MCP `rollup_memory` / MemoryService が、プロジェクト共通または単一チケット内の未置換・非 summary・非 critical 項目を機械的な抜粋ダイジェストにまとめる。既定では30日より古い項目、または対象候補の最新100件から外れた項目を選ぶ。summary 自体の自動再要約は行わない（現状は原文→要約の1段）。合成・解釈を行う LLM 要約ではない。
+- 要約 Body は固定の mechanical ヘッダーと、重要度降順・作成時刻昇順・ID ordinal 順の各原文メタデータ／最大200 Unicode scalar の抜粋を持つ。原文 Body は保持し、SupersededBy で上位要約を指す。要約内の原文 ID を MCP `get_memory` に渡すと全文と置換先を取得できる。通常一覧と ContextFiles は未置換項目（要約を含む）を表示し、ContextFiles の上限50件は維持する。原文・リンク・要約の保存は既存スキーマ内で原子的に行う。
 
 ## 2. DB スキーマ（SQLite）
 永続化の正本。型は SQLite の素直な型で表す。時刻は ISO 8601（UTC）文字列、ID はテキスト主キー。
