@@ -355,8 +355,48 @@ The ticket must be `InProgress`, percent must be an integer from 0 through 100,
 and the required note must contain 1–500 characters (not just whitespace).
 Report completion before leaving `InProgress`. An active registered non-system
 actor may report; boss authority and ticket assignment are not required.
-Snapshot format 1 exposes each ticket's newest report as
+Snapshot format 2 exposes each ticket's newest report as
 `latest_progress: {percent, note, at, by}`, or `null` when absent.
+
+`kk snapshot --out <path>` exports format 2. All format-1 fields retain their
+names, types and meaning (including `recent_events`, whose kind names remain
+PascalCase). The additions are:
+
+- Tickets and milestones have `timeline: [{sequence, at, kind, actor, summary}]`.
+  Every matching recorded event is included, ordered by ascending event rowid
+  (`sequence`), regardless of timestamp or the 50-entry `recent_events` window.
+  `at` is UTC; `kind` is the persisted snake_case event name. Ticket membership
+  uses the event's ticket ID; milestone membership uses `Guidance.MilestoneId`
+  recorded in the payload, including assignment and wizard events. Events are
+  never inferred from a ticket's current milestone.
+- Ticket `instruction` is the full current MewMew document addressed by
+  `tickets.instruction_ref`, the same reference read by `kk prompt`. Approved
+  proposals update that reference to their issued document; pending drafts,
+  superseded references and historical `artifact_versions` captures are not
+  selected. No reference, or an unavailable/unsafe file, yields `null`.
+  Text, whitespace and newlines are preserved using the same UTF-8/BOM-aware
+  decoding as prompt. The sanity cap is 1,048,576 UTF-16 characters; only an
+  actual cut sets `instruction_truncated: true` (otherwise `false`).
+
+Timeline summaries are capped at 300 UTF-16 characters, without splitting
+surrogate pairs. State/force transitions show `from -> to: reason` (including
+cancellation reasons); progress shows `percent% note`; verdict/review events
+resolve the recorded `VerdictId` against the read-only ledger to show the decision
+and reason; milestone progress-note events show `Guidance.Body`. Other events
+show one identifying scalar, preferring reason, note, title, name, body, result,
+decision, detail, operation or document/event identifiers, with bounded nested
+object traversal. Objects and arrays are never dumped. Secret-like field names
+(case/separator insensitive: secret, password/passwd/pwd, passphrase, credential,
+token, key, auth, bearer, cookie, connection string) and their entire subtrees are
+omitted. Malformed/empty payloads fall back to the persisted event name.
+
+The exporter opens SQLite read-only, uses a read transaction, and publishes by
+temporary-file rename. It does not migrate v19 databases: unsupported progress
+columns stay null, absent event history yields empty timelines, and historical
+events that do exist are still included. The unchanged watermark short-circuit
+and `--full` behavior are retained. An existing format-1 file with the same
+watermark is left unchanged; use `--full` to force its upgrade. Editing only a
+live instruction file also requires `--full` when no new event was recorded.
 
 Progress is self-reported: the framework records and displays it, never verifies
 or gates it. Percentages may decrease; there is no monotonicity or truthfulness

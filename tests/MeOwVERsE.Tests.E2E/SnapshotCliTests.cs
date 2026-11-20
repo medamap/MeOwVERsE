@@ -8,6 +8,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Core.Infrastructure;
 using MeOwVERsE.KittenKitten.Registry.Application;
 using MeOwVERsE.KittenKitten.Registry.Domain;
+using MeOwVERsE.Nyajesty.Consultation.Application;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -89,7 +90,7 @@ public sealed class SnapshotCliTests : IDisposable
         Assert.Equal("written", Call().GetProperty("result").GetString());
         foreach (var (path, before) in files) { Assert.Equal(before.Bytes, File.ReadAllBytes(path)); Assert.Equal(before.Mtime, File.GetLastWriteTimeUtc(path)); }
         Assert.Equal(files.Keys.Append(Out).Order(), Directory.GetFiles(root, "*", SearchOption.AllDirectories).Order());
-        var snapshot = Read(); Assert.Equal(1, snapshot.GetProperty("format").GetInt32());
+        var snapshot = Read(); Assert.Equal(2, snapshot.GetProperty("format").GetInt32());
         Assert.Equal(TimeSpan.Zero, snapshot.GetProperty("generated_at").GetDateTimeOffset().Offset);
         var project = snapshot.GetProperty("project"); Assert.Equal(JsonValueKind.Null, project.GetProperty("id").ValueKind);
         Assert.Equal(new DirectoryInfo(root).Name, project.GetProperty("name").GetString());
@@ -142,7 +143,10 @@ public sealed class SnapshotCliTests : IDisposable
         for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
         var bytes = File.ReadAllBytes(Db); var mtime = File.GetLastWriteTimeUtc(Db);
         Call();
-        Assert.Equal(reason, Assert.Single(Read().GetProperty("tickets").EnumerateArray()).GetProperty("cancel_reason").GetString());
+        var cancelled = Assert.Single(Read().GetProperty("tickets").EnumerateArray());
+        Assert.Equal(reason, cancelled.GetProperty("cancel_reason").GetString());
+        Assert.Equal(JsonValueKind.Null, cancelled.GetProperty("instruction").ValueKind);
+        Assert.Equal("new -> cancelled: " + reason, cancelled.GetProperty("timeline")[1].GetProperty("summary").GetString());
         Assert.Equal(bytes, File.ReadAllBytes(Db)); Assert.Equal(mtime, File.GetLastWriteTimeUtc(Db));
         var snapshotBytes = File.ReadAllBytes(Out);
         Assert.Equal("unchanged", Call().GetProperty("result").GetString());
@@ -314,9 +318,13 @@ public sealed class SnapshotCliTests : IDisposable
         var result = JsonSerializer.Deserialize<JsonElement>(output.ToString());
         Assert.Equal("written", result.GetProperty("result").GetString());
         Assert.Equal(4, result.GetProperty("tickets").GetInt32()); Assert.Equal(1, result.GetProperty("milestones").GetInt32());
-        var snapshot = Read(); Assert.Equal(19, snapshot.GetProperty("project").GetProperty("db_schema_version").GetInt32());
+        var snapshot = Read(); Assert.Equal(2, snapshot.GetProperty("format").GetInt32()); Assert.Equal(19, snapshot.GetProperty("project").GetProperty("db_schema_version").GetInt32());
         var milestone = Assert.Single(snapshot.GetProperty("milestones").EnumerateArray());
         Assert.Equal("DM1", milestone.GetProperty("id").GetString());
+        Assert.Empty(milestone.GetProperty("timeline").EnumerateArray());
+        Assert.Empty(snapshot.GetProperty("tickets")[0].GetProperty("timeline").EnumerateArray());
+        Assert.Single(snapshot.GetProperty("tickets")[2].GetProperty("timeline").EnumerateArray());
+        Assert.All(snapshot.GetProperty("tickets").EnumerateArray(), ticket => Assert.Equal(JsonValueKind.Null, ticket.GetProperty("instruction").ValueKind));
         Assert.Equal("Historical milestone", milestone.GetProperty("name").GetString());
         Assert.Equal("active", milestone.GetProperty("state").GetString());
         foreach (var field in new[] { "progress_note", "progress_note_at", "progress_note_by" })
@@ -343,7 +351,7 @@ public sealed class SnapshotCliTests : IDisposable
         events.Append(new(Guid.NewGuid(), at, new("worker"), ticket.Id, TicketEventKind.ProgressReported, Progress: new(42, "[42%] building")));
         for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
         Call();
-        var snapshot = Read(); Assert.Equal(1, snapshot.GetProperty("format").GetInt32());
+        var snapshot = Read(); Assert.Equal(2, snapshot.GetProperty("format").GetInt32());
         var progress = snapshot.GetProperty("tickets")[0].GetProperty("latest_progress");
         Assert.Equal(42, progress.GetProperty("percent").GetInt32()); Assert.Equal("[42%] building", progress.GetProperty("note").GetString());
         Assert.Equal(at, progress.GetProperty("at").GetDateTimeOffset()); Assert.Equal("worker", progress.GetProperty("by").GetString());
@@ -371,6 +379,159 @@ public sealed class SnapshotCliTests : IDisposable
         }
         Call();
         Assert.Equal(JsonValueKind.Null, Read().GetProperty("tickets")[0].GetProperty("latest_progress").ValueKind);
+    }
+
+    [Fact]
+    public void InstructionUsesCurrentTicketReferenceAndLiveTextRatherThanHistoricalCapture()
+    {
+        File.WriteAllText(Path.Combine(Mew, "old.md"), "superseded instruction");
+        var ticket = Register("Current instruction", "old.md");
+        var documents = provider.GetRequiredService<DocumentVersionStore>();
+        documents.Capture("old.md", Mew, new("boss"), "instruction");
+        File.WriteAllText(Path.Combine(Mew, "current.md"), "old capture of current ref");
+        documents.Capture("current.md", Mew, new("boss"), "instruction");
+        var current = "\nCurrent instruction\r\n```csharp\n" + new string('猫', 5000) + "\n```\n";
+        File.WriteAllText(Path.Combine(Mew, "current.md"), current);
+        Sql($"UPDATE tickets SET instruction_ref='current.md' WHERE ticket_id='{ticket.Id}'");
+        Call();
+        var exported = Read().GetProperty("tickets")[0];
+        Assert.Equal(current, exported.GetProperty("instruction").GetString());
+        Assert.False(exported.GetProperty("instruction_truncated").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(1_048_575, false)]
+    [InlineData(1_048_576, false)]
+    [InlineData(1_048_577, true)]
+    public void InstructionSanityCapIsExplicitAndOnlyMarksActualTruncation(int length, bool truncated)
+    {
+        File.WriteAllText(Path.Combine(Mew, "large.md"), new string('猫', length));
+        Register("Large", "large.md");
+        Call();
+        var ticket = Read().GetProperty("tickets")[0];
+        Assert.Equal(Math.Min(length, 1_048_576), ticket.GetProperty("instruction").GetString()!.Length);
+        Assert.Equal(truncated, ticket.GetProperty("instruction_truncated").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ApprovedInstructionMatchesPromptAndIgnoresPendingAndSupersededProposals()
+    {
+        var services = new ServiceCollection(); services.AddConsultSqlite(Connection, root, Mew);
+        using var consultProvider = services.BuildServiceProvider();
+        consultProvider.GetRequiredService<RegistryService>().RegisterActor(new(new("top"), "Top", ActorKind.Manual, at,
+            skillTags: [ConsultService.TopLevelTag], state: ActorState.Active));
+        var ticket = Register("Proposal instruction");
+        var consult = consultProvider.GetRequiredService<ConsultService>();
+        var issuance = consultProvider.GetRequiredService<InstructionProposalService>();
+        var first = consult.ProposeInstruction(new("top"), ticket.Id, "superseded draft");
+        issuance.Resolve(new("boss"), first.ProposalId, true);
+        var current = consult.ProposeInstruction(new("top"), ticket.Id, "canonical approved draft");
+        var approved = issuance.Resolve(new("boss"), current.ProposalId, true);
+        consult.ProposeInstruction(new("top"), ticket.Id, "pending draft must not be selected");
+        var text = File.ReadAllText(DocumentSnapshotStore.FilePath(Mew, approved.InstructionRef!));
+        var prompt = await issuance.GeneratePromptAsync(new("boss"), ticket.Id);
+        Assert.Contains(text, prompt.Text);
+        Call();
+        var exported = Read().GetProperty("tickets")[0];
+        Assert.Equal(text, exported.GetProperty("instruction").GetString());
+        Assert.Contains("proposal_id:", exported.GetProperty("instruction").GetString());
+        Assert.DoesNotContain("superseded", exported.GetProperty("instruction").GetString());
+        Assert.DoesNotContain("pending draft", exported.GetProperty("instruction").GetString());
+        Assert.Equal(2, exported.GetProperty("timeline").EnumerateArray().Count(e => e.GetProperty("kind").GetString() == "instruction_registered"));
+    }
+
+    [Fact]
+    public void UnchangedFormatOneSnapshotAndInstructionOnlyEditsStillRequireFull()
+    {
+        File.WriteAllText(Path.Combine(Mew, "instruction.md"), "Original instruction");
+        Register("Watermark", "instruction.md");
+        Call();
+        var original = Read().GetRawText().Replace("\"format\": 2", "\"format\": 1");
+        File.WriteAllText(Out, original);
+        File.WriteAllText(Path.Combine(Mew, "instruction.md"), "Edited instruction");
+        Assert.Equal("unchanged", Call().GetProperty("result").GetString());
+        Assert.Equal(original, File.ReadAllText(Out));
+        Assert.Equal("written", Call("--full").GetProperty("result").GetString());
+        Assert.Equal(2, Read().GetProperty("format").GetInt32());
+        Assert.Equal("Edited instruction", Read().GetProperty("tickets")[0].GetProperty("instruction").GetString());
+    }
+
+    [Fact]
+    public void MilestoneTimelinePreservesAllNotesAndRecordedOrderBeyondRecentWindow()
+    {
+        var guidance = provider.GetRequiredService<GuidanceService>();
+        guidance.DefineStrategy(new(), new("boss"));
+        guidance.Create("DM1", "Timeline", root, new("boss"));
+        guidance.UpdateProgressNote("DM1", "First note", new("boss"));
+        guidance.UpdateProgressNote("DM1", "Second note 猫", new("boss"));
+        guidance.Close("DM1", new("boss"));
+        for (var i = 0; i < 55; i++) Event(TicketEventKind.ProjectStarted);
+        Call();
+        var timeline = Read().GetProperty("milestones")[0].GetProperty("timeline").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "milestone_started", "milestone_progress_note_updated", "milestone_progress_note_updated", "milestone_closed" }, timeline.Select(e => e.GetProperty("kind").GetString()));
+        Assert.Equal("First note", timeline[1].GetProperty("summary").GetString());
+        Assert.Equal("Second note 猫", timeline[2].GetProperty("summary").GetString());
+        Assert.Equal(timeline.Select(e => e.GetProperty("sequence").GetInt64()).Order(), timeline.Select(e => e.GetProperty("sequence").GetInt64()));
+        Assert.All(timeline, e => Assert.Equal("boss", e.GetProperty("actor").GetString()));
+    }
+
+    [Theory]
+    [InlineData("{\"ApiKey\":\"DO-NOT-EXPORT\",\"Title\":\"Safe title\"}", "Title: Safe title")]
+    [InlineData("{\"secret\":{\"Title\":\"DO-NOT-EXPORT\"},\"Guidance\":{\"access_token\":\"DO-NOT-EXPORT\",\"Body\":\"Safe body\"}}", "Body: Safe body")]
+    [InlineData("{\"password\":\"DO-NOT-EXPORT\",\"AuthorizationRef\":\"DO-NOT-EXPORT\",\"client_secret\":\"DO-NOT-EXPORT\"}", "memory_appended")]
+    [InlineData("{\"KEY\":\"DO-NOT-EXPORT\",\"pWd\":\"DO-NOT-EXPORT\",\"auth_header\":\"DO-NOT-EXPORT\",\"Cookie\":\"DO-NOT-EXPORT\"}", "memory_appended")]
+    [InlineData("null", "memory_appended")]
+    [InlineData("invalid JSON", "memory_appended")]
+    public void TimelineSummaryOmitsSecretNamedFieldsAndToleratesMalformedPayloads(string payload, string expected)
+    {
+        var ticket = Register("Payload");
+        provider.GetRequiredService<ITicketEventStore>().Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id, TicketEventKind.MemoryAppended));
+        using var connection = new SqliteConnection(Connection); connection.Open(); using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE events SET payload_json=$payload WHERE event_kind='memory_appended'";
+        command.Parameters.AddWithValue("$payload", payload); command.ExecuteNonQuery();
+        Call();
+        var summary = Read().GetProperty("tickets")[0].GetProperty("timeline")[1].GetProperty("summary").GetString();
+        Assert.Equal(expected, summary); Assert.DoesNotContain("DO-NOT-EXPORT", summary);
+    }
+
+    [Fact]
+    public void TimelineSummariesAreBoundedAndUseRecordedOrderRatherThanEventTime()
+    {
+        var ticket = Register("Bounds");
+        var events = provider.GetRequiredService<ITicketEventStore>();
+        events.Append(new(Guid.NewGuid(), at.AddDays(1), new("boss"), ticket.Id, TicketEventKind.ProgressReported, Progress: new(80, new string('猫', 500))));
+        events.Append(new(Guid.NewGuid(), at, new("boss"), ticket.Id, TicketEventKind.ProgressReported, Progress: new(42, "latest")));
+        Call();
+        var timeline = Read().GetProperty("tickets")[0].GetProperty("timeline");
+        Assert.Equal(300, timeline[1].GetProperty("summary").GetString()!.Length);
+        Assert.StartsWith("80% ", timeline[1].GetProperty("summary").GetString());
+        Assert.Equal("42% latest", timeline[2].GetProperty("summary").GetString());
+        Assert.True(timeline[1].GetProperty("at").GetDateTimeOffset() > timeline[2].GetProperty("at").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public void FormatOneConsumerFieldSetAndTypesRemainAvailable()
+    {
+        provider.GetRequiredService<IGuidanceStore>().SaveMilestone(new("DM1", "Milestone", root, "milestone/DM1", "active", at));
+        Register("Compatibility");
+        Call();
+        var snapshot = Read();
+        Assert.Equal(2, snapshot.GetProperty("format").GetInt32());
+        AssertFields(snapshot, "format:Number generated_at:String project:Object watermark:Object milestones:Array tickets:Array pending_presentations:Number recent_events:Array doctor:Object");
+        AssertFields(snapshot.GetProperty("project"), "id:Null name:String summary:String ticket_prefix:String db_schema_version:Number");
+        AssertFields(snapshot.GetProperty("watermark"), "max_event_sequence:Number");
+        AssertFields(snapshot.GetProperty("doctor"), "errors:Number warnings:Number checked_at:String");
+        var milestone = snapshot.GetProperty("milestones")[0];
+        AssertFields(milestone, "id:String name:String state:String created_at:String closed_at:Null progress_note:Null progress_note_at:Null progress_note_by:Null ticket_counts:Object", "timeline");
+        AssertFields(milestone.GetProperty("ticket_counts"), "total:Number completed:Number cancelled:Number failed:Number");
+        AssertFields(snapshot.GetProperty("tickets")[0], "id:String title:String kind:String status:String is_completed:False is_cancelled:False is_failed:False cancel_reason:Null latest_progress:Null assignee:String milestone:String summary:String created_at:String updated_at:String reject_count:Number blocks:Array requires_info:Array relates:Array blocked_by_open:Array last_operator:Null last_verdict:Null", "timeline", "instruction", "instruction_truncated");
+        AssertFields(snapshot.GetProperty("recent_events")[0], "sequence:Number at:String kind:String actor:String ticket:String milestone:String");
+        static void AssertFields(JsonElement value, string contract, params string[] added)
+        {
+            var expected = contract.Split(' ').Select(field => field.Split(':')).ToDictionary(field => field[0], field => Enum.Parse<JsonValueKind>(field[1]));
+            Assert.Equal(expected.Keys.Order(), value.EnumerateObject().Select(p => p.Name).Except(added).Order());
+            foreach (var (name, kind) in expected) Assert.Equal(kind, value.GetProperty(name).ValueKind);
+        }
     }
 
     public void Dispose() { provider.Dispose(); SqliteConnection.ClearAllPools(); Directory.Delete(root, true); }
