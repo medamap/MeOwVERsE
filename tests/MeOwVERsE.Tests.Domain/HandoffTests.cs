@@ -121,7 +121,9 @@ public sealed class HandoffTests : IDisposable
         }
         await using var reopened = Provider(false);
         var status = Service(reopened).GetStatus(Output, new("auditor"), "new-session");
-        Assert.True(status.Confirmed); Assert.True(status.AuditReady);
+        Assert.True(status.Confirmed); Assert.False(status.AuditReady);
+        Assert.Equal("stale", status.State);
+        Assert.Single(status.MaterialEventsSinceHandoff); // The audit arrived after the package snapshot.
         Assert.Single(status.UnconfirmedManualEventIds);
         Assert.Single(status.AuditEventsWithoutConfirmation); // Later confirmation cannot erase the earlier violation.
         Assert.False(Service(reopened).GetStatus(Output, new("other-actor"), "new-session").Confirmed);
@@ -151,6 +153,36 @@ public sealed class HandoffTests : IDisposable
         Assert.True(Service(p).GetStatus(Output, new("auditor"), "session").Confirmed);
     }
 
+    [Fact]
+    public async Task MaterialEventDuringPackageWritingIsStaleEvenBeforeGenerationEvent()
+    {
+        await using var p = Provider();
+        var ticket = new TicketId("KKT-0001");
+        var added = new TicketEvent(Guid.Parse("00000000-0000-0000-0000-000000000001"),
+            DateTimeOffset.Parse("2026-11-13T00:00:00Z"), new("operator"), ticket,
+            TicketEventKind.ReportRegistered, ReportId: Guid.NewGuid());
+        var service = new HandoffService(p.GetRequiredService<ContextService>(),
+            new AppendAfterSnapshot(p.GetRequiredService<IHandoffSource>(), Events(p), added), Events(p), new FixedClock());
+        await service.GenerateAsync(ticket, new("operator"), Output);
+        service.Confirm(Output, new("auditor"), "session", "understood");
+        var status = service.GetStatus(Output, new("auditor"), "session");
+        Assert.True(status.Confirmed);
+        Assert.Equal("stale", status.State);
+        Assert.Equal(new[] { added.EventId }, status.MaterialEventsSinceHandoff);
+        Assert.Equal(status.State, service.GetStatus(ticket, new("auditor"), "session").State);
+    }
+
+    private sealed class AppendAfterSnapshot(IHandoffSource source, ITicketEventStore events, TicketEvent added) : IHandoffSource
+    {
+        public HandoffInputs Read(TicketId ticket)
+        {
+            var inputs = source.Read(ticket);
+            events.Append(added);
+            return inputs;
+        }
+        public IReadOnlySet<Guid> EventsAfter(long sequence) => source.EventsAfter(sequence);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -169,6 +201,7 @@ public sealed class HandoffTests : IDisposable
     private sealed class FixedInputs(HandoffInputs inputs) : IHandoffSource
     {
         public HandoffInputs Read(TicketId ticket) => inputs;
+        public IReadOnlySet<Guid> EventsAfter(long sequence) => throw new NotSupportedException();
     }
 
     [Theory]

@@ -8,7 +8,7 @@ using MeOwVERsE.Nyajesty.Consultation.Domain;
 namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 /// <summary>Context.generate_handoff and append-only, session-specific comprehension evidence.</summary>
-public sealed class HandoffService(ContextService context, IHandoffSource source, ITicketEventStore events, IClock clock, IManualOperationStore? manualOperations = null)
+public sealed class HandoffService(ContextService context, IHandoffSource source, ITicketEventStore events, IClock clock)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, WriteIndented = true };
     private static readonly string[] ContextNames = ["00_purpose.md", "10_status.md", "20_decisions.md", "30_open_items.md", "40_next.md", "50_memory.md"];
@@ -109,20 +109,54 @@ public sealed class HandoffService(ContextService context, IHandoffSource source
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(session);
         var (manifest, evidence) = Read(directory);
+        return GetStatus(new(manifest.TicketId), evidence, actor, session);
+    }
+
+    // Submission has no directory argument: use the latest persisted generation for this ticket.
+    // Confirmation already validated the exact package against its generation event.
+    public HandoffStatus GetStatus(TicketId ticket, ActorId actor, string session)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(session);
+        var generated = events.GetAll().LastOrDefault(e => e.TicketId == ticket &&
+            e.EventKind == TicketEventKind.HandoffGenerated && e.Handoff is not null);
+        return generated?.Handoff is { } evidence ? GetStatus(ticket, evidence, actor, session)
+            : new(false, false, null, [], [], []) { HasHandoff = false };
+    }
+
+    public void RequireAuditReady(TicketId ticket, ActorId actor, string session)
+    {
+        var status = GetStatus(ticket, actor, session);
+        if (!status.AuditReady)
+            throw new HandoffNotReadyException($"Handoff {status.State}: " + (status.State switch
+            {
+                "no_handoff" => "generate a handoff, read it and confirm it for this Actor and session before submitting a top verdict.",
+                "not_confirmed" => "read and confirm the latest handoff for this Actor and session before submitting a top verdict.",
+                _ => "material events or manual operations arrived after the handoff snapshot; generate a new handoff, read it and confirm it before submitting a top verdict."
+            }));
+    }
+
+    private HandoffStatus GetStatus(TicketId ticket, HandoffEvidence evidence, ActorId actor, string session)
+    {
         var all = events.GetAll();
         bool Matches(TicketEvent e) => e.EventKind == TicketEventKind.HandoffConfirmed && e.ActorId == actor &&
-            e.SessionRef == session && e.TicketId.Value == manifest.TicketId && e.Handoff?.ManifestHash == evidence.ManifestHash;
+            e.SessionRef == session && e.TicketId == ticket && e.Handoff?.HandoffId == evidence.HandoffId &&
+            e.Handoff.ManifestHash == evidence.ManifestHash;
         var confirmation = all.LastOrDefault(Matches);
         var missing = all.Select((e, index) => (e, index)).Where(x =>
             x.e.EventKind == TicketEventKind.VerdictRegistered && x.e.ActorId == actor && x.e.SessionRef == session &&
-            x.e.TicketId.Value == manifest.TicketId && !all.Take(x.index).Any(Matches)).Select(x => x.e.EventId).ToArray();
-        // Use the captured DB row sequence, including events committed while the package was being written.
-        // Acknowledged events before this snapshot must not be mistaken for new operations.
-        var since = manualOperations?.ListManualAfter(evidence.LastEventSequence);
-        var newManual = all.Where(e => e.IsManual && (since?.Contains(e.EventId) ??
-                !evidence.UnconfirmedManualEventIds.Contains(e.EventId.ToString("D"))))
+            x.e.TicketId == ticket && !all.Take(x.index).Any(Matches)).Select(x => x.e.EventId).ToArray();
+        // Compare actual SQLite row sequences, never UUID maxima, timestamps or list offsets.
+        // Include events committed while the package was being written, before HandoffGenerated.
+        var after = source.EventsAfter(evidence.LastEventSequence);
+        var newManual = all.Where(e => e.IsManual && after.Contains(e.EventId))
             .Select(e => e.EventId.ToString("D")).ToArray();
-        return new(confirmation is not null, confirmation is not null && newManual.Length == 0, confirmation?.EventId,
-            evidence.UnconfirmedManualEventIds, newManual, missing);
+        // Handoff bookkeeping and archive publication alone do not change the ticket's audit basis.
+        // Every other event on the ticket is material, including reports, instructions and verdicts.
+        var material = all.Where(e => e.TicketId == ticket && after.Contains(e.EventId) &&
+            e.EventKind is not (TicketEventKind.HandoffGenerated or TicketEventKind.HandoffConfirmed or TicketEventKind.ArchiveBuilt))
+            .Select(e => e.EventId).ToArray();
+        return new(confirmation is not null, confirmation is not null && newManual.Length == 0 && material.Length == 0,
+            confirmation?.EventId, evidence.UnconfirmedManualEventIds, newManual, missing)
+            { MaterialEventsSinceHandoff = material };
     }
 }

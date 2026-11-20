@@ -2,6 +2,8 @@ using System.Text.Json;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
 using MeOwVERsE.Nyajesty.Consultation.Domain;
+using MeOwVERsE.Nyajesty.Consultation.Application;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Data.Sqlite;
 using Xunit;
 using Pack = MeOwVERsE.SkillPack.Program;
@@ -85,6 +87,13 @@ public sealed class SkillPackTests : IDisposable
         using var command = db.CreateCommand(); command.CommandText = "UPDATE tickets SET status='in_review'"; command.ExecuteNonQuery();
         await Assert.ThrowsAsync<ArgumentException>(() => Pack.Execute(Request("submit_verdict") with
         { Ticket = ticket, Decision = VerdictDecision.Accept, Body = "reason", Model = "", Session = "session" }));
+        var services = new ServiceCollection();
+        services.AddConsultSqlite(db.ConnectionString, root, Request("").MewMew);
+        using (var provider = services.BuildServiceProvider())
+        {
+            HandoffFixture.SeedInputs(db.ConnectionString, Request("").MewMew, new(ticket));
+            await HandoffFixture.Confirm(provider, root, new(ticket), new("auditor"), "actual-session");
+        }
         var recorded = Assert.IsType<RecordedVerdict>(await Pack.Execute(Request("submit_verdict") with
         { Ticket = ticket, Decision = VerdictDecision.Accept, Body = "checked", Model = "actual-model", Session = "actual-session" }));
         Assert.Equal("actual-model", recorded.Verdict.Model);

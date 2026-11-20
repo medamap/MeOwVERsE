@@ -6,6 +6,7 @@ using MeOwVERsE.KittenKitten.Judgment.Domain;
 using MeOwVERsE.Nyajesty.Consultation.Application;
 using MeOwVERsE.Nyajesty.Consultation.Domain;
 using ModelContextProtocol.Server;
+using ModelContextProtocol;
 
 namespace MeOwVERsE.Mcp.Presentation;
 
@@ -29,6 +30,7 @@ public sealed class ConsultTools(ConsultService consult, ConnectionActor connect
             throw new UnauthorizedAccessException("Actor must match the MCP connection Actor.");
         await gate.WaitAsync(cancellationToken);
         try { return JsonSerializer.Serialize(await operation(), Json); }
+        catch (HandoffNotReadyException ex) { throw new McpException(ex.Message, ex); }
         finally { gate.Release(); }
     }
     private static TicketId? Ticket(string? ticket) => ticket is null ? null : new TicketId(ticket);
@@ -52,7 +54,7 @@ public sealed class ConsultTools(ConsultService consult, ConnectionActor connect
         Invoke(actor, () => Task.FromResult<object>(consult.ProposeInstruction(connection.Id, new(ticket), draft)), cancellationToken);
 
     [McpServerTool(Name = "submit_top_verdict", ReadOnly = false, OpenWorld = false),
-     Description("Record a final-audit verdict under existing judgment rules. An accept verdict does not perform boss final acceptance. Requires an active top-level Actor.")]
+     Description("Record a final-audit verdict under existing judgment rules. Requires audit_ready for the latest ticket handoff confirmed by this Actor and session. An accept verdict does not perform boss final acceptance. Requires an active top-level Actor.")]
     public Task<string> SubmitTopVerdict(string actor, string ticket,
         [Description("accept, reject, reverse, or fail")] string decision, string reason, string model, string session_ref,
         string? reason_code = null, string? reason_location = null, Guid? reverses_verdict_id = null,
