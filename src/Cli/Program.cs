@@ -132,19 +132,14 @@ public static class Program
             }
             if (!help && !snapshotCommand && registryDb is not null)
             {
-                var registryServices = new ServiceCollection();
-                registryServices.AddProjectRegistrySqlite(new SqliteConnectionStringBuilder { DataSource = registryDb }.ToString());
-                await using var installation = registryServices.BuildServiceProvider();
-                var registry = installation.GetRequiredService<IProjectStore>();
                 if (projectCommand) db = registryDb;
                 else if (db is null)
                 {
-                    var selected = registry.List().SingleOrDefault(p => p.ProjectId == registry.SelectedId)
-                        ?? throw new InvalidOperationException("Select a project with project switch first, or pass --db.");
+                    var selected = SelectRegisteredProject(registryDb);
                     db = selected.DatastorePath;
-                    workspace ??= selected.LocalPath;
-                    mewMew ??= Path.Combine(selected.LocalPath, "MewMew");
-                    prefix = registry.Get(selected.ProjectId)!.Plan.TicketPrefix;
+                    workspace ??= selected.Project.Plan.LocalPath;
+                    mewMew ??= Path.Combine(selected.Project.Plan.LocalPath, "MewMew");
+                    prefix = selected.Project.Plan.TicketPrefix;
                 }
             }
             if (!help)
@@ -179,28 +174,18 @@ public static class Program
                 if (failure is not null) throw new ArgumentException(failure);
                 return Environment.ExitCode == 0 ? 0 : 1;
             }
-            if (!help && remaining.FirstOrDefault() == "doctor")
+            // These commands deliberately avoid ordinary startup, but still share binding.
+            TrustAnchorStore Anchor() => new(connection, Path.GetFullPath(workspace ?? Environment.CurrentDirectory));
+            app.Add("anchor init", () => Emit(Anchor().Initialize(actorName!)));
+            app.Add("anchor checkpoint", () =>
             {
-                if (remaining.Count != 1) throw new ArgumentException("doctor accepts only global options.");
-                Emit(DiagnoseProject(connection, workspace, mewMew, actorName!));
-                return 0;
-            }
-            if (!help && remaining.FirstOrDefault() == "anchor")
-            {
-                if (remaining.Count != 2 || remaining[1] is not ("init" or "checkpoint"))
-                    throw new ArgumentException("Usage: anchor init|checkpoint (global --actor required).");
-                var anchor = new TrustAnchorStore(connection, Path.GetFullPath(workspace ?? Environment.CurrentDirectory));
-                if (remaining[1] == "init") Emit(anchor.Initialize(actorName!));
-                else
-                {
-                    var generation = anchor.Checkpoint(actorName!);
-                    var result = JsonSerializer.SerializeToNode(generation, Json)!;
-                    result["projection_path"] = anchor.ProjectionPath;
-                    result["projection_seq"] = generation.Seq;
-                    Emit(result);
-                }
-                return 0;
-            }
+                var anchor = Anchor();
+                var generation = anchor.Checkpoint(actorName!);
+                var result = JsonSerializer.SerializeToNode(generation, Json)!;
+                result["projection_path"] = anchor.ProjectionPath;
+                result["projection_seq"] = generation.Seq;
+                Emit(result);
+            });
             var services = new ServiceCollection();
             services.AddTicketingSqlite(connection, prefix).AddRegistrySqlite(connection)
                 .AddVerificationSqlite(connection).AddJudgmentSqlite(connection)
@@ -220,9 +205,29 @@ public static class Program
             services.AddSingleton<TicketCommandService>();
             services.AddSingleton(new TicketingOptions(prefix));
             await using var provider = services.BuildServiceProvider();
-            var commands = provider.GetRequiredService<TicketCommandService>();
-            var actor = help ? default : commands.RequireActor(actorName!);
-            var registryService = provider.GetRequiredService<RegistryService>();
+            var actor = help ? default : new ActorId(actorName!);
+            // Resolve services and run startup only once the dispatcher has bound the command.
+            var startup = new Lazy<Task>(async () =>
+            {
+                if (help) return;
+                provider.GetRequiredService<TicketCommandService>().RequireActor(actorName!);
+                if (!projectCommand && remaining.FirstOrDefault() is not ("probe" or "prompt" or "context" or "handoff" or "handoff-confirm" or "handoff-status"))
+                {
+                    var hub = new CentralHub();
+                    foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
+                    await hub.InitializeAsync();
+                }
+                if (remaining.FirstOrDefault() is not ("probe" or "prompt"))
+                    provider.GetRequiredService<DelegationService>().Reconcile();
+            });
+            T Resolve<T>() where T : notnull
+            {
+                startup.Value.GetAwaiter().GetResult();
+                return provider.GetRequiredService<T>();
+            }
+            Lazy<T> Deferred<T>() where T : notnull => new(Resolve<T>);
+            var commands = Deferred<TicketCommandService>();
+            var registryService = Deferred<RegistryService>();
             object ActorView(Actor registered) => new
             {
                 id = registered.ActorId.Value, registered.DisplayName, kind = registered.ActorKind,
@@ -231,7 +236,7 @@ public static class Program
             };
             app.Add("actor register", ([Argument] string id, string kind, string? cli = null, string? displayName = null) =>
             {
-                registryService.RequireBoss(actor);
+                registryService.Value.RequireBoss(actor);
                 var actorKind = Parse<ActorKind>(kind);
                 var cliKind = cli is null ? (CliKind?)null : Parse<CliKind>(cli);
                 var worker = actorKind is ActorKind.Cli or ActorKind.Api;
@@ -246,19 +251,19 @@ public static class Program
                     CliKind.OpenCode => "opencode",
                     _ => cli
                 };
-                var registered = registryService.RegisterActor(new(new(id), displayName ?? id, actorKind,
-                    provider.GetRequiredService<IClock>().UtcNow, cliKind, executable,
+                var registered = registryService.Value.RegisterActor(new(new(id), displayName ?? id, actorKind,
+                    Resolve<IClock>().UtcNow, cliKind, executable,
                     worker ? "probe" : null, state: worker ? ActorState.Disabled : ActorState.Active));
                 Emit(ActorView(registered));
             });
             async Task ProbeActor([Argument] string id)
             {
-                registryService.RequireBoss(actor);
+                registryService.Value.RequireBoss(actor);
                 var target = new ActorId(id);
-                var probe = await provider.GetRequiredService<ExecutionSupervisor>().ProbeActor(target);
-                var registered = registryService.GetActor(target)!;
+                var probe = await Resolve<ExecutionSupervisor>().ProbeActor(target);
+                var registered = registryService.Value.GetActor(target)!;
                 if (probe is { IsAuthenticated: true, Error: null } && registered.State == ActorState.Disabled)
-                    registryService.SetState(target, ActorState.Active);
+                    registryService.Value.SetState(target, ActorState.Active);
                 // ProbeResult deliberately ignores Error and IsAuthenticated in its persisted
                 // contract. Surface both explicitly without changing that contract.
                 Emit(new { snapshot = probe, is_authenticated = probe.IsAuthenticated, error = probe.Error });
@@ -267,56 +272,50 @@ public static class Program
             app.Add("probe", ProbeActor);
             app.Add("prompt", async ([Argument] string id) =>
             {
-                var prompt = await provider.GetRequiredService<InstructionProposalService>().GeneratePromptAsync(actor, new TicketId(id));
+                var prompt = await Resolve<InstructionProposalService>().GeneratePromptAsync(actor, new TicketId(id));
                 if (json) Emit(prompt); else output.WriteLine(prompt.Text);
             });
-            app.Add("actor list", () => Emit(registryService.ListActors().Select(ActorView).ToArray()));
-            var ticketing = provider.GetRequiredService<TicketingService>();
-            if (!help && !projectCommand && remaining.FirstOrDefault() is not ("probe" or "prompt" or "context" or "handoff" or "handoff-confirm" or "handoff-status"))
-            {
-                var hub = new CentralHub();
-                foreach (var node in provider.GetServices<IServiceNode>()) hub.Register(node);
-                await hub.InitializeAsync();
-            }
-            var repository = provider.GetRequiredService<ITicketRepository>();
-            Ticket Required(string id) => repository.Get(new(id)) ?? throw new ArgumentException("Ticket not found.");
+            app.Add("actor list", () => Emit(registryService.Value.ListActors().Select(ActorView).ToArray()));
+            var ticketing = Deferred<TicketingService>();
+            var repository = Deferred<ITicketRepository>();
+            Ticket Required(string id) => repository.Value.Get(new(id)) ?? throw new ArgumentException("Ticket not found.");
             void EmitTicket(Ticket ticket)
             {
                 if (json) Emit(TicketView(ticket));
                 else output.WriteLine($"{ticket.Id}  {ticket.Status.ToWireName()}  {ticket.Title}");
             }
-            var documents = provider.GetRequiredService<DocumentVersionStore>();
+            var documents = Deferred<DocumentVersionStore>();
             void CaptureInstruction(TicketRegistration request)
             {
                 if (request.InstructionRef is null) return;
-                try { documents.Capture(request.InstructionRef, mewMew, actor, "instruction"); }
+                try { documents.Value.Capture(request.InstructionRef, mewMew, actor, "instruction"); }
                 catch (Exception ex)
                 { throw new InvalidOperationException($"Instruction capture failed for ticket '{request.Key}' ({request.InstructionRef}): {ex.Message}", ex); }
             }
-            var vcs = provider.GetRequiredService<VcsService>();
-            var guidance = provider.GetRequiredService<GuidanceService>();
-            var delegations = provider.GetRequiredService<DelegationService>();
-            if (!help && remaining.FirstOrDefault() is not ("probe" or "prompt")) delegations.Reconcile();
+            var vcs = Deferred<VcsService>();
+            var guidance = Deferred<GuidanceService>();
+            var delegations = Deferred<DelegationService>();
             app.Add("delegation grant", (string operations, string reason, string? milestone = null, DateTimeOffset? expires = null) =>
-                Emit(delegations.Grant(actor, workspace, milestone,
+                Emit(delegations.Value.Grant(actor, workspace, milestone,
                     operations.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Parse<DelegatedOperation>).ToArray(), expires, reason)));
-            app.Add("delegation list", () => Emit(delegations.ListActive()));
-            app.Add("delegation revoke", ([Argument] string id) => delegations.Revoke(id, actor));
+            app.Add("delegation list", () => Emit(delegations.Value.ListActive()));
+            app.Add("delegation revoke", ([Argument] string id) => delegations.Value.Revoke(id, actor));
             app.Add("rollback", async ([Argument] string milestone, string target, string auth, string what, string why, string avoidance) =>
             {
-                await vcs.RollbackAsync(milestone, target, actor, auth, what, why, avoidance);
+                await vcs.Value.RollbackAsync(milestone, target, actor, auth, what, why, avoidance);
                 Emit(new { milestone, target, authorization_id = auth, result = "rolled_back" });
             });
             if (projectCommand || help)
             {
-                var projects = provider.GetRequiredService<ProjectService>();
+                var projects = Deferred<ProjectService>();
                 async Task<object> Advance(string id)
                 {
-                    var run = await projects.ResumeAsync(id, actor);
-                    return new { initialization = run, presentation = run.Step == ProjectInitStep.Complete ? null : projects.Present(run.Id, actor) };
+                    var run = await projects.Value.ResumeAsync(id, actor);
+                    return new { initialization = run, presentation = run.Step == ProjectInitStep.Complete ? null : projects.Value.Present(run.Id, actor) };
                 }
                 app.Add("project init", async (string? plan = null, string? resume = null, bool existing = false) =>
                 {
+                    var projectService = projects.Value;
                     if ((plan is null) == (resume is null)) throw new ArgumentException("Supply exactly one of --plan or --resume.");
                     if (resume is not null) { Emit(await Advance(resume)); return; }
                     var planJson = File.ReadAllText(plan!);
@@ -324,67 +323,67 @@ public static class Program
                     ValidatePlanKeys(document.RootElement);
                     var definition = JsonSerializer.Deserialize<ProjectPlan>(planJson, Json)
                         ?? throw new ArgumentException("Project plan must be an object.");
-                    var run = existing ? projects.StartExisting(definition, actor) : projects.Start(definition, actor);
-                    Emit(new { initialization = run, presentation = projects.Present(run.Id, actor) });
+                    var run = existing ? projectService.StartExisting(definition, actor) : projectService.Start(definition, actor);
+                    Emit(new { initialization = run, presentation = projects.Value.Present(run.Id, actor) });
                 });
                 app.Add("project resume", async ([Argument] string id) => Emit(await Advance(id)));
                 app.Add("project abandon", ([Argument] string id, string reason) =>
-                    Emit(new { initialization = projects.Abandon(id, actor, reason), result = "abandoned" }));
-                app.Add("project show", ([Argument] string id) => Emit(projects.Get(id)));
-                app.Add("project present", ([Argument] string id) => Emit(projects.Present(id, actor)));
+                    Emit(new { initialization = projects.Value.Abandon(id, actor, reason), result = "abandoned" }));
+                app.Add("project show", ([Argument] string id) => Emit(projects.Value.Get(id)));
+                app.Add("project present", ([Argument] string id) => Emit(projects.Value.Present(id, actor)));
                 app.Add("project approve", ([Argument] string presentation, string result, string decision) =>
-                    Emit(guidance.Complete(Guid.Parse(presentation), actor, result, decision)));
-                app.Add("project list", () => Emit(new { projects = projects.List(), selected = projects.Selected?.ProjectId }));
-                app.Add("project switch", ([Argument] string id) => Emit(projects.Switch(id, actor)));
+                    Emit(guidance.Value.Complete(Guid.Parse(presentation), actor, result, decision)));
+                app.Add("project list", () => Emit(new { projects = projects.Value.List(), selected = projects.Value.Selected?.ProjectId }));
+                app.Add("project switch", ([Argument] string id) => Emit(projects.Value.Switch(id, actor)));
             }
             app.Add("project language", ([Argument] string? code = null, bool detect = false, bool clearOverride = false) =>
             {
-                var value = provider.GetRequiredService<UserLanguageService>().Command(actor, code, detect, clearOverride);
+                var value = Resolve<UserLanguageService>().Command(actor, code, detect, clearOverride);
                 Emit(new { language = value.Language ?? "undetermined", value.Source, value.Confidence, value.DetectedAt });
             });
-            var progress = provider.GetRequiredService<ProgressService>();
-            app.Add("progress", ([Argument] string id, int percent, string note) => Emit(progress.Report(new(id), actor, percent, note)));
+            var progress = Deferred<ProgressService>();
+            app.Add("progress", ([Argument] string id, int percent, string note) => Emit(progress.Value.Report(new(id), actor, percent, note)));
             app.Add("project wind", ([Argument] string? value = null) =>
-                Emit(new { progress_wind = value is null ? progress.Wind : progress.SetWind(value, actor) }));
+                Emit(new { progress_wind = value is null ? progress.Value.Wind : progress.Value.SetWind(value, actor) }));
             app.Add("milestone strategy", (string main = "main", string develop = "develop", string milestonePattern = "milestone/<id>", string ticketPattern = "ticket/<ticket-id>") =>
-                Emit(guidance.DefineStrategy(new(main, develop, milestonePattern, ticketPattern), actor)));
-            app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Create(id, name, workspace, actor)));
-            app.Add("milestone list", () => Emit(guidance.Milestones()));
-            app.Add("milestone close", ([Argument] string id) => Emit(guidance.Close(id, actor)));
-            app.Add("milestone note", ([Argument] string id, [Argument] string note) => Emit(guidance.UpdateProgressNote(id, note, actor)));
-            app.Add("milestone assign", ([Argument] string id, string ticket) => EmitTicket(guidance.Assign(id, Required(ticket).Id, actor)));
-            app.Add("milestone tickets", ([Argument] string id) => Emit(guidance.Members(id).Select(TicketView)));
-            app.Add("wizard list", (bool missing = false) => Emit(guidance.Detect(missing)));
-            app.Add("wizard show", ([Argument] string id) => Emit(guidance.Present(id, actor)));
-            app.Add("wizard complete", ([Argument] string presentation, string result, string decision) => Emit(guidance.Complete(Guid.Parse(presentation), actor, result, decision)));
-            app.Add("wizard prepare-delivery", (string reason) => Emit(guidance.PrepareDelivery(actor, reason)));
-            app.Add("wizard template", (string kind) => Emit(guidance.Template(Parse<JunctureKind>(kind))));
+                Emit(guidance.Value.DefineStrategy(new(main, develop, milestonePattern, ticketPattern), actor)));
+            app.Add("milestone create", ([Argument] string id, string name) => Emit(guidance.Value.Create(id, name, workspace, actor)));
+            app.Add("milestone list", () => Emit(guidance.Value.Milestones()));
+            app.Add("milestone close", ([Argument] string id) => Emit(guidance.Value.Close(id, actor)));
+            app.Add("milestone note", ([Argument] string id, [Argument] string note) => Emit(guidance.Value.UpdateProgressNote(id, note, actor)));
+            app.Add("milestone assign", ([Argument] string id, string ticket) => EmitTicket(guidance.Value.Assign(id, Required(ticket).Id, actor)));
+            app.Add("milestone tickets", ([Argument] string id) => Emit(guidance.Value.Members(id).Select(TicketView)));
+            app.Add("wizard list", (bool missing = false) => Emit(guidance.Value.Detect(missing)));
+            app.Add("wizard show", ([Argument] string id) => Emit(guidance.Value.Present(id, actor)));
+            app.Add("wizard complete", ([Argument] string presentation, string result, string decision) => Emit(guidance.Value.Complete(Guid.Parse(presentation), actor, result, decision)));
+            app.Add("wizard prepare-delivery", (string reason) => Emit(guidance.Value.PrepareDelivery(actor, reason)));
+            app.Add("wizard template", (string kind) => Emit(guidance.Value.Template(Parse<JunctureKind>(kind))));
             app.Add("wizard set-template", (string kind, string id, string version, string file) =>
-                Emit(guidance.SetTemplate(new(id, Parse<JunctureKind>(kind), version, File.ReadAllText(file)), actor)));
+                Emit(guidance.Value.SetTemplate(new(id, Parse<JunctureKind>(kind), version, File.ReadAllText(file)), actor)));
 
             app.Add("vcs branch", async ([Argument] string id, string host, string branch, string baseBranch) =>
-                Emit(await vcs.BranchAsync(Required(id).Id, Parse<VcsHost>(host), branch, baseBranch, actor, workspace)));
-            app.Add("vcs list", ([Argument] string id) => Emit(vcs.List(Required(id).Id)));
+                Emit(await vcs.Value.BranchAsync(Required(id).Id, Parse<VcsHost>(host), branch, baseBranch, actor, workspace)));
+            app.Add("vcs list", ([Argument] string id) => Emit(vcs.Value.List(Required(id).Id)));
             app.Add("vcs approve", ([Argument] string link, string operation, string reason) =>
-                Emit(vcs.Grant(Guid.Parse(link), Parse<VcsOperation>(operation), actor, workspace, reason)));
+                Emit(vcs.Value.Grant(Guid.Parse(link), Parse<VcsOperation>(operation), actor, workspace, reason)));
             app.Add("vcs push", async ([Argument] string link, string? auth = null) =>
-                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Push, actor, workspace, auth)));
+                Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Push, actor, workspace, auth)));
             app.Add("vcs create", async ([Argument] string link, string title, string body = "") =>
-                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Create, actor, workspace, title: title, body: body)));
+                Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Create, actor, workspace, title: title, body: body)));
             app.Add("vcs status", async ([Argument] string link) =>
-                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Status, actor, workspace)));
+                Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Status, actor, workspace)));
             app.Add("vcs merge", async ([Argument] string link, string? auth = null) =>
-                Emit(await vcs.ExecuteAsync(Guid.Parse(link), VcsOperation.Merge, actor, workspace, auth)));
-            app.Add("context", async () => Emit(await provider.GetRequiredService<ContextService>().RegenerateAsync()));
+                Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Merge, actor, workspace, auth)));
+            app.Add("context", async () => Emit(await Resolve<ContextService>().RegenerateAsync()));
             app.Add("context gc", (int keep = 5, double minAgeHours = 24, bool dryRun = false) =>
-                Emit(provider.GetRequiredService<ContextGcService>().Prune(actor, keep, minAgeHours, dryRun)));
+                Emit(Resolve<ContextGcService>().Prune(actor, keep, minAgeHours, dryRun)));
             app.Add("handoff", async ([Argument] string id, string output) =>
-                Emit(await provider.GetRequiredService<HandoffService>().GenerateAsync(Required(id).Id, actor,
+                Emit(await Resolve<HandoffService>().GenerateAsync(Required(id).Id, actor,
                     Path.GetFullPath(output, workspace))));
             app.Add("handoff-confirm", ([Argument] string directory, string session, string summary) =>
-                Emit(provider.GetRequiredService<HandoffService>().Confirm(Path.GetFullPath(directory, workspace), actor, session, summary)));
+                Emit(Resolve<HandoffService>().Confirm(Path.GetFullPath(directory, workspace), actor, session, summary)));
             app.Add("handoff-status", ([Argument] string directory, string session) =>
-                Emit(provider.GetRequiredService<HandoffService>().GetStatus(Path.GetFullPath(directory, workspace), actor, session)));
+                Emit(Resolve<HandoffService>().GetStatus(Path.GetFullPath(directory, workspace), actor, session)));
             app.Add("register", (string title, string kind = "implement", string? instruction = null,
                 string? assignee = null, string? milestone = null, string[]? blocks = null, string[]? blockedBy = null,
                 string[]? requiresInfo = null, string[]? relates = null) =>
@@ -396,7 +395,7 @@ public static class Program
                     (targets ?? []).Select(target => new TicketRelationRequest("ticket", target, relation)));
                 relations.AddRange((blocks ?? []).Select(target => new TicketRelationRequest(target, "ticket", RelationKind.Blocks)));
                 Add(blockedBy, RelationKind.Blocks); Add(requiresInfo, RelationKind.RequiresInfo); Add(relates, RelationKind.Relates);
-                var ticket = commands.Register([request], relations, actor, () => CaptureInstruction(request))[0];
+                var ticket = commands.Value.Register([request], relations, actor, () => CaptureInstruction(request))[0];
                 EmitTicket(ticket);
             });
             app.Add("register-batch", ([Argument] string file) =>
@@ -409,20 +408,20 @@ public static class Program
                 var requests = batch.Tickets.Select(t => new TicketRegistration(t.Key, t.Title, Parse<TicketKind>(t.Kind),
                     t.Assignee is null ? null : new ActorId(t.Assignee), t.InstructionRef, t.Milestone)).ToArray();
                 var relations = (batch.Relations ?? []).Select(r => new TicketRelationRequest(r.From, r.To, Parse<RelationKind>(r.Kind))).ToArray();
-                var tickets = commands.Register(requests, relations, actor, () =>
+                var tickets = commands.Value.Register(requests, relations, actor, () =>
                 {
                     foreach (var request in requests) CaptureInstruction(request);
                 });
                 if (json) Emit(tickets.Select(TicketView)); else foreach (var ticket in tickets) EmitTicket(ticket);
             });
             app.Add("relation add", ([Argument] string from, [Argument] string to, string kind) =>
-                EmitTicket(commands.AddRelation(new(from), new(to), Parse<RelationKind>(kind.Replace("-", "_")), actor)));
+                EmitTicket(commands.Value.AddRelation(new(from), new(to), Parse<RelationKind>(kind.Replace("-", "_")), actor)));
             app.Add("relation remove", ([Argument] string from, [Argument] string to, string kind) =>
-                EmitTicket(commands.RemoveRelation(new(from), new(to), Parse<RelationKind>(kind.Replace("-", "_")), actor)));
+                EmitTicket(commands.Value.RemoveRelation(new(from), new(to), Parse<RelationKind>(kind.Replace("-", "_")), actor)));
             app.Add("list", (string? status = null, string? assignee = null, string? milestone = null) =>
             {
                 var state = status is null ? (TicketStatus?)null : Parse<TicketStatus>(status);
-                var tickets = repository.GetAll().Where(t => (state is null || t.Status == state) &&
+                var tickets = repository.Value.GetAll().Where(t => (state is null || t.Status == state) &&
                     (assignee is null || t.Assignee?.Value == assignee) && (milestone is null || t.Milestone == milestone)).ToArray();
                 if (json) Emit(tickets.Select(TicketView)); else foreach (var ticket in tickets) EmitTicket(ticket);
             });
@@ -432,65 +431,65 @@ public static class Program
                 Emit(new
                 {
                     ticket = TicketView(ticket),
-                    relations = repository.GetAll().SelectMany(t => t.Relations).Where(r => r.From == ticket.Id || r.To == ticket.Id),
-                    sessions = provider.GetRequiredService<ISessionRepository>().GetByTicket(ticket.Id),
-                    reports = provider.GetRequiredService<IReportRepository>().GetByTicket(ticket.Id).Select(r => new
-                    { report = r, verifications = provider.GetRequiredService<IReportRepository>().GetResults(r.ReportId) }),
-                    verdicts = provider.GetRequiredService<IVerdictLedger>().GetByTicket(ticket.Id),
-                    events = provider.GetRequiredService<ITicketEventStore>().GetAll().Where(e => e.TicketId == ticket.Id),
-                    vcs_links = provider.GetRequiredService<VcsService>().List(ticket.Id),
-                    force_operations = provider.GetRequiredService<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
+                    relations = repository.Value.GetAll().SelectMany(t => t.Relations).Where(r => r.From == ticket.Id || r.To == ticket.Id),
+                    sessions = Resolve<ISessionRepository>().GetByTicket(ticket.Id),
+                    reports = Resolve<IReportRepository>().GetByTicket(ticket.Id).Select(r => new
+                    { report = r, verifications = Resolve<IReportRepository>().GetResults(r.ReportId) }),
+                    verdicts = Resolve<IVerdictLedger>().GetByTicket(ticket.Id),
+                    events = Resolve<ITicketEventStore>().GetAll().Where(e => e.TicketId == ticket.Id),
+                    vcs_links = Resolve<VcsService>().List(ticket.Id),
+                    force_operations = Resolve<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
                 });
             });
             app.Add("doctor", () => Emit(DiagnoseProject(connection, workspace, mewMew, actorName!)));
             app.Add("ready", ([Argument] string id) =>
             {
-                EmitTicket(Value(ticketing.Ready(new(id), actor)));
+                EmitTicket(Value(ticketing.Value.Ready(new(id), actor)));
             });
-            app.Add("hold", ([Argument] string id, string reason) => EmitTicket(Value(ticketing.Transition(new(id), TicketStatus.OnHold, actor, reason))));
-            app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Unhold(new(id), actor, "Unhold"))));
+            app.Add("hold", ([Argument] string id, string reason) => EmitTicket(Value(ticketing.Value.Transition(new(id), TicketStatus.OnHold, actor, reason))));
+            app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Value.Unhold(new(id), actor, "Unhold"))));
             app.Add("transition", ([Argument] string id, string to, string reason, string? session = null) =>
-                EmitTicket(commands.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
-            app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Cancel(new(id), actor, reason)));
-            app.Add("force-grant", (string reason) => Emit(commands.Grant(actor, reason)));
+                EmitTicket(commands.Value.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
+            app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Value.Cancel(new(id), actor, reason)));
+            app.Add("force-grant", (string reason) => Emit(commands.Value.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
-                EmitTicket(commands.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
-            var workflow = provider.GetRequiredService<WorkflowCommands>();
+                EmitTicket(commands.Value.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
+            var workflow = Deferred<WorkflowCommands>();
             app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null, string? progressWind = null) =>
-                Emit(await workflow.Spawn(new(id), actor, model, sandbox, prompt, progressWind)));
-            app.Add("resume", async ([Argument] string id) => Emit(await workflow.Resume(new(id), actor)));
-            app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Interrupt(new(id))));
-            var supervisor = provider.GetRequiredService<ExecutionSupervisor>();
-            app.Add("execution show", ([Argument] string id) => Emit(supervisor.GetIntent(id) ?? throw new ArgumentException("Intent not found.")));
-            app.Add("execution reconcile", () => Emit(new { recoveryRequired = supervisor.ReconcileExecution() }));
+                Emit(await workflow.Value.Spawn(new(id), actor, model, sandbox, prompt, progressWind)));
+            app.Add("resume", async ([Argument] string id) => Emit(await workflow.Value.Resume(new(id), actor)));
+            app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Value.Interrupt(new(id))));
+            var supervisor = Deferred<ExecutionSupervisor>();
+            app.Add("execution show", ([Argument] string id) => Emit(supervisor.Value.GetIntent(id) ?? throw new ArgumentException("Intent not found.")));
+            app.Add("execution reconcile", () => Emit(new { recoveryRequired = supervisor.Value.ReconcileExecution() }));
             app.Add("execution resolve", ([Argument] string id, int version, string kind, string reason, string evidence,
                 bool executionAbsent = false, int? exitCode = null, DateTimeOffset? processExitObservedAt = null) =>
-                Emit(supervisor.ResolveExecution(id, version, actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
+                Emit(supervisor.Value.ResolveExecution(id, version, actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
 
             app.Add("execution resolve-legacy", ([Argument] string id, string kind, string reason, string evidence,
                 bool executionAbsent = false, int? exitCode = null, DateTimeOffset? processExitObservedAt = null) =>
-                Emit(supervisor.ResolveLegacyExecution(Guid.Parse(id), actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
+                Emit(supervisor.Value.ResolveLegacyExecution(Guid.Parse(id), actor, new(kind, reason, evidence, executionAbsent, exitCode, processExitObservedAt))));
             app.Add("report", async ([Argument] string id, string file, string? claims = null) =>
-                Emit(await workflow.Report(new(id), actor, file, claims)));
+                Emit(await workflow.Value.Report(new(id), actor, file, claims)));
             app.Add("review", ([Argument] string id, string model = "human", string? session = null, string reason = "Stage 1 reviewed") =>
-                Emit(workflow.Review(new(id), actor, model, session ?? Guid.NewGuid().ToString("D"), reason)));
+                Emit(workflow.Value.Review(new(id), actor, model, session ?? Guid.NewGuid().ToString("D"), reason)));
             app.Add("verdict", ([Argument] string id, string result, string reason, string model, string session,
                 string? reasonCode = null, string? reasonLocation = null, string? reverses = null) =>
             {
                 if (result is not ("accept" or "reject" or "fail")) throw new ArgumentException("Result must be accept, reject or fail.");
-                Emit(workflow.Verdict(new(id), actor, Parse<VerdictDecision>(result), reason, model, session,
+                Emit(workflow.Value.Verdict(new(id), actor, Parse<VerdictDecision>(result), reason, model, session,
                     reasonCode, reasonLocation, reverses is null ? null : Guid.Parse(reverses)));
             });
             app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
-                Emit(workflow.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
+                Emit(workflow.Value.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
             app.Add("document capture", ([Argument] string reference) =>
-                Emit(documents.Capture(reference, mewMew, actor, "manual")));
-            app.Add("document versions", ([Argument] string reference) => Emit(documents.Versions(reference)));
-            var documentCommands = new DocumentCommands(documents, workspace, Emit);
+                Emit(documents.Value.Capture(reference, mewMew, actor, "manual")));
+            app.Add("document versions", ([Argument] string reference) => Emit(documents.Value.Versions(reference)));
+            var documentCommands = new DocumentCommands(() => documents.Value, workspace, Emit);
             app.Add("document restore", documentCommands.Restore);
-            app.Add("archive restore", ([Argument] string id) => Emit(workflow.RestoreArchive(Guid.Parse(id), actor)));
-            app.Add("archive preserve", ([Argument] string id) => Emit(workflow.PreserveArchive(Guid.Parse(id), actor)));
-            app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Archive(new(id), action, files)));
+            app.Add("archive restore", ([Argument] string id) => Emit(workflow.Value.RestoreArchive(Guid.Parse(id), actor)));
+            app.Add("archive preserve", ([Argument] string id) => Emit(workflow.Value.PreserveArchive(Guid.Parse(id), actor)));
+            app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Value.Archive(new(id), action, files)));
             // ConsoleAppFramework arrays use JSON/comma syntax; archive additionally accepts space-separated files.
             if (remaining.FirstOrDefault() == "archive" && remaining.IndexOf("--files") is var filesIndex && filesIndex >= 0)
             {
@@ -520,7 +519,8 @@ public static class Program
         {
             var mapped = ErrorMapper.FromException(capture.Exception ?? ex);
             if (json) output.WriteLine(JsonSerializer.Serialize(mapped, Json));
-            else error.WriteLine(mapped == ErrorMapper.UnexpectedError ? mapped.Message : ex.Message);
+            else error.WriteLine(capture.Exception is ArgumentException && capture.IsBindingFailure ? mapped.Message :
+                mapped == ErrorMapper.UnexpectedError ? mapped.Message : ex.Message);
             return 1;
         }
         finally
@@ -552,6 +552,20 @@ public static class Program
             new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(connection, doctorWorkspace, doctorMewMew),
             new SqliteManualOperationStore(database, eventStore), eventStore, new MeOwVERsE.Common.Infrastructure.SystemClock());
         return doctor.Diagnose();
+    }
+
+    private static (ProjectInitialization Project, string DatastorePath) SelectRegisteredProject(string registryDb)
+    {
+        const string message = "Select a project with project switch first, or pass --db.";
+        if (!File.Exists(registryDb)) throw new InvalidOperationException(message);
+        // Routing must not create or migrate an installation DB before argument binding.
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = registryDb, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('project_selection','project_initializations','projects')";
+        if ((long)command.ExecuteScalar()! != 3) throw new InvalidOperationException(message);
+        return SnapshotExporter.SelectedProject(registryDb);
     }
 
     private static string? FindProjectRoot(string currentDirectory)

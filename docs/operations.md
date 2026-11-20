@@ -25,6 +25,10 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 という統一 DTO に変更した。これは意図的な wire の破壊的変更。
 外部スクリプトで `.error` を読んでいた場合は `.message` に移行し、分岐には `.code` と `.kind` を使う。
 DTO の外側に `error` キーはない。通常モードは stderr へエラーを出し、終了コードは従来どおり。
+必須オプション・位置引数の不足、未知のオプション、型変換失敗は `cli_failed / unknown` とし、
+`message` に対象の引数名と必要条件を含める。通常モードの stderr にも同じメッセージを出し、終了コードは1。
+引数のバインド失敗では DB の作成・マイグレーション・委任の照合を行わない。
+サービス内の `ArgumentException`（派生型を含む）も既存どおり `cli_failed / unknown` に対応する。
 予期しない失敗は両モードで `An unexpected error occurred.` とし、内部情報やスタックトレースを公開しない。
 
 `kind` は adapter と共通の `auth / quota / context / model_unavailable / network / sandbox / unknown`。
