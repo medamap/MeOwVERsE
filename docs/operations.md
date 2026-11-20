@@ -420,15 +420,19 @@ installation registry, this command uses the selected project's datastore,
 like `project wind` and `project language`. Showing requires an active registered
 non-system actor; setting and clearing require an active human boss through
 the existing `RegistryService.RequireBoss` authorization. Setting the destination
-does not itself record an event or force an initial export; use `kk snapshot
---out <path>` for an immediate initial publication if needed.
+writes an initial format-2 snapshot immediately at the end of the command,
+without recording an event or requiring the watermark to advance. Setting the
+same path again also attempts publication, restoring a deleted snapshot while
+preserving an existing file when its watermark is unchanged. Showing and clearing
+the setting do not request an initial export.
 
 For CLI commands, the events watermark (`MAX(events.rowid)`, zero for an empty
 log) is captured before dispatch, including before ordinary startup work.
 After successful completion, an advanced watermark triggers the existing
 format-2 `SnapshotExporter` at the configured destination. This includes
 registration, transitions, progress, verdict and acceptance events. Commands
-that append no events leave the file's content and modification time unchanged;
+that append no events leave the file's content and modification time unchanged,
+except for the initial publication requested by setting the destination;
 argument binding failures happen before startup, record nothing and do not
 export. Failed commands do not publish. `snapshot` itself is excluded and
 writes only to its explicit `--out` destination. With no outbox configured,
@@ -443,7 +447,8 @@ outside the datastore's directory and the MewMew directory. If publication fails
 the original command output and exit status stand; one warning line on stderr
 names the outbox path and failure. In `--json` mode stdout remains the normal
 command payload. The next successful CLI command that advances the watermark
-will retry publication; a read-only command does not retry it.
+will retry publication; setting the destination again also retries it, while a
+read-only command does not. A failed initial publication retains the setting.
 
 A file watcher on the outbox file (or its parent directory to observe atomic
 replacement) is the intended transport trigger for a progress viewer. Changes

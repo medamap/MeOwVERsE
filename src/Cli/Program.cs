@@ -343,6 +343,7 @@ public static class Program
                 Emit(new { language = value.Language ?? "undetermined", value.Source, value.Confidence, value.DetectedAt });
             });
             var outbox = new SnapshotOutbox(connection, workspace, mewMew, snapshotProject);
+            var initialOutboxExport = false;
             app.Add("project outbox", ([Argument] string? path = null) =>
             {
                 // Showing accepts any active registered non-system actor, like wind/language.
@@ -351,6 +352,7 @@ public static class Program
                 {
                     registryService.Value.RequireBoss(actor);
                     outbox.Set(path);
+                    initialOutboxExport = path != "off";
                 }
                 Emit(new { snapshot_outbox = outbox.PathSetting() ?? "not set" });
             });
@@ -527,8 +529,8 @@ public static class Program
                     "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Explicit paths and the installation registry take precedence.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. project language [<code>|--detect|--clear-override] uses the selected project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the selected project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
-            if (Environment.ExitCode == 0 && capture.Exception is null && before is { } watermark)
-                outbox.Publish(watermark, error);
+            if (Environment.ExitCode == 0 && capture.Exception is null && (before is not null || initialOutboxExport))
+                outbox.Publish(before ?? 0, error, initialOutboxExport);
             return Environment.ExitCode;
         }
         catch (Exception ex)
