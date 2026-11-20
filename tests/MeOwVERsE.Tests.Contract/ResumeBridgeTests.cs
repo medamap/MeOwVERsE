@@ -126,11 +126,28 @@ public sealed class ResumeBridgeTests : IDisposable
     [Theory]
     [InlineData(ActorState.Disabled)]
     [InlineData(ActorState.Excluded)]
-    public void BridgeRequiresRegistrationRatherThanExecutionEligibility(ActorState state)
+    public void InactiveOperatorCannotBridgeEvenWithSession(ActorState state)
     {
         var id = Ticket(); Session(id);
         provider.GetRequiredService<RegistryService>().SetState(Operator, state);
-        Assert.Equal(TicketStatus.Interrupted, Commands.Transition(id, TicketStatus.Interrupted, Operator, "park").Status);
+        var before = Tickets.Get(id)!;
+        var events = Events.GetAll().ToArray();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Commands.Transition(id, TicketStatus.Interrupted, Operator, "park"));
+        Assert.Equal("An active registered actor (boss for decisions) is required.", error.Message);
+        AssertUnchanged(id, before, events);
+    }
+
+    [Theory]
+    [InlineData(ActorState.Disabled, false)]
+    [InlineData(ActorState.Disabled, true)]
+    [InlineData(ActorState.Excluded, false)]
+    [InlineData(ActorState.Excluded, true)]
+    public void InactiveOperatorOutsideBridgeRetainsBossOnlyFailure(ActorState state, bool hasSession)
+    {
+        var id = Ticket(); if (hasSession) Session(id);
+        provider.GetRequiredService<RegistryService>().SetState(Operator, state);
+        RejectUnchanged(id, hasSession ? TicketStatus.OnHold : TicketStatus.Interrupted, Operator);
     }
 
     [Fact]
@@ -155,6 +172,11 @@ public sealed class ResumeBridgeTests : IDisposable
         var events = Events.GetAll().ToArray();
         var error = Assert.Throws<UnauthorizedAccessException>(() => Commands.Transition(id, to, actor, "park"));
         Assert.Equal("An active human boss is required.", error.Message);
+        AssertUnchanged(id, before, events);
+    }
+
+    private void AssertUnchanged(TicketId id, Ticket before, TicketEvent[] events)
+    {
         var after = Tickets.Get(id)!;
         Assert.Equal(before.Status, after.Status);
         Assert.Equal(before.PreviousStatus, after.PreviousStatus);
