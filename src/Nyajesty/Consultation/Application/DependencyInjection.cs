@@ -10,11 +10,14 @@ namespace MeOwVERsE.Nyajesty.Consultation.Application;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddNyajestyPanels(this IServiceCollection services, string connection, string workspace, string mewMew)
+    public static IServiceCollection AddNyajestyPanels(this IServiceCollection services, string connection, string workspace, string mewMew,
+        Style3TopOptions? style3Top = null)
     {
         services.AddConsultSqlite(connection, workspace, mewMew);
         MeOwVERsE.KittenKitten.Doctor.Application.DependencyInjection.AddDoctorSqlite(services, connection, workspace, mewMew);
         services.AddSingleton(new PanelPaths(Path.GetFullPath(mewMew, Path.GetFullPath(workspace))));
+        services.AddSingleton<IStyle3TopRunner>(new Style3TopRunner(style3Top ?? new()));
+        services.AddSingleton<Style3HostService>();
         services.AddSingleton<MeOwVERsE.Nyajesty.Common.Domain.INyajestyPanelApi, NyajestyPanelApi>();
         return services;
     }
