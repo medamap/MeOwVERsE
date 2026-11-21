@@ -127,7 +127,7 @@ public static class Program
             {
                 var marker = projectCommand ? null : ProjectRootIdentity.Discover(Environment.CurrentDirectory);
                 var effectiveRegistry = registryDb ?? DefaultRegistryPath();
-                if (registryDb is null && (projectCommand || projectId is not null || marker is not null && File.Exists(effectiveRegistry)))
+                if (registryDb is null && (projectCommand || projectId is not null || File.Exists(effectiveRegistry)))
                     registryDb = effectiveRegistry;
                 if (projectCommand && registryDb is not null)
                 {
