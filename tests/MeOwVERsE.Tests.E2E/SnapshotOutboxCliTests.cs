@@ -266,7 +266,7 @@ public sealed partial class WorkflowCliTests
     }
 
     [Fact]
-    public void OutboxUsesSelectedProjectDatabaseAndSnapshotIdentity()
+    public void OutboxUsesExplicitProjectDatabaseAndSnapshotIdentity()
     {
         var registryPath = Path.Combine(root, "registry.db");
         var registryConnection = new SqliteConnectionStringBuilder { DataSource = registryPath, Pooling = false }.ToString();
@@ -281,7 +281,7 @@ public sealed partial class WorkflowCliTests
         foreach (var args in new[] { new[] { "project", "outbox", OutboxPath }, new[] { "register", "--title", "Selected ticket" } })
         {
             using var output = new StringWriter(); using var error = new StringWriter();
-            Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "boss", "--json", .. args], output, error));
+            Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "selected", "--actor", "boss", "--json", .. args], output, error));
             Assert.Equal("", error.ToString());
         }
         Assert.Equal("selected", OutboxSnapshot().GetProperty("project").GetProperty("id").GetString());

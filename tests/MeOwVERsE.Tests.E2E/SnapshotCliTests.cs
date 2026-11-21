@@ -95,7 +95,7 @@ public sealed class SnapshotCliTests : IDisposable
         var project = snapshot.GetProperty("project"); Assert.Equal(JsonValueKind.Null, project.GetProperty("id").ValueKind);
         Assert.Equal(new DirectoryInfo(root).Name, project.GetProperty("name").GetString());
         Assert.Equal("SBX-", project.GetProperty("ticket_prefix").GetString()); Assert.Equal("Project prompt", project.GetProperty("summary").GetString());
-        Assert.Equal(20, project.GetProperty("db_schema_version").GetInt32());
+        Assert.Equal(21, project.GetProperty("db_schema_version").GetInt32());
         var milestones = snapshot.GetProperty("milestones"); Assert.Equal(2, milestones.GetArrayLength());
         Assert.Equal("Seven done", milestones[0].GetProperty("progress_note").GetString());
         Assert.Equal(at, milestones[0].GetProperty("progress_note_at").GetDateTimeOffset()); Assert.Equal("boss", milestones[0].GetProperty("progress_note_by").GetString());
@@ -227,7 +227,7 @@ public sealed class SnapshotCliTests : IDisposable
         var registryBytes = File.ReadAllBytes(registryPath); var registryTime = File.GetLastWriteTimeUtc(registryPath);
         var dbBytes = File.ReadAllBytes(Db); var dbTime = File.GetLastWriteTimeUtc(Db);
         using var output = new StringWriter(); using var error = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "snapshot", "--out", Out], output, error));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "project-1", "snapshot", "--out", Out], output, error));
         Assert.Equal("", error.ToString());
         var project = Read().GetProperty("project");
         Assert.Equal("project-1", project.GetProperty("id").GetString()); Assert.Equal("Named project", project.GetProperty("name").GetString());

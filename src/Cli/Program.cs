@@ -76,13 +76,14 @@ public static class Program
             string? workspace = Environment.GetEnvironmentVariable("MEOWVERSE_WORKSPACE");
             string? mewMew = Environment.GetEnvironmentVariable("MEOWVERSE_MEW_MEW");
             string? registryDb = Environment.GetEnvironmentVariable("MEOWVERSE_REGISTRY_DB");
+            string? projectId = null;
             string prefix = "KKT-";
             string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
             string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
+                if (args[i] is "--project" or "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
@@ -91,6 +92,7 @@ public static class Program
                         case "--git-cli": gitCli = args[i]; break;
                         case "--github-cli": githubCli = args[i]; break;
                         case "--gitlab-cli": gitlabCli = args[i]; break;
+                        case "--project": projectId = args[i]; break;
                         case "--registry-db": registryDb = args[i]; break;
                         case "--db": db = args[i]; break;
                         case "--actor": actorName = args[i]; break;
@@ -121,27 +123,46 @@ public static class Program
             var projectCommand = remaining.FirstOrDefault() == "project" && remaining.ElementAtOrDefault(1) is not ("wind" or "language" or "outbox");
             var snapshotCommand = remaining.FirstOrDefault() == "snapshot";
             ProjectInitialization? snapshotProject = null;
-            if (!help && snapshotCommand && registryDb is not null && db is null)
+            if (!help && db is null)
             {
-                var selected = SnapshotExporter.SelectedProject(registryDb);
-                snapshotProject = selected.Project;
-                db = selected.DatastorePath;
-                workspace ??= snapshotProject.Plan.LocalPath;
-                mewMew ??= Path.Combine(snapshotProject.Plan.LocalPath, "MewMew");
-                prefix = snapshotProject.Plan.TicketPrefix;
-            }
-            if (!help && !snapshotCommand && registryDb is not null)
-            {
-                if (projectCommand) db = registryDb;
-                else if (db is null)
+                var marker = projectCommand ? null : ProjectRootIdentity.Discover(Environment.CurrentDirectory);
+                var effectiveRegistry = registryDb ?? DefaultRegistryPath();
+                if (registryDb is null && (projectCommand || projectId is not null || marker is not null && File.Exists(effectiveRegistry)))
+                    registryDb = effectiveRegistry;
+                if (projectCommand && registryDb is not null)
                 {
-                    var selected = SelectRegisteredProject(registryDb);
-                    snapshotProject = selected.Project;
-                    db = selected.DatastorePath;
-                    workspace ??= selected.Project.Plan.LocalPath;
-                    mewMew ??= Path.Combine(selected.Project.Plan.LocalPath, "MewMew");
-                    prefix = selected.Project.Plan.TicketPrefix;
+                    db = registryDb;
+                    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(db))!);
                 }
+                else if (marker is not null)
+                {
+                    workspace ??= marker.Value.Root;
+                    mewMew ??= Path.Combine(marker.Value.Root, "MewMew");
+                    if (registryDb is not null)
+                    {
+                        var registered = ResolveRegisteredProject(registryDb, marker.Value.ProjectId);
+                        snapshotProject = registered.Project;
+                        db = registered.DatastorePath;
+                        prefix = registered.Project.Plan.TicketPrefix;
+                    }
+                    else
+                    {
+                        var legacyRoot = Directory.Exists(Path.Combine(marker.Value.Root, ".mewmew"))
+                            ? marker.Value.Root : FindProjectRoot(Environment.CurrentDirectory);
+                        if (legacyRoot is not null) db = Path.Combine(legacyRoot, ".mewmew", "project.db");
+                    }
+                }
+                else if (projectId is not null)
+                {
+                    var registered = ResolveRegisteredProject(registryDb!, projectId);
+                    snapshotProject = registered.Project;
+                    db = registered.DatastorePath;
+                    workspace ??= registered.Project.Plan.LocalPath;
+                    mewMew ??= Path.Combine(registered.Project.Plan.LocalPath, "MewMew");
+                    prefix = registered.Project.Plan.TicketPrefix;
+                }
+                else if (registryDb is not null)
+                    throw new ArgumentException("No project root marker (.meowverse/project.json) was found. Run inside a project root, pass --db, or pass --project <id>.");
             }
             if (!help)
             {
@@ -312,6 +333,7 @@ public static class Program
                 async Task<object> Advance(string id)
                 {
                     var run = await projects.Value.ResumeAsync(id, actor);
+                    if (run.Step == ProjectInitStep.Complete) ProjectRootIdentity.Write(run.Plan.LocalPath, run.Id);
                     return new { initialization = run, presentation = run.Step == ProjectInitStep.Complete ? null : projects.Value.Present(run.Id, actor) };
                 }
                 app.Add("project init", async (string? plan = null, string? resume = null, bool existing = false) =>
@@ -335,6 +357,13 @@ public static class Program
                 app.Add("project approve", ([Argument] string presentation, string result, string decision) =>
                     Emit(guidance.Value.Complete(Guid.Parse(presentation), actor, result, decision)));
                 app.Add("project list", () => Emit(new { projects = projects.Value.List(), selected = projects.Value.Selected?.ProjectId }));
+                app.Add("project mark", (string projectId, string? root = null, bool force = false) =>
+                {
+                    var registered = projects.Value.List().SingleOrDefault(p => p.ProjectId == projectId)
+                        ?? throw new ArgumentException($"Unknown registered project id '{projectId}'.");
+                    var path = ProjectRootIdentity.Write(root ?? Environment.CurrentDirectory, registered.ProjectId, force);
+                    Emit(new { path, project_id = registered.ProjectId });
+                });
                 app.Add("project switch", ([Argument] string id) => Emit(projects.Value.Switch(id, actor)));
             }
             app.Add("project language", ([Argument] string? code = null, bool detect = false, bool clearOverride = false) =>
@@ -526,7 +555,7 @@ public static class Program
                     "Register --blocks <id[]>: This ticket blocks the specified tickets (stored as each specified ticket -> this ticket).\n" +
                     "Register --blocked-by <id[]>: This ticket is blocked by the specified tickets (stored as this ticket -> each specified ticket).\n" +
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
-                    "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; routes commands to selected project), --db <path> (or MEOWVERSE_DB), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Explicit paths and the installation registry take precedence.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id>. project language [<code>|--detect|--clear-override] uses the selected project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the selected project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             if (Environment.ExitCode == 0 && capture.Exception is null && (before is not null || initialOutboxExport))
@@ -572,18 +601,24 @@ public static class Program
         return doctor.Diagnose();
     }
 
-    private static (ProjectInitialization Project, string DatastorePath) SelectRegisteredProject(string registryDb)
+    private static string DefaultRegistryPath() => Path.Combine(
+        Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".local", "share", "meowverse", "installation.db");
+
+    private static (ProjectInitialization Project, string DatastorePath) ResolveRegisteredProject(string registryDb, string id)
     {
-        const string message = "Select a project with project switch first, or pass --db.";
-        if (!File.Exists(registryDb)) throw new InvalidOperationException(message);
-        // Routing must not create or migrate an installation DB before argument binding.
+        if (!File.Exists(registryDb)) throw new ArgumentException($"Registry database does not exist: {registryDb}. Cannot resolve project '{id}'.");
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = registryDb, Mode = SqliteOpenMode.ReadOnly }.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('project_selection','project_initializations','projects')";
-        if ((long)command.ExecuteScalar()! != 3) throw new InvalidOperationException(message);
-        return SnapshotExporter.SelectedProject(registryDb);
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('project_initializations','projects')";
+        if ((long)command.ExecuteScalar()! != 2) throw new ArgumentException($"Unknown registered project id '{id}'.");
+        command.CommandText = "SELECT i.run_json,p.datastore_path FROM projects p JOIN project_initializations i ON i.project_id=p.project_id WHERE p.project_id=$id";
+        command.Parameters.AddWithValue("$id", id);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) throw new ArgumentException($"Unknown registered project id '{id}'.");
+        return (JsonSerializer.Deserialize<ProjectInitialization>(reader.GetString(0))!, reader.GetString(1));
     }
 
     private static string? FindProjectRoot(string currentDirectory)
