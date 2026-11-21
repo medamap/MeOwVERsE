@@ -13,13 +13,14 @@ export MEOWVERSE_MEW_MEW=/absolute/path/to/project/MewMew
 kk --actor auditor --json doctor
 ```
 
-同じ意味の `--db /... --workspace /... --mew-mew /...` を毎回明示しても構いません。初期化や登録簿選択へ進むときは、プロジェクト用の環境変数を混ぜない専用シェルを使うか、対象に合わせて各パスを明示します。
+同じ意味の `--db /... --workspace /... --mew-mew /...` を毎回明示しても構いません。初期化や登録簿操作へ進むときは、プロジェクト用の環境変数を混ぜない専用シェルを使うか、対象に合わせて各パスを明示します。
 
-- `--db` は対象 DB のパスです。省略時は `MEOWVERSE_DB`、続いて登録簿の選択、最後に自動探索で補います。初回導入用の固定既定ファイル名はありません。明示 DB または環境の DB があれば、通常コマンドでは登録簿の選択より優先されます。空の別 DB を誤って作らないよう、既設運用では実在と用途を先に確認します。
-- `--registry-db` は installation DB のパスです。省略時は `MEOWVERSE_REGISTRY_DB`。`project init/list/show/present/approve/resume/switch` 等の登録簿用コマンドはこれを DB として使い、`--db` より優先します。通常操作と snapshot は、明示 DB がなければ選択済み案件へ向かいます。未選択なら `project switch` または明示 `--db` を求めて失敗します。`project wind/language/outbox` は登録簿そのものではなく選択案件側です。
-- `--workspace` は案件の作業ルートです。省略時は `MEOWVERSE_WORKSPACE`、登録簿選択の LocalPath、自動探索、最後に cwd。異なる案件のルートを組み合わせると文脈やアンカーの検査先も違ってしまいます。
-- `--mew-mew` は指示・報告等の基準ディレクトリです。省略時は `MEOWVERSE_MEW_MEW`、登録簿選択や自動探索ならルート配下の `MewMew/`、それらもなければ workspace 配下の `.mewmew`。相対パスは workspace 基準です。anchor projection はこの指定と独立した固定 `MewMew/anchor-projection.json` です。
-- 自動探索は cwd 自身を含む祖先をルートまで調べ、最寄りの `.mewmew` ディレクトリから不足パスを個別に補います。DB は `.mewmew/project.db`。plan の任意の datastore 名は探さないため、ウィザードで `datastore` 等を選んだ場合は明示パスか登録簿を使います。
+- `--db <path>` は対象 DB です。明示オプション、次いで `MEOWVERSE_DB` が優先します。未指定なら最寄りの root marker `.meowverse/project.json` の project_id を登録簿で解決し、marker がなければ `--project <id>` を登録簿で解決します。対象が決まらなければ案内エラーです。空の別 DB を作らないよう、実在と用途を先に確認します。
+- `--project <id>` はグローバルオプションです。案件外から ID を指定して登録簿の datastore・LocalPath・MewMew を使えます。明示 DB と root marker が優先するため、別案件の root 内では切替手段にしません。
+- `--registry-db <path>` は installation DB です。明示した絶対パス → `MEOWVERSE_REGISTRY_DB` → 既定 `~/.local/share/meowverse/installation.db` の順です。`project init/list/show/present/approve/resume/abandon/mark/switch` は root marker より先に登録簿を使いますが、明示 `--db` / `MEOWVERSE_DB` は引き続き優先します。`project wind/language/outbox` と通常操作・snapshot は案件側です。登録簿は directory・台帳であり、`project_selection` を対象決定に使いません。
+- `--workspace <dir>` は作業ルートです。明示値、`MEOWVERSE_WORKSPACE`、marker の root または `--project` の LocalPath、旧探索、最後に cwd の順で不足値を補います。
+- `--mew-mew <dir>` は文書ルートです。明示値、`MEOWVERSE_MEW_MEW` が優先し、marker／`--project`／旧探索なら root 配下の `MewMew/`、それでもなければ workspace 配下の `.mewmew` です。相対パスは workspace 基準です。anchor projection は独立した固定 `MewMew/anchor-projection.json` です。
+- marker 探索は cwd から祖先へ進み、最寄りの `.meowverse/project.json` を読みます。不正 marker や不明 ID はエラーです。互換経路として登録簿なしでは旧 `.mewmew` ディレクトリの探索で `.mewmew/project.db` を補います。明示 DB でも不足 workspace・MewMew の旧探索は残ります。任意の datastore 名を探す機能ではありません。
 - `--actor` は記録上の実行主体の ID です。通常操作では必須で、登録済み Active な非 system Actor を使います。`version`・help・snapshot は準備前にも使えます。環境変数での Actor 省略経路は CLI にありません。boss と名乗る指定は承認権限を与える仕組みではありません。
 - `--json` は既定で無効、付けると機械向けの snake_case JSON を返します。doctor の終了0でも所見はあり得ます。通常出力でも JSON を使うコマンドがあります。失敗では終了コードとエラー本文も保存します。
 - `--git-cli / --github-cli / --gitlab-cli` の既定は `git / gh / glab`。ウィザード等で実行する Git・ホスト CLI の実体を差し替える場合に使います。パス指定で認証や操作承認は代替できません。
@@ -49,7 +50,16 @@ kk --registry-db /absolute/path/to/installation.db --actor boss --json project l
 kk --registry-db /absolute/path/to/installation.db --actor boss --json project switch PROJECT-ID
 ```
 
-list は登録済み案件と selected を返します。switch の位置引数は完成案件の project_id が必須で、選択を記録しイベントを追加します。通常の Active Actor で使えますが、未完成の初期化を完成させる操作ではありません。選択先の datastore が意図どおりか結果を読みます。
+list は登録済み案件と `selected`（最後に switch した ID）を返します。`project switch <id>` は完了案件の ID を記録してイベントを追加する legacy・情報用操作で、通常操作の対象を変更しません。Active な登録済み非 system Actor で使えます。
+
+既存登録案件への marker 作成は次を使います。初期化完了時は自動作成されます。
+
+```sh
+kk --actor boss project mark --project-id PROJECT-ID --root /absolute/path/to/project
+kk --project PROJECT-ID --actor boss --json list
+```
+
+`project mark` の `--project-id` は登録済み案件の ID が必須です。`--root` は省略時 cwd、`--force` は既定 false です。同じ ID の marker は保持し、異なる ID の上書きは force なしでは拒否します。不正 marker は force があっても読取エラーになります。返却された `path` と `project_id` を照合します。登録簿が別配置なら `--registry-db` の絶対パスも指定します。mark は root marker を作成する操作で、DB の移動や registry の保存先変更はしません。
 
 案件側の Actor 登録の例です。共通指定をその project DB に合わせ、人間 boss が実行します。
 

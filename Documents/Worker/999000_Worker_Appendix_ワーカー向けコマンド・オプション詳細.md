@@ -14,10 +14,10 @@ kk --actor worker --json show KKT-0123
 ```
 
 - `--db <path>` は対象プロジェクトの DB を明示します。省略時は `MEOWVERSE_DB` です。複数の checkout を使うときは明示すると取り違えを減らせます。作業先と検証先が同じプロジェクトか確かめます。
-- `--registry-db <path>` は installation DB（導入全体でプロジェクト選択を管理する DB）です。省略時は `MEOWVERSE_REGISTRY_DB`。通常のチケット操作は選択済みプロジェクトへ振り分けられますが、`--db` があればそちらを使います。Worker はプロジェクト選択を勝手に変更せず、渡された対象を使います。
-- `--workspace <dir>` は検証と作業の基準ディレクトリです。省略時は `MEOWVERSE_WORKSPACE`、選択プロジェクト情報、自動探索で補い、いずれもなければ cwd（現在地）を使います。別 checkout へ向けたまま claims を検証しないようにします。
-- `--mew-mew <dir>` は指示・報告の置き場です。省略時は `MEOWVERSE_MEW_MEW`、選択プロジェクト情報や探索で補います。相対指定は workspace 基準です。補完がなければ workspace 下の `.mewmew` になります。プロジェクトの実配置に合わせ、見た目の名前だけで決めません。
-- 未解決のパスは、現在地から親へ `.mewmew` ディレクトリのある最寄りルートを探索して補います。探索時の DB は `.mewmew/project.db`、workspace はそのルート、文書置き場は `MewMew/`。明示指定・環境変数・選択プロジェクト情報を優先し、カスタム配置では3つを明示します。DB が最後まで決まらなければ通常操作は失敗します。
+- `--registry-db <path>` は installation DB（初期化と保存先の台帳）です。明示した絶対パス、`MEOWVERSE_REGISTRY_DB`、既定 `~/.local/share/meowverse/installation.db` の順です。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの `.meowverse/project.json` → `--project <id>` と登録簿の順で、決まらなければ案内エラーです。`project switch` は legacy・情報用です。渡された対象の root と ID を確認し、登録簿なしの旧 `.mewmew` 探索は互換経路として扱います。
+- `--workspace <dir>` は検証と作業の基準ディレクトリです。省略時は `MEOWVERSE_WORKSPACE`、root marker または `--project` の情報、自動探索で補い、いずれもなければ cwd（現在地）を使います。別 checkout へ向けたまま claims を検証しないようにします。
+- `--mew-mew <dir>` は指示・報告の置き場です。省略時は `MEOWVERSE_MEW_MEW`、root marker または `--project` の情報や探索で補います。相対指定は workspace 基準です。補完がなければ workspace 下の `.mewmew` になります。プロジェクトの実配置に合わせ、見た目の名前だけで決めません。
+- 互換経路では不足パスを補います。登録簿なしの旧探索では、現在地から親へ `.mewmew` ディレクトリのある最寄りルートを探索して補います。探索時の DB は `.mewmew/project.db`、workspace はそのルート、文書置き場は `MewMew/`。明示指定・環境変数・root marker または `--project` の情報を優先し、カスタム配置では3つを明示します。DB が最後まで決まらなければ通常操作は失敗します。
 - `--actor <id>` はこの付録の通常操作で必須です。環境変数による既定 Actor はありません。Active（有効）な登録済み非 system Actor を使います。ID を指定することは OS 認証や boss 権限の取得ではありません。他人の ID を借りて進めません。
 - `--json` は既定では付かない値なしフラグで、機械処理向け JSON を返します。通常表示でも JSON になる操作があるので、見た目だけで成功を判定しません。失敗時は終了コード1と `code / kind / message / details` を確認します。
 - `--help`（`-h`）は使い方を表示する値なしフラグです。必須項目と CLI 既定値を確かめるときに使います。サービス側の状態・種別条件までは help に出ないため、以下の説明も読みます。

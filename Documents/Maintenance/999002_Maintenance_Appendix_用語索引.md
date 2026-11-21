@@ -6,7 +6,7 @@
 | RID | OS と CPU の組合せを示す配布識別子。[前提環境](001000_Maintenance_インストール_前提環境.md) |
 | self-contained | runtime を同梱する配布方式。[配置](001001_Maintenance_インストール_配置の決め方.md) |
 | dotnet tool | NuGet パッケージから kk CLI 単体を導入する副経路。[付録](999000_Maintenance_Appendix_保守向けコマンド・オプション詳細.md) |
-| installation DB / registry | 初期化と案件選択を管理する本体の登録簿 DB。[配置](001001_Maintenance_インストール_配置の決め方.md) |
+| installation DB / registry | 初期化と保存先の台帳を管理する本体の登録簿 DB。対象は root marker から解決。[配置](001001_Maintenance_インストール_配置の決め方.md) |
 | datastore / project DB | 案件ごとの保存領域／そこにある project.db。[バックアップ](003000_Maintenance_バックアップと復旧_datastoreとMewMew.md) |
 | workspace | コマンドが対象にする案件の作業ルート。[共通指定](999000_Maintenance_Appendix_保守向けコマンド・オプション詳細.md) |
 | MewMew | 指示・報告・Archive 等の現物を置く場所。[配置](001001_Maintenance_インストール_配置の決め方.md) |

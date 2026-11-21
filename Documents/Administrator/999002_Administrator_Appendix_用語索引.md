@@ -17,7 +17,7 @@
 | force | 通常の状態機械外で状態を修復する、承認と理由が必要な操作。 | [003003](003003_Administrator_監査の作法_force操作と権限の境界.md) |
 | handoff | 指示・文脈・アーカイブ参照等をそろえた引き継ぎパッケージ。 | [003000](003000_Administrator_監査の作法_verdictとhandoffゲート.md) |
 | HandoffConfirmed | パッケージと Actor と session を結ぶ読了確認の正本イベント。 | [003000](003000_Administrator_監査の作法_verdictとhandoffゲート.md) |
-| installation DB | 初期化とプロジェクト選択を管理する導入側のデータベース。 | [002000](002000_Administrator_プロジェクトのライフサイクル_導入とウィザード.md) |
+| installation DB | 初期化と保存先の台帳を管理する導入側のデータベース。対象は root marker から解決。 | [002000](002000_Administrator_プロジェクトのライフサイクル_導入とウィザード.md) |
 | intent | 外部操作の前に保存する実行意思。終端がなければ実結果の調査が必要。 | [003002](003002_Administrator_監査の作法_委任の設計と運用.md) |
 | juncture（節目） | 開始・終了等のイベントから検出する、提示または記録の区切り。 | [002002](002002_Administrator_プロジェクトのライフサイクル_節目とクローズ.md) |
 | KittenKitten | チケット・実行・検証・判定等を管理する本体。 | [001000](001000_Administrator_MeOwVERsEとは_全体像.md) |

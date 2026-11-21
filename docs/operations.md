@@ -10,7 +10,7 @@
 kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew --actor <actual-actor> --json <command>
 ```
 
-初期化は installation DB の `--registry-db` を使い、6段の承認・実行が完了したプロジェクトだけを `project switch` で選択できる。実際の保存先は plan の datastore 配下。`.mewmew` 自動探索による既定 DB は `.mewmew/project.db` なので、カスタム配置では上記の明示指定を使う。
+初期化は installation DB（既定 `~/.local/share/meowverse/installation.db`、`--registry-db`、次いで `MEOWVERSE_REGISTRY_DB` が優先）を使う。6段の承認・実行が完了すると project root に `.meowverse/project.json` が自動作成される。既存登録案件は `kk --actor <actual-boss> project mark --project-id <id> --root <project-root>` で marker を作る。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの root marker → `--project <id>` と登録簿の順で解決し、未解決なら案内エラーとなる。登録簿は directory・台帳であり、`project switch` と list の `selected` は最後の switch を示す legacy・情報用で、対象解決には使わない。実際の DB は plan の datastore 配下。登録簿なしでは旧 `.mewmew/project.db` 探索の互換経路も残る。
 
 - boss は人間。発行承認、委任、最終受理を判断する。Actor 名の指定は OS 認証ではなく、AI による boss の名乗りを許可する仕組みではない。
 - auditor は Active + `top-level` タグの Actor で相談口を使う。worker の起動は operator に渡す。
@@ -416,7 +416,7 @@ The `snapshot_outbox` project `meta` key stores the path without a schema
 migration. Absolute paths are accepted; relative paths resolve against the
 project workspace, not the invoking shell's directory. Setting stores an
 absolute path and reading also normalizes it against the workspace. With an
-installation registry, this command uses the selected project's datastore,
+installation registry, this command uses the root-resolved project's datastore,
 like `project wind` and `project language`. Showing requires an active registered
 non-system actor; setting and clearing require an active human boss through
 the existing `RegistryService.RequireBoss` authorization. Setting the destination
@@ -500,8 +500,8 @@ kk project language ja --actor operator                 # manual override
 kk project language --clear-override --actor operator   # remove override and recompute
 ```
 
-These commands use the selected project's DB with `--registry-db`, or the usual
-explicit/discovered `--db`, like `project wind`. Any active registered non-system
+These commands use the root marker or `--project <id>` with the registry, or
+an explicit `--db` (which takes precedence), like `project wind`. Any active registered non-system
 actor may read, detect, set or clear the value. Code and options are mutually
 exclusive; a manual code must be a recognized language/culture code (e.g. `ja`,
 `en`, `pt-BR`). The override has source `override`, confidence 1, and is never
@@ -542,7 +542,7 @@ actor ID matching the MCP connection. They do not require boss authority.
 The service API `MemoryService.RollupMemory` accepts an active registered
 non-system actor. There is no automatic rollup or new CLI command.
 
-Omitting `ticket` selects project-common memory in the selected project DB;
+Omitting `ticket` selects project-common memory in the resolved project DB;
 specifying it selects only that existing ticket's memory. Membership comes from
 the original `MemoryAppended` event's ticket, not editable/free-form SourceRef.
 Legacy rows with no append event belong to project-common memory. Scopes never

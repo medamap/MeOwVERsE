@@ -27,6 +27,6 @@ kk --actor boss wizard complete PRESENTATION-ID --result '成果と残課題を�
 kk --registry-db /work/installation.db --actor boss project abandon INITIALIZATION-ID --reason '配置計画を見直すため、この初期化を終了する'
 ```
 
-理由、到達段、元 plan と ID を残し、初期化行・同じ ID の仮登録・選択を取り除きます。提示・判断・段の履歴、checkout、project.db は残ります。実行中の段があれば終了を待ちます。同じパスでやり直すときも各段の承認は必要で、既存 checkout は `--existing` で扱います。
+理由、到達段、元 plan と ID を残し、初期化行・同じ ID の仮登録・legacy な選択履歴を取り除きます。対象の決定は project root の `.meowverse/project.json` から行い、登録簿は directory・台帳、`project switch` は情報用です。提示・判断・段の履歴、checkout、project.db は残ります。実行中の段があれば終了を待ちます。同じパスでやり直すときも各段の承認は必要で、既存 checkout は `--existing` で扱います。
 
 根拠: [GuidanceService](../../src/KittenKitten/Core/Application/GuidanceService.cs)、[節目方針](../../src/KittenKitten/Core/Domain/Guidance.cs)、[運用手順](../../docs/operations.md)。

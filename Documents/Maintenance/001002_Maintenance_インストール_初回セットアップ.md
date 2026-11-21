@@ -1,8 +1,8 @@
 # 001002 初回セットアップ
 
-最初に CLI 本体と Git を確認し、installation DB とその親ディレクトリ、導入用 workspace、MewMew の絶対パスを決めます。DB の親は事前に作ります。空の Actor 登録簿には boss がまだいないため、通常の `actor register` だけで最初の boss を作る手順にはなりません。
+最初に `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/lib/meowverse/` の CLI 本体、Git を確認します。installation DB の既定は `~/.local/share/meowverse/installation.db` です。導入用 workspace、MewMew の絶対パスを決め、bootstrap に渡す DB の親を `mkdir -p "$HOME/.local/share/meowverse"` で事前に作ります。別配置なら `--registry-db /absolute/path/to/installation.db` を各コマンドで指定します。空の Actor 登録簿には boss がまだいないため、通常の `actor register` だけで最初の boss を作る手順にはなりません。
 
-1. [配布スキルパックの空環境準備](../../distribution/skill-pack-v1/README.md)の `bootstrap.json` を保存し、全パスを実値へ置換します。これは人間の導入操作です。ソース版なら、同 README の `MEOWVERSE_SOURCE` を設定して次を実行します。
+1. [配布スキルパックの空環境準備](../../distribution/skill-pack-v1/README.md)の `bootstrap.json` を保存し、全パスを実値へ置換します。既定配置では JSON の `db` に `$HOME/.local/share/meowverse/installation.db` を展開した絶対パスを記します（JSON 内で `$HOME` は展開されません）。これは人間の導入操作です。ソース版なら、同 README の `MEOWVERSE_SOURCE` を設定して次を実行します。
 
    ```sh
    dotnet run --project "$MEOWVERSE_SOURCE/distribution/skill-pack-v1/host/MeOwVERsE.SkillPack.csproj" -- bootstrap.json
@@ -13,7 +13,7 @@
 2. [plan の完全な例](../../distribution/skill-pack-v1/skills/meowverse-initialize/references/start.md)を基に、名前、目的、絶対 LocalPath、remote、host_kind、本体 framework の URL と固定 ref、ブランチ戦略、datastore、prefix を boss と確定します。新規 LocalPath は未存在である必要があります。認証情報は plan に書きません。
 
    ```sh
-   kk --registry-db /absolute/path/to/installation.db --actor boss --json project init --plan /absolute/path/to/plan.json
+   kk --actor boss --json project init --plan /absolute/path/to/plan.json
    ```
 
    `initialization.id`、`step=remote`、`presentation.event_id` を保存します。このコマンドは最初の提示までで、まだ remote 作成や clone を実行しません。
@@ -21,8 +21,8 @@
 3. 提示を人間が読み、各段について次の承認と再開を順番に実行します。ID は直近の返却値を使います。
 
    ```sh
-   kk --registry-db /absolute/path/to/installation.db --actor boss --json project approve PRESENTATION-ID --result '配置とこの段の実行内容を確認した理由' --decision approve
-   kk --registry-db /absolute/path/to/installation.db --actor boss --json project init --resume INITIALIZATION-ID
+   kk --actor boss --json project approve PRESENTATION-ID --result '配置とこの段の実行内容を確認した理由' --decision approve
+   kk --actor boss --json project init --resume INITIALIZATION-ID
    ```
 
    | 段 | 保守担当が確認するもの |
@@ -36,14 +36,15 @@
 
    各承認は1段だけに有効です。失敗時は `project show INITIALIZATION-ID` で保存状態と実ファイル・認証・Git のログを照合し、同じ ID から再開します。未承認や reject の段は進みません。Branches で利用者の未追跡ファイル等が検出されたら、勝手に消さず所有者と整理します。
 
-4. 最終出力が `step=complete`、`presentation=null` になったら、完成した案件を登録簿から選びます。
+4. 最終出力が `step=complete`、`presentation=null` になったら、自動作成された root marker と登録簿の完成案件を確認します。
 
    ```sh
-   kk --registry-db /absolute/path/to/installation.db --actor boss --json project list
-   kk --registry-db /absolute/path/to/installation.db --actor boss --json project switch PROJECT-ID
+   kk --actor boss --json project list
+   cat /absolute/path/to/project/.meowverse/project.json
+   cd /absolute/path/to/project
    ```
 
-   list にある完成案件の `project_id` を使い、選択結果の案件と datastore を確認します。未完成の初期化 ID をそのまま switch の対象にしません。以後、登録簿経由の通常操作はその案件 DB へ向かいます。初期化が引き継ぐ利用者 Actor は boss だけなので、auditor・operator・worker は project DB 側にも登録・確認します。登録の引数は[付録](999000_Maintenance_Appendix_保守向けコマンド・オプション詳細.md)を参照してください。
+   list の完成案件の `project_id` と marker の ID、datastore を照合します。以後は案件の root またはその配下で実行し、marker と登録簿から project DB を解決します。既存登録案件に marker がなければ、`kk --actor boss project mark --project-id PROJECT-ID --root /absolute/path/to/project` で作成します。`project switch` は legacy・情報用で、対象の選択には使いません。初期化が引き継ぐ利用者 Actor は boss だけなので、auditor・operator・worker は project DB 側にも登録・確認します。登録の引数は[付録](999000_Maintenance_Appendix_保守向けコマンド・オプション詳細.md)を参照してください。
 
 5. 初回診断は対象パスを明示して実行します。
 

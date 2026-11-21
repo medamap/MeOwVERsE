@@ -15,11 +15,11 @@ kk --registry-db "$REGISTRY" --actor boss --json project init --resume "$INITIAL
 
 ここで BOSS_RESULT は、その場で人間が書く確認結果である。本書は承認文や提示 ID を代筆しない。一段分の承認を、残る段の承認に読み替えることもない。
 
-六段が完了すると step は complete、presentation は null になる。プロジェクトを選び、project DB と MewMew の置き場、登録する各役を確認する。最初の景色を保存する入力も置いておこう。
+六段が完了すると step は complete、presentation は null になる。root に自動作成された `.meowverse/project.json` と登録簿の project_id を照合し、project DB と MewMew の置き場、登録する各役を確認する。`project switch` は legacy・情報用なので、ここでは案件外から `--project` で対象を明示する。最初の景色を保存する入力も置いておこう。
 
 ```sh
-kk --registry-db "$REGISTRY" --actor boss project switch "$PROJECT_ID"
-kk --registry-db "$REGISTRY" snapshot --out "$FIRST_SNAPSHOT" --full
+kk --registry-db "$REGISTRY" --actor boss project list
+kk --registry-db "$REGISTRY" --project "$PROJECT_ID" snapshot --out "$FIRST_SNAPSHOT" --full
 ```
 
 保存先の親ディレクトリは先に作り、datastore と MewMew の外を選ぶ。初回 snapshot の正確な返却値は引用できないので、件数や watermark をここで作らない。大切なのは、作業開始前の状態を、後の状態と見比べられる形で持つことだった。

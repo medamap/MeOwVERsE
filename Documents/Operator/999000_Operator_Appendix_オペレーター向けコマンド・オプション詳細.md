@@ -14,10 +14,10 @@ kk --actor operator --json show KKT-0123
 ```
 
 - `--db <path>` は project DB を明示します。省略時は MEOWVERSE_DB を使います。対象の取り違えを防ぐため、複数プロジェクトを扱うときは明示指定が役立ちます。
-- `--registry-db <path>` は installation DB の参照です。省略時は MEOWVERSE_REGISTRY_DB。通常のチケット操作は選択済みプロジェクトへ振り分けられますが、`--db` があればそちらを使います。初期化用 project コマンドの参照先とは区別してください。
-- `--workspace <dir>` は作業場所です。省略時は MEOWVERSE_WORKSPACE、選択プロジェクト情報や自動探索を使い、それもなければ cwd（現在地）です。実行と検証を別の場所に向けないよう確認します。
+- `--registry-db <path>` は installation DB（初期化と保存先の台帳）です。明示した絶対パス、`MEOWVERSE_REGISTRY_DB`、既定 `~/.local/share/meowverse/installation.db` の順です。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの `.meowverse/project.json` → `--project <id>` と登録簿の順で、決まらなければ案内エラーです。`project switch` は legacy・情報用です。渡された対象の root と ID を確認し、登録簿なしの旧 `.mewmew` 探索は互換経路として扱います。
+- `--workspace <dir>` は作業場所です。省略時は MEOWVERSE_WORKSPACE、root marker または `--project` の情報や自動探索を使い、それもなければ cwd（現在地）です。実行と検証を別の場所に向けないよう確認します。
 - `--mew-mew <dir>` は文書の置き場です。省略時は MEOWVERSE_MEW_MEW 等で解決します。workspace に対する相対指定もできます。指示書の参照はこの下からの相対です。
-- 未解決のパスは、現在地から親へ `.mewmew` ディレクトリのある最寄りルートを探して補います。探索時は DB=`.mewmew/project.db`、workspace=ルート、文書=`MewMew/`。探索もなければ文書の既定は workspace 下の `.mewmew` です。カスタム配置では3つを明示します。
+- 互換経路では不足パスを補います。登録簿なしの旧探索では、現在地から親へ `.mewmew` ディレクトリのある最寄りルートを探して補います。探索時は DB=`.mewmew/project.db`、workspace=ルート、文書=`MewMew/`。探索もなければ文書の既定は workspace 下の `.mewmew` です。カスタム配置では3つを明示します。
 - `--actor <id>` は登録済み操作主体です。通常操作で必須で、環境変数からの Actor 補完はありません。spawn/resume は担当 worker、一次確認はその担当 Actor、boss 専用操作は実際の人間 boss が行います。ID の指定は OS 認証ではなく、boss の名乗りを許すものでもありません。snapshot は Actor 必須の対象外です。
 - `--json` は値なしのフラグです。機械処理向けの JSON を出します。失敗時は code/kind/message/details の DTO、終了コード1を確認します。通常モードでもコマンドによって JSON や短い一覧を返すため、表示の見た目で成功を決めません。
 - `--fake-script <path>` と `--fake-scenario <name>` は検証用 Fake worker の指定です。既定は CLI 配置先の `fake-cli/fake-cli.sh` と success。実 worker の代わりに成果を証明する設定ではありません。`--git-cli`／`--github-cli`／`--gitlab-cli` の既定は git／gh／glab で、VCS 連携用です。通常の worker 選択には使いません。

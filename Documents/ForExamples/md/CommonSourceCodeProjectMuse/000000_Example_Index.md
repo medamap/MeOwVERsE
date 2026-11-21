@@ -6,7 +6,7 @@
 
 実記録を大幅に短縮し、導入から MeOwVERsE 内で進めた物語として再構成しています。会話の逐語録ではありません。コマンドはこの枝の CLI で場面を表した入力で、実行ログの引用は本文で明示します。表と地の文の件数は記録上の結果です。初回導入など正確な出力を確認できない箇所には返却値を補っていません。M3 は進行中のまま閉じます。
 
-`kk` は [README](../../../../README.md) の CLI を指します。通常の場面では対象 project DB・workspace・MewMew が選択済みです。`boss`、`auditor`、`operator`、`worker` は各役の登録 Actor ID を表す仮名で、実際の ID へ置き換えます。引用した出力中の実値は保持します。`$REGISTRY` は installation DB、`$PLAN` は準備した plan JSON、その他の変数も本文で指定する実値です。変数の未設定のまま実行するためのスクリプトではありません。再構成入力によって、人間の承認・受理が新しくあったとは主張しません。
+`kk` は [README](../../../../README.md) の CLI を指します。通常の場面では project root の `.meowverse/project.json` と登録簿、または明示パスで対象 project DB・workspace・MewMew が確定しています。`boss`、`auditor`、`operator`、`worker` は各役の登録 Actor ID を表す仮名で、実際の ID へ置き換えます。引用した出力中の実値は保持します。`$REGISTRY` は installation DB、`$PLAN` は準備した plan JSON、その他の変数も本文で指定する実値です。変数の未設定のまま実行するためのスクリプトではありません。再構成入力によって、人間の承認・受理が新しくあったとは主張しません。
 
 手順の詳細は [Administrator](../../../Administrator/000000_Administrator_Index.md)、[Operator](../../../Operator/000000_Operator_Index.md)、[Worker](../../../Worker/000000_Worker_Index.md)、[Maintenance](../../../Maintenance/000000_Maintenance_Index.md) の各巻へ。ここでは、その手順が仕事のどこで必要になったかを読みます。
 

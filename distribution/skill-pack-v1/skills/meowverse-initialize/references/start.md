@@ -40,4 +40,4 @@
    ```
 
    6段は remote → clone → submodule → datastore → mew_mew → branches。最後に step=complete、presentation=null。`project show <initialization-id>` で保存状態を確認できる。失敗時は返された同じ ID・段と実ファイルを調べてから再開する。別 ID で繰り返さない。未承認・reject の段は進めない。
-8. 完了後のみ `project list` / `project switch <project-id>` を使う。以後の監査・運用にはプロジェクト側の DB と workspace/MewMew を受け取り直す。installation DB をチケット DB として使わない。
+8. 完了後は `project list` と、project root に自動作成される `.meowverse/project.json` の ID を照合する。以後の監査・運用は root 内から実行し、marker と登録簿から project DB を解決する。既存登録案件の marker は `project mark --project-id <id> --root <project-root>` で作成する。案件外では `--project <id>` または明示 DB を使う。`project switch` は legacy・情報用で、操作対象を変更しない。installation DB をチケット DB として使わない。
