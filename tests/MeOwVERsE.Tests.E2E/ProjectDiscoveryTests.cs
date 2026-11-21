@@ -42,6 +42,7 @@ public sealed class ProjectDiscoveryTests : IDisposable
         foreach (var arg in new[] { "--json", "--actor", "boss" }.Concat(args)) start.ArgumentList.Add(arg);
         foreach (var name in new[] { "MEOWVERSE_DB", "MEOWVERSE_REGISTRY_DB", "MEOWVERSE_WORKSPACE", "MEOWVERSE_MEW_MEW" })
             start.Environment.Remove(name);
+        start.Environment["HOME"] = Path.Combine(root, "home");
         foreach (var (name, value) in environment ?? []) start.Environment[name] = value;
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -198,6 +199,33 @@ public sealed class ProjectDiscoveryTests : IDisposable
         Assert.Equal(1, result.Code);
         Assert.Contains("No project root marker", result.Json.GetProperty("message").GetString());
         Assert.Contains("--project <id>", result.Json.GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("language")]
+    [InlineData("snapshot")]
+    public async Task DefaultRegistryWithoutIdentityGivesGuidanceAndPreservesNoRegistryError(string command)
+    {
+        var env = new Dictionary<string, string> { ["HOME"] = Path.Combine(root, "home") };
+        var registry = Path.Combine(env["HOME"], ".local/share/meowverse/installation.db");
+        string[] args = command == "language"
+            ? ["project", "language"] : ["snapshot", "--out", Path.Combine(root, "snapshot.json")];
+
+        var legacy = await Invoke(Deep, args, env);
+        Assert.Equal(1, legacy.Code);
+        Assert.Contains("--db or MEOWVERSE_DB", legacy.Json.GetProperty("message").GetString());
+        Assert.False(File.Exists(registry));
+
+        // Management commands create the default registry even before actor authorization.
+        await Invoke(Deep, ["project", "list"], env);
+        Assert.True(File.Exists(registry));
+        var result = await Invoke(Deep, args, env);
+        var explicitRegistry = await Invoke(Deep, ["--registry-db", registry, .. args], env);
+        const string guidance = "No project root marker (.meowverse/project.json) was found. Run inside a project root, pass --db, or pass --project <id>.";
+        Assert.Equal(1, result.Code);
+        Assert.Equal(1, explicitRegistry.Code);
+        Assert.Equal(guidance, result.Json.GetProperty("message").GetString());
+        Assert.Equal(explicitRegistry.Json.ToString(), result.Json.ToString());
     }
 
     [Theory]

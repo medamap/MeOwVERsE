@@ -250,6 +250,7 @@ public sealed class SnapshotCliTests : IDisposable
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
         foreach (var arg in new[] { "kk", "snapshot", "--out", Out }) start.ArgumentList.Add(arg);
         foreach (var name in new[] { "MEOWVERSE_DB", "MEOWVERSE_REGISTRY_DB", "MEOWVERSE_WORKSPACE", "MEOWVERSE_MEW_MEW" }) start.Environment.Remove(name);
+        start.Environment["HOME"] = Path.Combine(root, "home");
         var bytes = File.ReadAllBytes(discoveredDb); var mtime = File.GetLastWriteTimeUtc(discoveredDb);
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
