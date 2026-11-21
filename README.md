@@ -29,7 +29,9 @@ kk --help
 
 Windows x64 では `Get-FileHash -Algorithm SHA256` の結果を `.zip.sha256` と照合し、`Expand-Archive` で展開後、同梱の `install.ps1` を PowerShell で実行します。`$HOME\.local\bin` を PATH に追加すると `kk`（`kk.cmd`）を使えます。
 
-導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/bin/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `meowverse/host/MeOwVERsE.Host`、JSON アダプターは `meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。
+導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/lib/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `~/.local/lib/meowverse/host/MeOwVERsE.Host`、JSON アダプターは `~/.local/lib/meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。旧 bin 配下の payload は再導入時に除去します。開発ツリーを本番用コピーとして使わず、承認した配布物を導入します。
+
+登録簿の既定は `~/.local/share/meowverse/installation.db` です（`--registry-db`、次いで `MEOWVERSE_REGISTRY_DB` が優先）。各 project root の `.meowverse/project.json` が案件の identity です。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの root marker → `--project <id>` と登録簿の順で解決し、対象が決まらなければ案内エラーになります。登録簿なしでは旧 `.mewmew/project.db` 探索の互換経路も残ります。初期化完了時に marker が自動作成され、既存登録案件は `kk --actor boss project mark --project-id PROJECT-ID --root /absolute/project-root` で作成できます。`project switch` は最後に切り替えた ID を記録する legacy・情報用操作で、操作対象を変更しません。
 
 ### ソースから（build.sh）
 
@@ -111,7 +113,7 @@ kk --actor operator --json doctor
 | 文書版 | `document capture`, `document versions`, `document restore` |
 | 文脈・交代 | `context`, `context gc`, `handoff`, `handoff-confirm`, `handoff-status` |
 | 信頼アンカー・診断 | `anchor init`, `anchor checkpoint`, `doctor` |
-| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project switch` |
+| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project mark`, `project switch`（legacy・情報用） |
 | 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone note <id> <note>`, `milestone assign`, `milestone tickets` |
 | 節目 | `wizard list`, `wizard show`, `wizard complete`, `wizard prepare-delivery`, `wizard template`, `wizard set-template` |
 | 委任・補償 | `delegation grant`, `delegation list`, `delegation revoke`, `rollback` |

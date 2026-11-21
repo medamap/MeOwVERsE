@@ -375,3 +375,7 @@ ARCHIVE-REBUILD 追記の「正常 ZIP が既存なら何も変更せず成功�
 §4 の保持規則に明示 GC を補足する。`context gc [--keep 5] [--min-age-hours 24] [--dry-run]` は current の参照先、最新 keep 世代、最終更新から min-age-hours 未満を保護する。keep は1以上、時間は有限の0以上（0で時間保護なし）。生成順はディレクトリ作成 UTC、同時刻は名前の ordinal 降順。更新時刻はディレクトリと内部ファイルの最大値で判定する。読み手不在を証明する仕組みではないため、長い読取には猶予を調整する。
 
 領域全体を検査し、未知項目・symlink・内部サブディレクトリがあれば削除前に停止する。削除対象を `.gc-trash-<id>-<ticks>` へ rename して削除し、残った trash は次回の明示 GC で回収する。dry-run は trash も削除せずイベントも追記しない。実行成功時は ticket_id=NULL の `ContextGenerationsPruned` を actor・時刻・保持／削除／trash 一覧とともに記録する。ファイル削除と DB 追記は単一 transaction ではなく、削除後の停止や DB エラーで完了イベントが欠け得る。doctor は `context-gc-trash-leftover` を報告するだけで削除しない。操作例は [運用手順](operations.md#contextfiles-世代の明示-gc) を参照する。
+
+## 追記: REGISTRY-SELECT の対象解決
+
+schema v21（0021、REGISTRY-SELECT）は `meta.selection_model=root-identity-v21` を記録する。対象は明示 DB → root marker `.meowverse/project.json` → `--project <id>` と登録簿の順で解決し、`project_selection` は legacy・情報用として残る。

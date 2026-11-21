@@ -15,7 +15,7 @@ kk --registry-db /work/installation.db --actor boss --json project approve PRESE
 kk --registry-db /work/installation.db --actor boss --json project init --resume INITIALIZATION-ID
 ```
 
-1回の承認はその提示に対するものです。未承認や reject の段は進めず、失敗したら同じ初期化 ID の保存状態と実ファイルを調べます。最後が `step=complete`、`presentation=null` になってから `project switch PROJECT-ID` で選べます。以後は project.db を使い、boss 以外の Actor もプロジェクト側に登録します。
+1回の承認はその提示に対するものです。未承認や reject の段は進めず、失敗したら同じ初期化 ID の保存状態と実ファイルを調べます。最後が `step=complete`、`presentation=null` になると project root に `.meowverse/project.json` が自動作成されます。root またはその配下から実行し、marker の project_id を登録簿の datastore に解決して project.db を使います。既存登録案件は `kk --registry-db /work/installation.db --actor boss project mark --project-id PROJECT-ID --root /absolute/project-root` で marker を作成します。登録簿は directory・台帳で、`project switch` は legacy・情報用です。案件外では `--project <id>` または明示 DB を使い、boss 以外の Actor もプロジェクト側に登録します。
 
 既存リポジトリを使う場合は、開始時に `--existing` を加えます。既存 LocalPath は `.git` のあるリポジトリで、origin と plan の remote が等価であることが必要です。この経路は remote の存在検証を行い、remote 作成、clone、push をしません。既存の履歴と origin を保持します。本体自身を取り込む自己ホスティングはこの対応範囲外です。
 

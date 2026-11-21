@@ -10,11 +10,12 @@
 kk --db <project.db> --workspace <project-root> --mew-mew <project-root>/MewMew --actor <registered-id> --json doctor
 ```
 
-- `--db <path>` は操作する DB です。省略時は `MEOWVERSE_DB`、それもなければ installation registry の選択済みプロジェクト、さらに探索で補います。最終的に必要です。初期化用の DB と仕事の DB の取り違えを防ぐため、カスタム配置では明示します。
-- `--registry-db <path>` は installation DB です。省略時は `MEOWVERSE_REGISTRY_DB`、それもなければ未指定です。`project init/show/present/resume/approve/abandon/list/switch` はこれを操作 DB に使います。他の操作は、`--db`／`MEOWVERSE_DB` があればそちらを使い、なければ選択済みプロジェクトへ経路を切り替えます。`project wind/language/outbox` は個別プロジェクトの設定です。registry を指定しただけで未選択プロジェクトを推測しません。
-- `--workspace <dir>` は対象の作業ルートです。省略時は `MEOWVERSE_WORKSPACE`、選択済みプロジェクト、探索で補い、まだなければ cwd（現在のディレクトリ）です。handoff の相対出力や outbox 等の基準になるので、別の checkout で動かすときは明示します。
-- `--mew-mew <dir>` は指示・報告等の文書ルートです。省略時は `MEOWVERSE_MEW_MEW`、選択済みプロジェクト、探索で補い、それでもなければ workspace 配下の `.mewmew` です。探索では `<root>/MewMew` を使います。DB と文書を別配置にした場合は必ず合わせます。アンカーの Git projection の固定パスはこの値に従いません。
-- 探索は cwd から親へさかのぼり、最も近い `.mewmew` ディレクトリのある場所を root として、不足値だけを `.mewmew/project.db`、root、`root/MewMew` で補います。plan の `datastore` を自由に探索する機能ではありません。
+- `--db <path>` は対象 DB です。明示オプション、次いで `MEOWVERSE_DB` が優先します。未指定なら最寄りの root marker `.meowverse/project.json` の project_id を登録簿で解決し、marker がなければ `--project <id>` を登録簿で解決します。対象が決まらなければ案内エラーです。空の別 DB を作らないよう、実在と用途を先に確認します。
+- `--project <id>` はグローバルオプションです。案件外から ID を指定して登録簿の datastore・LocalPath・MewMew を使えます。明示 DB と root marker が優先するため、別案件の root 内では切替手段にしません。
+- `--registry-db <path>` は installation DB です。明示した絶対パス → `MEOWVERSE_REGISTRY_DB` → 既定 `~/.local/share/meowverse/installation.db` の順です。`project init/list/show/present/approve/resume/abandon/mark/switch` は root marker より先に登録簿を使いますが、明示 `--db` / `MEOWVERSE_DB` は引き続き優先します。`project wind/language/outbox` と通常操作・snapshot は案件側です。登録簿は directory・台帳であり、`project_selection` を対象決定に使いません。
+- `--workspace <dir>` は作業ルートです。明示値、`MEOWVERSE_WORKSPACE`、marker の root または `--project` の LocalPath、旧探索、最後に cwd の順で不足値を補います。
+- `--mew-mew <dir>` は文書ルートです。明示値、`MEOWVERSE_MEW_MEW` が優先し、marker／`--project`／旧探索なら root 配下の `MewMew/`、それでもなければ workspace 配下の `.mewmew` です。相対パスは workspace 基準です。anchor projection は独立した固定 `MewMew/anchor-projection.json` です。
+- marker 探索は cwd から祖先へ進み、最寄りの `.meowverse/project.json` を読みます。不正 marker や不明 ID はエラーです。互換経路として登録簿なしでは旧 `.mewmew` ディレクトリの探索で `.mewmew/project.db` を補います。明示 DB でも不足 workspace・MewMew の旧探索は残ります。任意の datastore 名を探す機能ではありません。
 - `--actor <id>` は実行者として記録する登録済み Actor ID です。通常操作では必須で、既定 Actor はありません。必要な Active 状態や boss 権限は操作ごとに検査されます。snapshot と help・version は Actor なしで使えます。AI が boss を名乗るための指定ではありません。
 - `--json` は機械処理向け JSON 出力を求めます。省略時は通常表示です。通常表示も操作によっては整形 JSON です。JSON 失敗応答は `code/kind/message/details`、引数の不備等は終了1です。以前の外側の `error` キーを前提にしません。probe の診断結果内の `error` は別です。
 - `--help`／`-h` はヘルプ表示で、DB と Actor の準備前でも使えます。`kk verdict --help` のように対象を指定します。情報の版は `kk version` で確認できます。後者の独自追加オプションはありません。
@@ -40,7 +41,9 @@ kk --db <project.db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 
 `project abandon <id>` は未完了の初期化 ID または project ID が必須で、`--reason <text>` も必須です。計画を放棄する理由を残し、既存 checkout と DB は削除しません。完了済み・不明 ID は拒否し、段の実行中なら終了を待ちます。
 
-`project list` は一覧と選択 ID を読みます。`project switch <id>` は完了済みプロジェクトを選び、必須 ID は一覧から取ります。両者に独自オプションはなく、switch は Actor を boss に切り替える操作ではありません。
+`project list` は一覧と `selected`（最後に switch した ID）を読みます。`project switch <id>` は完了案件の ID を記録する legacy・情報用で、操作対象は変わりません。案件内の root marker、案件外の `--project <id>`、または明示 DB を使います。
+
+`project mark --project-id <id> [--root <dir>] [--force]` は既存登録案件の root に `.meowverse/project.json` を作ります。project-id は必須、root は既定 cwd、force は既定 false です。同じ ID は保持し、異なる ID は force なしでは拒否します。不正 marker は読取エラーになります。初期化完了時には自動作成されます。
 
 `project wind [value]` は位置引数省略で表示、`calm/breeze/gout` の指定で保存します。未設定の値は calm です。boss 専用ではありません。実行1回だけを変えたいときは spawn の上書きを使います。
 

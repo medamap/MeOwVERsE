@@ -9,7 +9,7 @@
 |---|---|---|
 | `kk init` | マシン側の初期設定（本体 DB の生成、プレフィックス既定値、設定ファイル）。プロジェクトではなく本体の初期化 | 遷移なし |
 | `kk project init` | プロジェクト初期化ウィザード（FR-G07): プラン受け取り→repo 用意→clone→submodule 配置→ミャーミャー生成→MewMew 生成→初期ブランチ作成。各段で節目の承認 | プロジェクト登録簿へ追加 |
-| `kk project list / switch` | 登録プロジェクトの一覧と作業対象の切り替え | 遷移なし |
+| `kk project list / mark / switch` | 一覧、root marker の作成、legacy・情報用の切替履歴（対象は root marker／明示 DB／`--project` から解決） | 遷移なし |
 
 ### 1.2 チケット操作
 | コマンド | 機能 | 状態遷移・備考 |

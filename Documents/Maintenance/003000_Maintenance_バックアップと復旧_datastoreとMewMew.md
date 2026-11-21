@@ -5,7 +5,7 @@
 | 対象 | 保存する理由・復旧の範囲 |
 |---|---|
 | 各 `<datastore>/project.db` | チケット、events、Actor、判定、文書版、保全済み ZIP の原バイト等の正本。SQLite の整合世代として取得 |
-| installation DB | 完成案件の場所、初期化の状態、選択、導入時 Actor。project DB の代用にはならない |
+| installation DB | 完成案件の場所、初期化の状態、legacy な switch 履歴、導入時 Actor。project DB の代用にはならない |
 | MewMew 全体 | 指示・報告・Actions・Archive・Handoffs・project-plan 等の現物。未採取文書や自動収集外の成果物も含めて保存 |
 | ContextFiles と `.context-generations/` | 現在公開中のリンクと参照先を対応させて保存。古い世代を使う読み手や当時の文脈の調査に必要 |
 | `.mewmew-anchor/` と固定 `MewMew/anchor-projection.json` | 確定履歴と巻戻しを照合する資料。Git の履歴も含めて保全 |
