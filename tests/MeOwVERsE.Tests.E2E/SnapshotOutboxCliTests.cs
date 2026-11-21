@@ -33,6 +33,23 @@ public sealed partial class WorkflowCliTests
         before = after;
     }
 
+    private static void AssertSameSnapshotState(JsonNode automatic, JsonNode manual)
+    {
+        foreach (var snapshot in new[] { automatic, manual })
+        {
+            snapshot.AsObject().Remove("generated_at");
+            // Doctor inspects live context files after the state transaction. Background
+            // regeneration can change freshness errors and generation-remnant warnings
+            // without changing tickets, events or the watermark between exports.
+            var doctor = Assert.IsType<JsonObject>(snapshot["doctor"]);
+            doctor.Remove("checked_at");
+            doctor.Remove("errors");
+            doctor.Remove("warnings");
+        }
+        Assert.True(JsonNode.DeepEquals(automatic, manual),
+            $"Snapshot state differs. Automatic: {automatic}; Manual: {manual}");
+    }
+
     [Fact]
     public void OutboxSettingImmediatelyExportsExistingTicketsMatchingManualSnapshot()
     {
@@ -48,12 +65,7 @@ public sealed partial class WorkflowCliTests
         Ok("operator", "snapshot", "--out", ManualSnapshotPath);
         var automatic = JsonNode.Parse(File.ReadAllText(OutboxPath))!;
         var manual = JsonNode.Parse(File.ReadAllText(ManualSnapshotPath))!;
-        foreach (var snapshot in new[] { automatic, manual })
-        {
-            snapshot.AsObject().Remove("generated_at");
-            snapshot["doctor"]?.AsObject().Remove("checked_at");
-        }
-        Assert.True(JsonNode.DeepEquals(automatic, manual));
+        AssertSameSnapshotState(automatic, manual);
         Assert.Equal(before, EventWatermark());
     }
 
@@ -250,12 +262,7 @@ public sealed partial class WorkflowCliTests
         Ok("operator", "snapshot", "--out", ManualSnapshotPath);
         Assert.False(File.Exists(OutboxPath)); Assert.Equal(before, EventWatermark());
         var manual = JsonNode.Parse(File.ReadAllText(ManualSnapshotPath))!;
-        foreach (var snapshot in new[] { automatic, manual })
-        {
-            snapshot.AsObject().Remove("generated_at");
-            snapshot["doctor"]?.AsObject().Remove("checked_at");
-        }
-        Assert.True(JsonNode.DeepEquals(automatic, manual));
+        AssertSameSnapshotState(automatic, manual);
     }
 
     [Fact]
