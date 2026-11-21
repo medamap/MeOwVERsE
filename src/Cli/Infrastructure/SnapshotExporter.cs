@@ -31,16 +31,6 @@ public sealed partial class SnapshotExporter(string connectionString, string wor
         catch { connection.Dispose(); throw; }
     }
 
-    public static (ProjectInitialization Project, string DatastorePath) SelectedProject(string registryDb)
-    {
-        using var connection = Open(new SqliteConnectionStringBuilder { DataSource = registryDb }.ToString());
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT i.run_json,p.datastore_path FROM project_selection s JOIN project_initializations i ON i.project_id=s.project_id JOIN projects p ON p.project_id=s.project_id";
-        using var reader = command.ExecuteReader();
-        if (!reader.Read()) throw new InvalidOperationException("Select a project with project switch first, or pass --db.");
-        return (JsonSerializer.Deserialize<ProjectInitialization>(reader.GetString(0))!, reader.GetString(1));
-    }
-
     private IReadOnlyList<Diagnostic> Diagnose()
     {
         using var database = new SqliteTicketingDatabase(connectionString, readOnly: true);

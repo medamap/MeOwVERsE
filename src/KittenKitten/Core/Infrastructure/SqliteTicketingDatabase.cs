@@ -379,7 +379,7 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         ALTER TABLE dev_milestones ADD COLUMN progress_note TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_at TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_by TEXT;
-        """];
+        """, "INSERT INTO meta(key,value) VALUES('selection_model','root-identity-v21') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"];
 
 
     internal void RequireNonSystemActor(ActorId actor)

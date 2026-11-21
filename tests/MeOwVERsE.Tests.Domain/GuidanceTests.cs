@@ -179,10 +179,14 @@ public sealed class GuidanceTests
             c2.Open();
             using var check = c2.CreateCommand();
             check.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-            Assert.Equal("20", check.ExecuteScalar());
+            Assert.Equal("21", check.ExecuteScalar());
             check.CommandText = "SELECT COUNT(*) FROM dev_milestones WHERE progress_note IS NULL AND progress_note_at IS NULL AND progress_note_by IS NULL";
             Assert.Equal(1L, check.ExecuteScalar());
             check.CommandText = "SELECT COUNT(*) FROM meta WHERE key='migration:0020'";
+            Assert.Equal(1L, check.ExecuteScalar());
+            check.CommandText = "SELECT value FROM meta WHERE key='selection_model'";
+            Assert.Equal("root-identity-v21", check.ExecuteScalar());
+            check.CommandText = "SELECT COUNT(*) FROM meta WHERE key='migration:0021'";
             Assert.Equal(1L, check.ExecuteScalar());
             using var reopened = new SqliteTicketingDatabase(connection);
             Assert.Null(Assert.Single(new SqliteGuidanceStore(reopened).Milestones()).ProgressNote);

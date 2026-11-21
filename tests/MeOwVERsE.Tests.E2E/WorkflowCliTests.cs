@@ -986,7 +986,7 @@ public sealed partial class WorkflowCliTests : IDisposable
     }
 
     [Fact]
-    public void WindWithInstallationRegistryUsesSelectedProjectDatastore()
+    public void WindWithInstallationRegistryUsesExplicitProjectDatastore()
     {
         var registryPath = Path.Combine(root, "registry.db");
         var registryConnection = new SqliteConnectionStringBuilder { DataSource = registryPath, Pooling = false }.ToString();
@@ -1000,7 +1000,7 @@ public sealed partial class WorkflowCliTests : IDisposable
             store.Select("selected");
         }
         using var output = new StringWriter(); using var error = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "wind", "gout"], output, error));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "selected", "--actor", "operator", "--json", "project", "wind", "gout"], output, error));
         Assert.Equal("", error.ToString());
         Assert.Equal("gout", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
         using var connection = new SqliteConnection(registryConnection); connection.Open();
@@ -1008,7 +1008,7 @@ public sealed partial class WorkflowCliTests : IDisposable
         command.CommandText = "SELECT value FROM meta WHERE key='progress_wind'";
         Assert.Null(command.ExecuteScalar());
         using var languageOutput = new StringWriter(); using var languageError = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "language", "fr"], languageOutput, languageError));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "selected", "--actor", "operator", "--json", "project", "language", "fr"], languageOutput, languageError));
         Assert.Equal("fr", Ok("operator", "project", "language").GetProperty("language").GetString());
         command.CommandText = "SELECT value FROM meta WHERE key='user_language'";
         Assert.Null(command.ExecuteScalar());
