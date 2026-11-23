@@ -632,7 +632,11 @@ public static class Program
     private static T Parse<T>(string name) where T : struct, Enum
     {
         foreach (var value in Enum.GetValues<T>())
-            if (string.Equals(JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString()), name, StringComparison.OrdinalIgnoreCase)) return value;
+        {
+            var expected = JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
+            if (string.Equals(expected, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(expected.Replace("_", "", StringComparison.Ordinal), name.Replace("_", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase)) return value;
+        }
         throw new ArgumentException($"Unknown {typeof(T).Name}: {name}");
     }
 
