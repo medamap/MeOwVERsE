@@ -17,7 +17,10 @@ for line in sys.stdin:
     elif method in ('session/new','session/load'):
         if scenario == 'probe-fail': error(i, -32000, 'not logged in'); continue
         if method == 'session/load' and p.get('sessionId') != sid: error(i,-32602,'session not found'); continue
-        cwd = p.get('cwd', cwd); result(i, {'sessionId':sid,'configOptions':catalog()})
+        cwd = p.get('cwd', cwd)
+        response = {'configOptions':catalog()}
+        if method == 'session/new' or scenario == 'load-mismatch': response['sessionId'] = 'ses_mismatched' if scenario == 'load-mismatch' else sid
+        result(i, response)
     elif method == 'session/set_config_option':
         if p.get('value') not in models: error(i,-32602,'Invalid params: model not found: '+str(p.get('value')))
         else: current=p['value']; result(i, {'configOptions':catalog()})
