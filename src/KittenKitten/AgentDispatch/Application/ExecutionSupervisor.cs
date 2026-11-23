@@ -281,7 +281,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         adapter = actor is null ? null : adapters.Resolve(actor);
         if (actor?.CanAssign != true) return Failure("actor_unavailable", "Actor is not assignable.");
         if (actor.ProbeSnapshot is not { IsAuthenticated: true, Error: null })
-            return Failure("probe_required", "An authenticated probe snapshot is required.");
+            return Failure("probe_required", $"An authenticated probe snapshot is required for actor '{actorId.Value}'.");
         if (adapter is null) return Failure("adapter_missing", "No adapter is registered for this CLI.");
         var status = tickets.Get(ticketId)?.Status;
         if (status != expected && !(expected == TicketStatus.Interrupted && status == TicketStatus.Rejected)) return Failure("invalid_status", $"Ticket must be {expected}.");
