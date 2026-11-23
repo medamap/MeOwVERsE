@@ -1,258 +1,154 @@
-using MeOwVERsE.KittenKitten.Common.Domain;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
-using Cysharp.Diagnostics;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
+using MeOwVERsE.KittenKitten.Common.Domain;
 
 namespace MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 
-/// <summary>OpenCode CLI transport. Session identity comes exclusively from JSONL sessionID fields.</summary>
-public sealed class OpenCodeWorkerAdapter(string executable = "opencode",
-    CliErrorClassifier? classifier = null) : IWorkerAdapter, IAsyncDisposable
+/// <summary>OpenCode ACP transport. Session identity comes from session/new or session/load.</summary>
+public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErrorClassifier? classifier = null) : IWorkerAdapter, IAsyncDisposable
 {
-    private readonly CliErrorClassifier errors = classifier ?? new CliErrorClassifier(
-        Path.Combine(AppContext.BaseDirectory, "Infrastructure", "error-patterns.opencode.json"));
+    private readonly CliErrorClassifier errors = classifier ?? new(Path.Combine(AppContext.BaseDirectory, "Infrastructure", "error-patterns.opencode.json"));
     private readonly ConcurrentDictionary<string, Run> active = new(StringComparer.Ordinal);
-    private readonly HashSet<Run> pending = [];
-    private readonly object lifecycle = new();
-    private bool disposed;
-
-    private sealed class Run(Process process)
+    private readonly HashSet<Run> pending = []; private readonly object lifecycle = new(); private bool disposed;
+    private sealed class Run(Process process, string directory)
     {
-        public Process Process { get; } = process;
-        public volatile bool Interrupted;
-        public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
+        public Process Process { get; } = process; public string Directory { get; } = directory;
+        public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow; public volatile bool Interrupted;
+        public string? SessionId; public int NextId; public readonly SemaphoreSlim Writer = new(1, 1);
+        public readonly List<string> Output = []; public readonly List<string> Error = [];
+        public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
     }
 
-    // OpenCode has no sandbox switch. Sandbox is advisory; isolation belongs to the host.
-    public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) =>
-        StartWithModelAsync(request.Model, "spawn", request.WorkingDirectory,
-            ["run", "--format", "json", "--model", request.Model, "--", request.PromptReference], null, cancellationToken);
+    public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) => Start(request.WorkingDirectory, request.Model, request.PromptReference, null, cancellationToken);
+    public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default) =>
+        string.IsNullOrWhiteSpace(request.RecordedSessionId) ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID."))) : Start(request.WorkingDirectory, request.Model, request.PromptReference, request.RecordedSessionId, cancellationToken);
 
-    public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default)
+    private Task<SpawnResult> Start(string directory, string? model, string prompt, string? recordedId, CancellationToken token)
     {
-        if (!OpenCodeSessionIdCapture.IsValid(request.RecordedSessionId))
-            return Task.FromResult(SpawnResult.Failed(ProtocolError("invalid_session_id", "Invalid recorded session ID.")));
-        return StartWithModelAsync(request.Model, "resume", request.WorkingDirectory,
-            ["run", "--format", "json", "--model", request.Model, "-s", request.RecordedSessionId,
-             "--", request.PromptReference], request.RecordedSessionId, cancellationToken);
+        token.ThrowIfCancellationRequested(); lock (lifecycle)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this); Run run;
+            try { run = Launch(directory); } catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException) { return Task.FromResult(SpawnResult.Failed(ErrorMapper.FromException(ex))); }
+            pending.Add(run); run.Completion = Task.Run(() => Execute(run, model, prompt, recordedId, token));
+            _ = run.Completion.ContinueWith(_ => { lock (lifecycle) pending.Remove(run); }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default); return run.Ready.Task;
+        }
     }
+    private Run Launch(string directory)
+    {
+        var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        // OpenCode has no sandbox switch; host isolation is authoritative.
+        info.ArgumentList.Add("acp"); var process = new Process { StartInfo = info }; try { process.Start(); return new Run(process, directory); } catch { process.Dispose(); throw; }
+    }
+
+    private async Task<WorkerCompletion> Execute(Run run, string? model, string prompt, string? recordedId, CancellationToken token)
+    {
+        using var cancellation = token.Register(() => Kill(run)); var stderr = DrainError(run); AdapterError? error = null; int? exitCode = null; string? registered = null;
+        try
+        {
+            await Initialize(run); var session = await Call(run, recordedId is null ? "session/new" : "session/load", recordedId is null ? new { cwd = run.Directory, mcpServers = Array.Empty<object>() } : (object)new { sessionId = recordedId, cwd = run.Directory, mcpServers = Array.Empty<object>() }, recordedId is null ? "acp_rpc_error" : "session_load_failed");
+            run.SessionId = Text(session, "sessionId"); if (string.IsNullOrWhiteSpace(run.SessionId)) throw new FrameworkErrorException(Failure("invalid_session_id", "Missing ACP session ID."));
+            var catalog = Catalog(session);
+            if (model is { Length: > 0 })
+            {
+                if (!catalog.Models.Contains(model, StringComparer.Ordinal)) throw new FrameworkErrorException(new AdapterError("model_unavailable", ErrorKind.model_unavailable, "Requested model is absent from the ACP catalog."));
+                if (model != catalog.Current)
+                {
+                    var switched = await Call(run, "session/set_config_option", new { sessionId = run.SessionId, configId = "model", value = model }, "model_selection_failed");
+                    if (Catalog(switched).Current != model) throw new FrameworkErrorException(Failure("model_selection_failed", "OpenCode did not apply the requested model."));
+                }
+            }
+            if (!active.TryAdd(run.SessionId, run)) throw new FrameworkErrorException(Failure("session_already_running", "Session already has a running process.")); registered = run.SessionId;
+            run.Ready.TrySetResult(new SpawnResult(run.SessionId, run.StartedAt, null, run.Completion) { InterruptOwnedRun = t => InterruptRun(run, t) });
+            var response = await Call(run, "session/prompt", new { sessionId = run.SessionId, prompt = new[] { new { type = "text", text = prompt } } });
+            OutputLine(run, JsonSerializer.Serialize(new { stopReason = Text(response, "stopReason"), usage = response.TryGetProperty("usage", out var u) ? u : (JsonElement?)null }));
+            var reason = Text(response, "stopReason") ?? "unknown"; if (reason == "end_turn") exitCode = 0; else if (!(reason == "cancelled" && run.Interrupted)) error = Failure("acp_stop_" + reason, "ACP prompt stopped: " + reason);
+        }
+        catch (Exception ex) when (ex is FrameworkErrorException or IOException or JsonException or InvalidOperationException or Win32Exception) { error = run.Interrupted ? null : ErrorMapper.FromException(ex); }
+        finally
+        {
+            await Close(run); await stderr; if (registered is not null) active.TryRemove(new KeyValuePair<string, Run>(registered, run));
+            if (!run.Interrupted && error is null && run.Process.HasExited && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error);
+            run.Process.Dispose(); run.Writer.Dispose(); if (token.IsCancellationRequested) run.Ready.TrySetCanceled(token); else run.Ready.TrySetResult(SpawnResult.Failed(error ?? Failure("missing_session_id", "No confirmed session ID was received.")));
+        }
+        token.ThrowIfCancellationRequested(); return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
+    }
+    private static Task<JsonElement> Initialize(Run run) => Call(run, "initialize", new { protocolVersion = 1, clientInfo = new { name = "meowverse-kittenkitten", version = "1.0" }, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false } });
+    private static async Task Send(Run run, object message) { await run.Writer.WaitAsync(); try { await run.Process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message)); await run.Process.StandardInput.FlushAsync(); } finally { run.Writer.Release(); } }
+    private static async Task<JsonElement> Call(Run run, string method, object parameters, string errorCode = "acp_rpc_error", CancellationToken token = default)
+    {
+        var id = ++run.NextId; await Send(run, new { jsonrpc = "2.0", id, method, @params = parameters });
+        while (await run.Process.StandardOutput.ReadLineAsync(token) is { } line)
+        {
+            if (!TryParse(line, out var message)) { run.Output.Add(line); continue; }
+            if (message.TryGetProperty("method", out var incoming)) { await Handle(run, message, incoming.GetString()); continue; }
+            if (!message.TryGetProperty("id", out var responseId) || responseId.ValueKind != JsonValueKind.Number || responseId.GetInt32() != id) continue;
+            if (message.TryGetProperty("error", out var rpc))
+            {
+                var detail = Text(rpc, "message") ?? rpc.ToString(); if (method == "session/set_config_option" && detail.Contains("model not found", StringComparison.OrdinalIgnoreCase)) throw new FrameworkErrorException(new AdapterError("model_unavailable", ErrorKind.model_unavailable, "Requested model is unavailable.", rpc.ToString()));
+                throw new FrameworkErrorException(Failure(errorCode, "ACP request failed: " + method, rpc.ToString()));
+            }
+            return message.GetProperty("result").Clone();
+        }
+        throw new FrameworkErrorException(Failure("acp_rpc_error", "ACP server exited before responding.", string.Join('\n', run.Error)));
+    }
+    private static async Task Handle(Run run, JsonElement message, string? method)
+    {
+        if (message.TryGetProperty("id", out var id) && method == "session/request_permission")
+        {
+            var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory); OutputLine(run, decision.LogLine);
+            object outcome = decision.OptionId is { } option ? new { outcome = "selected", optionId = option } : new { outcome = "cancelled" }; await Send(run, new { jsonrpc = "2.0", id = id.Clone(), result = new { outcome } });
+        }
+        else if (method == "session/update")
+        {
+            var update = message.GetProperty("params").GetProperty("update"); if (Text(update, "sessionUpdate") == "agent_message_chunk" && update.TryGetProperty("content", out var content) && Text(content, "type") == "text") OutputLine(run, Text(content, "text") ?? "");
+            else if (Text(update, "sessionUpdate") is "tool_call" or "tool_call_update") OutputLine(run, "[tool] " + (Text(update, "title") ?? ""));
+        }
+        else if (message.TryGetProperty("id", out var unknownId)) await Send(run, new { jsonrpc = "2.0", id = unknownId.Clone(), error = new { code = -32601, message = "Method not found" } });
+    }
+    private static void OutputLine(Run run, string line) => run.Output.Add(line);
+    private static bool TryParse(string line, out JsonElement element) { try { using var d = JsonDocument.Parse(line); element = d.RootElement.Clone(); return true; } catch (JsonException) { element = default; return false; } }
+    private static string? Text(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    private static (string[] Models, string Current) Catalog(JsonElement session)
+    {
+        if (!session.TryGetProperty("configOptions", out var options) || options.ValueKind != JsonValueKind.Array) throw new FrameworkErrorException(Failure("invalid_model_catalog", "Missing or invalid ACP model catalog."));
+        foreach (var option in options.EnumerateArray()) if (Text(option, "id") == "model")
+        {
+            if (Text(option, "currentValue") is not { Length: > 0 } current || !option.TryGetProperty("options", out var values) || values.ValueKind != JsonValueKind.Array) break;
+            var models = new List<string>(); foreach (var value in values.EnumerateArray()) if (Text(value, "value") is { Length: > 0 } id) models.Add(id); else throw new FrameworkErrorException(Failure("invalid_model_catalog", "Invalid ACP model catalog entry.")); return (models.ToArray(), current);
+        }
+        throw new FrameworkErrorException(Failure("invalid_model_catalog", "Missing or invalid ACP model configOption."));
+    }
+    private static AdapterError Failure(string code, string message, object? details = null) => new(code, ErrorKind.unknown, message, details);
+    private static async Task DrainError(Run run) { while (await run.Process.StandardError.ReadLineAsync() is { } line) run.Error.Add(line); }
+    private static async Task Close(Run run)
+    {
+        try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1)); if (!run.Process.HasExited && run.SessionId is not null) await Call(run, "session/close", new { sessionId = run.SessionId }, token: timeout.Token); run.Process.StandardInput.Close(); await run.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1)); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException or FrameworkErrorException or JsonException) { } finally { Kill(run); try { await run.Process.WaitForExitAsync(); } catch (InvalidOperationException) { } }
+    }
+    public async Task<InterruptResult> InterruptAsync(string sessionRef, CancellationToken cancellationToken = default) => active.TryGetValue(sessionRef, out var run) ? await InterruptRun(run, cancellationToken) : new(false, Failure("session_not_running", "No running process for this session."));
+    private static async Task<InterruptResult> InterruptRun(Run run, CancellationToken token) { if (run.Completion.IsCompleted) return new(true, null); run.Interrupted = true; try { await Send(run, new { jsonrpc = "2.0", method = "session/cancel", @params = new { sessionId = run.SessionId } }); } catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException) { } Kill(run); await run.Completion.WaitAsync(token); return new(true, null); }
+    private static void Kill(Run run) { try { if (!run.Process.HasExited) run.Process.Kill(true); } catch (InvalidOperationException) { } }
 
     public async Task<ProbeResult> ProbeAsync(CancellationToken cancellationToken = default)
     {
-        var version = await Command(["--version"]);
-        var auth = await Command(["providers", "list"]);
-        var models = await Command(["models"]);
-        var summary = string.Join('\n', new[] { version, auth, models }.SelectMany(c => c.StandardOutput.Concat(c.StandardError)));
-        var versionText = version.StandardOutput.Select(Clean).FirstOrDefault(line =>
-            System.Text.RegularExpressions.Regex.IsMatch(line, @"^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$"));
-        // Registration is observable without inference calls; it does not validate provider keys.
-        var authenticated = auth.ExitCode == 0 && auth.StandardOutput.Concat(auth.StandardError)
-            .Select(Clean).Any(line => System.Text.RegularExpressions.Regex.IsMatch(line, @"^●\s+.+\s+(oauth|api)$"));
-        var slugs = ModelSlugs(models);
-        var error = version.Error ?? auth.Error ?? models.Error ?? (!authenticated
-            ? new AdapterError("auth_required", ErrorKind.auth, "No registered provider credentials.", CliErrorClassifier.EvidenceTail(auth.StandardOutput, auth.StandardError))
-            : versionText is null || slugs.Length == 0 ? ProtocolError("invalid_probe", "Missing OpenCode version or model catalog.") : null);
-        return new ProbeResult(CliKind.OpenCode, versionText ?? "", authenticated ? "valid" : "unknown",
-            slugs, DateTimeOffset.UtcNow, summary) { Error = error };
-
-        async Task<WorkerCompletion> Command(string[] arguments)
+        var directory = Path.Combine(Path.GetTempPath(), "opencode-probe-" + Guid.NewGuid()); Directory.CreateDirectory(directory); string version = ""; string[] models = []; AdapterError? error = null; var summary = new List<string>(); Run? run = null;
+        try
         {
-            var (run, _, _, _) = Launch("probe", Environment.CurrentDirectory, arguments, null, cancellationToken);
-            return await run.Completion;
-        }
-    }
-
-    private static string Clean(string line) => System.Text.RegularExpressions.Regex.Replace(line,
-        @"\x1B\[[0-?]*[ -/]*[@-~]", "").Trim();
-
-    private static string[] ModelSlugs(WorkerCompletion models) => models.StandardOutput.Select(Clean).Where(line =>
-        System.Text.RegularExpressions.Regex.IsMatch(line, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./:-]+$")).Distinct(StringComparer.Ordinal).ToArray();
-
-    private async Task<SpawnResult> StartWithModelAsync(string model, string operation, string directory,
-        string[] arguments, string? expectedId, CancellationToken cancellationToken)
-    {
-        // 1.19.5 may report an unknown model only as UnknownError, after creating a session.
-        // Check the runtime catalog before inference, with no fallback or provider calls.
-        var (catalog, _, _, _) = Launch("probe", directory, ["models"], null, cancellationToken);
-        var completion = await catalog.Completion;
-        if (completion.Error is { } error) return SpawnResult.Failed(error);
-        if (completion.Interrupted) return SpawnResult.Failed(ProtocolError("probe_interrupted", "Model lookup was interrupted."));
-        var models = ModelSlugs(completion);
-        if (models.Length == 0) return SpawnResult.Failed(ProtocolError("invalid_probe", "Missing OpenCode model catalog."));
-        if (!models.Contains(model, StringComparer.Ordinal))
-            return SpawnResult.Failed(new AdapterError("model_unavailable", ErrorKind.model_unavailable,
-                "Requested model is absent from the runtime catalog.", CliErrorClassifier.EvidenceTail(completion.StandardOutput, completion.StandardError)));
-        return await StartAsync(operation, directory, arguments, expectedId, cancellationToken);
-    }
-
-    private async Task<SpawnResult> StartAsync(string operation, string directory,
-        string[] arguments, string? expectedId, CancellationToken cancellationToken)
-    {
-        var (run, _, _, captured) = Launch(operation, directory, arguments, expectedId, cancellationToken);
-        var id = await captured.Task;
-        if (id is not null)
-            return new SpawnResult(id, run.StartedAt, null, run.Completion)
-            { InterruptOwnedRun = token => InterruptRun(run, token) };
-        var completion = await run.Completion;
-        return SpawnResult.Failed(completion.Error ?? ProtocolError("missing_session_id", "No confirmed session ID was received."));
-    }
-
-    private (Run Run, List<string> Output, OpenCodeSessionIdCapture Capture, TaskCompletionSource<string?> Captured)
-        Launch(string operation, string directory, string[] arguments,
-            string? expectedId, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        lock (lifecycle)
-        {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            var output = new List<string>();
-            var stderr = new List<string>();
-            var capture = new OpenCodeSessionIdCapture();
-            var captured = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Run run;
-            try
+            run = Launch(directory); var stderr = DrainError(run); try
             {
-                var info = new ProcessStartInfo(executable)
-                {
-                    WorkingDirectory = directory, UseShellExecute = false,
-                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-                };
-                foreach (var arg in arguments)
-                    info.ArgumentList.Add(arg);
-                var (process, stdoutStream, stderrStream) = ProcessX.GetDualAsyncEnumerable(info);
-                run = new Run(process);
-                process.StandardInput.Close();
-                run.Completion = ConsumeAsync();
-
-                async Task<WorkerCompletion> ConsumeAsync()
-                {
-                    using var cancellation = cancellationToken.Register(() => Kill(run));
-                    var stdoutEnumerator = stdoutStream.GetAsyncEnumerator();
-                    AdapterError? protocolError = null;
-                    var eventFailure = false;
-                    string? registered = null;
-                    try
-                    {
-                        async Task ReadOutput()
-                        {
-                            while (await stdoutEnumerator.MoveNextAsync())
-                            {
-                                var line = stdoutEnumerator.Current;
-                                output.Add(line);
-                                if (operation == "probe") continue;
-                                using (var document = ParseEvent(line))
-                                {
-                                    if (document?.RootElement is { ValueKind: JsonValueKind.Object } root &&
-                                        root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "error")
-                                        eventFailure = true;
-                                }
-                                capture.Observe(line);
-                                if (capture.Invalid || (capture.SessionId is not null && expectedId is not null && capture.SessionId != expectedId))
-                                {
-                                    protocolError = ProtocolError("invalid_session_event", "Invalid or different session ID received.");
-                                    Kill(run);
-                                }
-                                else if (capture.SessionId is { } id && registered is null)
-                                {
-                                    if (!active.TryAdd(id, run))
-                                    {
-                                        protocolError = ProtocolError("session_already_running", "Session already has a running process.");
-                                        Kill(run);
-                                        continue;
-                                    }
-                                    registered = id;
-                                    captured.TrySetResult(id);
-                                }
-                            }
-                        }
-                        async Task ReadError()
-                        {
-                            await foreach (var line in stderrStream) stderr.Add(line);
-                        }
-                        try { await Task.WhenAll(ReadOutput(), ReadError()); }
-                        catch (ProcessErrorException) { /* Classify exit status and both fully drained streams below. */ }
-                        await process.WaitForExitAsync();
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var error = run.Interrupted ? null : protocolError is not null
-                            ? protocolError with { Details = CliErrorClassifier.EvidenceTail(output, stderr) }
-                            : errors.Classify(process.ExitCode, output, stderr, eventFailure || (operation != "probe" && registered is null));
-                        return new WorkerCompletion(process.ExitCode, run.Interrupted, error,
-                            output.AsReadOnly(), stderr.AsReadOnly());
-                    }
-                    finally
-                    {
-                        if (registered is not null) active.TryRemove(new KeyValuePair<string, Run>(registered, run));
-                        // ProcessX owns the raw process through its stdout enumerator.
-                        // Keep it alive until exit status and both streams have been collected.
-                        await stdoutEnumerator.DisposeAsync();
-                        process.Dispose();
-                        if (cancellationToken.IsCancellationRequested) captured.TrySetCanceled(cancellationToken);
-                        else captured.TrySetResult(null);
-                    }
-                }
+                var init = await Initialize(run); if (init.TryGetProperty("agentInfo", out var agent) && agent.ValueKind == JsonValueKind.Object) version = Text(agent, "version") ?? "";
+                var result = await Call(run, "session/new", new { cwd = directory, mcpServers = Array.Empty<object>() }); (models, _) = Catalog(result); summary.Add(result.ToString());
             }
-            catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                // Failure to launch is an operational failure, not an uncaught spawn exception.
-                run = new Run(new Process());
-                run.Process.Dispose();
-                var failure = ErrorMapper.FromException(ex);
-                run.Completion = Task.FromResult(new WorkerCompletion(null, false, failure, [], [failure.Message]));
-                captured.TrySetResult(null);
-            }
-            pending.Add(run);
-            _ = run.Completion.ContinueWith(task => { lock (lifecycle) pending.Remove(run); },
-                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            return (run, output, capture, captured);
+            catch (Exception ex) when (ex is FrameworkErrorException or IOException or JsonException or InvalidOperationException) { error = ErrorMapper.FromException(ex); }
+            await Close(run); await stderr; if (error is null && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error);
         }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException) { error = ErrorMapper.FromException(ex); }
+        finally { if (run is not null) run.Process.Dispose(); Directory.Delete(directory, true); }
+        return new ProbeResult(CliKind.OpenCode, version, error is null ? "valid" : "unknown", models, DateTimeOffset.UtcNow, string.Join('\n', summary.Concat(run?.Error ?? []))) { Error = error };
     }
-
-    public async Task<InterruptResult> InterruptAsync(string sessionRef, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!active.TryGetValue(sessionRef, out var run))
-            return new(false, ProtocolError("session_not_running", "No running process for this session."));
-        return await InterruptRun(run, cancellationToken);
-    }
-
-    private static async Task<InterruptResult> InterruptRun(Run run, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (run.Completion.IsCompleted) return new(true, null);
-        run.Interrupted = true;
-        Kill(run);
-        await run.Completion.WaitAsync(cancellationToken);
-        return new(true, null);
-    }
-
-    private static JsonDocument? ParseEvent(string line)
-    {
-        try { return JsonDocument.Parse(line); }
-        catch (JsonException) { return null; }
-    }
-
-    private static void Kill(Run run)
-    {
-        try { run.Process.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { /* Already exited/disposed. */ }
-    }
-
-    private static AdapterError ProtocolError(string code, string message) => new(code, ErrorKind.unknown, message);
-
-    public async ValueTask DisposeAsync()
-    {
-        Task[] tasks;
-        lock (lifecycle)
-        {
-            disposed = true;
-            foreach (var run in pending) { run.Interrupted = true; Kill(run); }
-            tasks = pending.Select(run => run.Completion).ToArray();
-        }
-        try { await Task.WhenAll(tasks); }
-        catch (OperationCanceledException) { }
-    }
+    public async ValueTask DisposeAsync() { Task[] tasks; lock (lifecycle) { disposed = true; foreach (var run in pending) { run.Interrupted = true; Kill(run); } tasks = pending.Select(r => r.Completion).ToArray(); } try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { } }
 }
