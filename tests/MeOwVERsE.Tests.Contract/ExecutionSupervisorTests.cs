@@ -21,6 +21,23 @@ public sealed class ExecutionSupervisorTests
     private static readonly ActorId Worker = new("fake-worker");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
+    [Theory]
+    [InlineData(CliKind.Antigravity, "adapter.confirmed_session_event+unmetered")]
+    [InlineData(CliKind.Codex, "adapter.confirmed_session_event")]
+    public async Task CaptureProvenanceMarksOnlyAntigravityUnmetered(CliKind cliKind, string capture)
+    {
+        await using var env = await Environment.Create(cliKind: cliKind);
+        var id = env.Ready();
+        var result = await env.Start(id);
+        Assert.True(result.Succeeded);
+        await result.Completion!.WaitAsync(Timeout);
+        var session = Assert.Single(env.Sessions.GetByTicket(id));
+        Assert.Equal(cliKind, session.CliKind);
+        using var provenance = JsonDocument.Parse(session.CaptureProvenance);
+        Assert.Equal(capture, provenance.RootElement.GetProperty("Capture").GetString());
+        if (cliKind == CliKind.Codex) Assert.DoesNotContain("unmetered", session.CaptureProvenance);
+    }
+
     [Fact]
     public async Task SystemActorCannotSpawnAndAdmissionDoesNotWrite()
     {
@@ -670,7 +687,7 @@ public sealed class ExecutionSupervisorTests
     {
         await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
         var business = env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events");
         using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
         Assert.Equal(business, env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events"));
@@ -737,7 +754,7 @@ public sealed class ExecutionSupervisorTests
     public async Task Migration19FailureRollsBackDdlAndMetadata()
     {
         await using var env = await Environment.Create(); env.Ready();
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
         var before = env.Dump();
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
         Assert.Equal(before, env.Dump());
@@ -745,7 +762,7 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(0L, cmd.ExecuteScalar());
         env.Execute("DROP TABLE execution_intent_events");
         using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
-        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("21", cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("22", cmd.ExecuteScalar());
     }
 
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter
@@ -781,7 +798,7 @@ public sealed class ExecutionSupervisorTests
         public ITicketEventStore Events => provider.GetRequiredService<ITicketEventStore>();
         public string DatabaseConnectionString => ConnectionString;
         private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString();
-        public static async Task<Environment> Create(string scenario = "success")
+        public static async Task<Environment> Create(string scenario = "success", CliKind cliKind = CliKind.Fake)
         {
             var env = new Environment();
             System.IO.Directory.CreateDirectory(env.Directory);
@@ -797,14 +814,15 @@ public sealed class ExecutionSupervisorTests
             services.AddSingleton<IWorkerAdapterResolver>(p =>
             {
                 env.Adapter = new(p.GetRequiredService<FakeWorkerAdapter>());
-                return new WorkerAdapterResolver(new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = env.Adapter });
+                return new WorkerAdapterResolver(new Dictionary<CliKind, IWorkerAdapter> { [cliKind] = env.Adapter });
             });
             env.provider = services.BuildServiceProvider();
             env.Registry.RegisterActor(new(Worker, "Fake", ActorKind.Cli, DateTimeOffset.UtcNow,
-                CliKind.Fake, "fake-cli.sh", "probe"));
+                cliKind, "fake-cli.sh", "probe"));
             // Admission scenarios can fail their probe too; obtain a genuine success probe separately.
             await using var probeAdapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh")));
-            env.Registry.UpdateProbe(Worker, await probeAdapter.ProbeAsync());
+            var probe = await probeAdapter.ProbeAsync();
+            env.Registry.UpdateProbe(Worker, new ProbeResult(cliKind, probe.Version, probe.AuthStatus, probe.Models, probe.ProbedAt, probe.RawSummary));
             env.Registry.SetState(Worker, ActorState.Active);
             _ = env.Supervisor;
             return env;

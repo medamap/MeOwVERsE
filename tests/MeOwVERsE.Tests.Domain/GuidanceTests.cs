@@ -179,7 +179,7 @@ public sealed class GuidanceTests
             c2.Open();
             using var check = c2.CreateCommand();
             check.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-            Assert.Equal("21", check.ExecuteScalar());
+            Assert.Equal("22", check.ExecuteScalar());
             check.CommandText = "SELECT COUNT(*) FROM dev_milestones WHERE progress_note IS NULL AND progress_note_at IS NULL AND progress_note_by IS NULL";
             Assert.Equal(1L, check.ExecuteScalar());
             check.CommandText = "SELECT COUNT(*) FROM meta WHERE key='migration:0020'";

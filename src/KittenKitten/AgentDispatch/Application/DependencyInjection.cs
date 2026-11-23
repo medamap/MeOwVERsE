@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
         services.TryAddSingleton<CodexWorkerAdapter>();
+        services.TryAddSingleton<AgyAcpWorkerAdapter>();
         services.TryAddSingleton<OpenCodeWorkerAdapter>();
         services.TryAddSingleton<OpenAiCompatibleWorkerAdapter>();
         services.TryAddSingleton<IApiErrorClassifier, ApiErrorClassifier>();
@@ -37,6 +38,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IWorkerAdapterResolver>(p => new WorkerAdapterResolver(
             new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>(),
                 [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>(),
+                [CliKind.Antigravity] = p.GetRequiredService<AgyAcpWorkerAdapter>(),
                 [CliKind.OpenCode] = p.GetRequiredService<OpenCodeWorkerAdapter>(),
                 [CliKind.OpenAiCompatible] = p.GetRequiredService<OpenAiCompatibleWorkerAdapter>() },
             p.GetRequiredService<IApiConversationStore>(), dataDirectory, p.GetRequiredService<IApiErrorClassifier>()));

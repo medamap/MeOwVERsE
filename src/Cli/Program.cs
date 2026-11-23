@@ -270,6 +270,7 @@ public static class Program
                 {
                     CliKind.Fake => Path.GetFullPath(fakeScript),
                     CliKind.Codex => "codex",
+                    CliKind.Antigravity => "agy",
                     CliKind.OpenCode => "opencode",
                     _ => cli
                 };
