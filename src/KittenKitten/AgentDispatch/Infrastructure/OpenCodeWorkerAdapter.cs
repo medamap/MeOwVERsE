@@ -50,7 +50,16 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         try
         {
             await Initialize(run); var session = await Call(run, recordedId is null ? "session/new" : "session/load", recordedId is null ? new { cwd = run.Directory, mcpServers = Array.Empty<object>() } : (object)new { sessionId = recordedId, cwd = run.Directory, mcpServers = Array.Empty<object>() }, recordedId is null ? "acp_rpc_error" : "session_load_failed");
-            run.SessionId = Text(session, "sessionId"); if (string.IsNullOrWhiteSpace(run.SessionId)) throw new FrameworkErrorException(Failure("invalid_session_id", "Missing ACP session ID."));
+            if (recordedId is null)
+            {
+                run.SessionId = Text(session, "sessionId");
+                if (string.IsNullOrWhiteSpace(run.SessionId)) throw new FrameworkErrorException(Failure("invalid_session_id", "Missing ACP session ID."));
+            }
+            else
+            {
+                if (session.TryGetProperty("sessionId", out var responseId) && (responseId.ValueKind != JsonValueKind.String || !string.Equals(responseId.GetString(), recordedId, StringComparison.Ordinal))) throw new FrameworkErrorException(Failure("invalid_session_id", "ACP session ID does not match the recorded session ID."));
+                run.SessionId = recordedId;
+            }
             var catalog = Catalog(session);
             if (model is { Length: > 0 })
             {
