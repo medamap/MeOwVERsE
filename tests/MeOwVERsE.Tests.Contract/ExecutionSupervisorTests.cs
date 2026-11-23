@@ -187,7 +187,13 @@ public sealed class ExecutionSupervisorTests
                 cliKind: CliKind.Fake, state: ActorState.Active));
         }
         var before = env.Dump();
-        Assert.False((await env.Supervisor.StartExecution(id, actor, env.Request(id))).Succeeded);
+        var result = await env.Supervisor.StartExecution(id, actor, env.Request(id));
+        Assert.False(result.Succeeded);
+        if (mode == "unprobed")
+        {
+            Assert.Equal("probe_required", result.Error!.Code);
+            Assert.Contains(actor.Value, result.Error.Message);
+        }
         Assert.Equal(before, env.Dump());
         Assert.Equal(0, env.Adapter.SpawnCalls);
     }
