@@ -396,6 +396,23 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         DROP TABLE actors;
         ALTER TABLE actors_v22 RENAME TO actors;
         CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        CREATE TABLE actors_v23 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual','system')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible','antigravity','opencode')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v23 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v23 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
         """];
 
 
@@ -409,7 +426,7 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     internal static string Name<T>(T value) where T : struct, Enum =>
-        System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
+        value is MeOwVERsE.KittenKitten.Common.Domain.CliKind.OpenCode ? "opencode" : System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
     internal static T EnumValue<T>(string value) where T : struct, Enum => Enum.Parse<T>(value.Replace("_", ""), true);
     internal static string? Optional(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 

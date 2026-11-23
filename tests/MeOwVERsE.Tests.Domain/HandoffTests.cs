@@ -135,7 +135,7 @@ public sealed class HandoffTests : IDisposable
         Assert.Contains("未確認の手動操作の有無: あり", File.ReadAllText(Path.Combine(root, "ContextFiles", "30_open_items.md")));
         using var c = new SqliteConnection(Connection); c.Open();
         using var command = c.CreateCommand(); command.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-        Assert.Equal("22", command.ExecuteScalar());
+        Assert.Equal("23", command.ExecuteScalar());
     }
 
     [Fact]

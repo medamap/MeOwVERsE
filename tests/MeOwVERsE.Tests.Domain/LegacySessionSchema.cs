@@ -7,7 +7,7 @@ internal static class LegacySessionSchema
         ALTER TABLE dev_milestones DROP COLUMN progress_note;
         ALTER TABLE dev_milestones DROP COLUMN progress_note_at;
         ALTER TABLE dev_milestones DROP COLUMN progress_note_by;
-        DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','selection_model');
+        DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model');
         """;
     internal const string RestoreV16 = RestoreV19 + """
         DELETE FROM actors WHERE actor_id='system:zipdekure';
