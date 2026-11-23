@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Scripted ACP peer; each request/reply is captured for contract assertions."""
+import json
+import os
+import sys
+import time
+
+scenario = os.environ.get('KKT_AGY_SCENARIO', 'success')
+log_path = os.environ['KKT_AGY_LOG']
+if '--version' in sys.argv:
+    print('agy 1.5.12-fake')
+    sys.exit(0)
+
+
+def log(value):
+    with open(log_path, 'a') as f:
+        f.write(json.dumps(value) + '\n')
+
+
+def send(value):
+    print(json.dumps(dict(jsonrpc='2.0', **value)), flush=True)
+
+
+def update(value):
+    send(dict(method='session/update', params=dict(sessionId='opaque-session', update=value)))
+
+
+def reply(req, result):
+    send(dict(id=req['id'], result=result))
+
+
+def error(req, message):
+    send(dict(id=req['id'], error=dict(code=-32000, message=message)))
+
+
+log(dict(args=sys.argv[1:], cwd=os.getcwd()))
+for line in sys.stdin:
+    req = json.loads(line)
+    log(req)
+    method = req.get('method')
+    if method == 'initialize':
+        if scenario == 'pending':
+            time.sleep(60)
+        reply(req, dict(protocolVersion=1))
+    elif method in ('session/new', 'session/load'):
+        if scenario == 'auth':
+            error(req, 'Authentication required: please sign in')
+        elif scenario == 'load-error' and method == 'session/load':
+            error(req, 'Session not found')
+        else:
+            if method == 'session/load':
+                update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='replay\n')))
+            catalog = dict(currentModelId='model-a', availableModels=[dict(modelId=m, name=m) for m in ('model-a', 'model-b')])
+            result = dict(sessionId='' if scenario == 'no-id' else 'opaque-session', models=catalog)
+            if scenario == 'top-level-models':
+                result.pop('models')
+                result.update(catalog)
+            elif scenario == 'missing-current-model':
+                catalog.pop('currentModelId')
+            elif scenario == 'missing-available-models':
+                catalog.pop('availableModels')
+            elif scenario == 'invalid-model-id':
+                catalog['availableModels'][0]['modelId'] = ''
+            reply(req, result)
+    elif method == 'session/set_model':
+        if scenario == 'model-error':
+            error(req, 'Model selection unsupported')
+        else:
+            reply(req, {})
+    elif method == 'session/prompt':
+        if scenario == 'interruptible':
+            # Keep reading so cancellation notifications are captured.
+            continue
+        if scenario == 'gated':
+            while not os.path.exists(log_path + '.release'):
+                time.sleep(0.01)
+        if scenario == 'permissions':
+            for i, path in enumerate((os.path.join(os.getcwd(), 'inside.txt'), '/outside-secret/file')):
+                send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
+                    toolCall=dict(title='write-' + str(i), rawInput=dict(path=path)),
+                    options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
+                log(dict(permissionReply=json.loads(next(sys.stdin))))
+            send(dict(id='unsupported', method='terminal/create', params={}))
+            log(dict(unsupportedReply=json.loads(next(sys.stdin))))
+        update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='hello ')))
+        update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='world\nlast')))
+        update(dict(sessionUpdate='tool_call', title='write'))
+        update(dict(sessionUpdate='tool_call_update', title='done'))
+        print('server stderr', file=sys.stderr, flush=True)
+        if scenario == 'prompt-error':
+            error(req, 'Prompt failed')
+        else:
+            reason = scenario[5:] if scenario.startswith('stop-') else 'end_turn'
+            reply(req, dict(stopReason=reason))
+    elif method == 'session/close':
+        reply(req, {})
+        break
+    elif method == 'session/cancel':
+        break

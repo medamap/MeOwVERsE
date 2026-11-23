@@ -379,7 +379,24 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         ALTER TABLE dev_milestones ADD COLUMN progress_note TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_at TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_by TEXT;
-        """, "INSERT INTO meta(key,value) VALUES('selection_model','root-identity-v21') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"];
+        """, "INSERT INTO meta(key,value) VALUES('selection_model','root-identity-v21') ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+        """
+        CREATE TABLE actors_v22 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual','system')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible','antigravity')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v22 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v22 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """];
 
 
     internal void RequireNonSystemActor(ActorId actor)

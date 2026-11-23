@@ -315,7 +315,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         if (observer is not null) await observer.Observe("id_observed", intent);
         var session = new ExecutionSession(intent.ProposedAttemptId, spawned.SessionId, ticketId, actorId, cli,
             request.Model, spawned.StartedAt.Value,
-            JsonSerializer.Serialize(new Provenance(operation, "adapter.confirmed_session_event", request)),
+            JsonSerializer.Serialize(new Provenance(operation, cli == CliKind.Antigravity ? "adapter.confirmed_session_event+unmetered" : "adapter.confirmed_session_event", request)),
             ExternalSessionPk: bodyId, Operation: operation);
         try
         {

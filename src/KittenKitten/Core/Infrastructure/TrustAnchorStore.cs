@@ -115,7 +115,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             var g = JsonSerializer.Deserialize<Generation>(line, Json) ?? throw new InvalidDataException("Empty anchor line.");
             if (g.Domain != "trust-anchor-generation-v1" || g.ProjectId != config.ProjectId || g.Epoch != config.Epoch || g.Format != 1 ||
                 g.Seq != result.Count + 1L || g.PrevAnchorDigest != (result.LastOrDefault()?.AnchorDigest ?? "") ||
-                g.SchemaVersion is not (18 or 19 or 20 or 21) || !ValidTables(g.Tables) ||
+                g.SchemaVersion is not (18 or 19 or 20 or 21 or 22) || !ValidTables(g.Tables) ||
                 !DateTimeOffset.TryParseExact(g.CreatedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) || Digest(g) != g.AnchorDigest)
                 throw new InvalidDataException($"Invalid anchor chain at seq={g.Seq}.");
             result.Add(g);
@@ -175,7 +175,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()); c.Open();
             snapshotReady?.Invoke();
             using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-            if (cmd.ExecuteScalar() is not string version || version is not ("18" or "19" or "20" or "21")) throw new InvalidDataException("Unsupported anchor schema version.");
+            if (cmd.ExecuteScalar() is not string version || version is not ("18" or "19" or "20" or "21" or "22")) throw new InvalidDataException("Unsupported anchor schema version.");
             var rows = Definitions.ToDictionary(d => d.Name, d => ReadRows(c, d), StringComparer.Ordinal);
             var proofs = Definitions.Select(d => Proof(d, rows[d.Name])).ToList();
             cmd.CommandText = "SELECT CAST(ticket_id AS BLOB) FROM tickets ORDER BY ticket_id COLLATE BINARY";
