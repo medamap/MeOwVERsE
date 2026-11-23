@@ -22,20 +22,21 @@ public sealed class ExecutionSupervisorTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
     [Theory]
-    [InlineData(CliKind.Antigravity, "adapter.confirmed_session_event+unmetered")]
-    [InlineData(CliKind.Codex, "adapter.confirmed_session_event")]
-    public async Task CaptureProvenanceMarksOnlyAntigravityUnmetered(CliKind cliKind, string capture)
+    [InlineData(CliKind.OpenCode, "opencode/anything", "adapter.confirmed_session_event+unmetered")]
+    [InlineData(CliKind.OpenCode, "anthropic/anything", "adapter.confirmed_session_event")]
+    [InlineData(CliKind.Antigravity, "any-provider/model", "adapter.confirmed_session_event+unmetered")]
+    [InlineData(CliKind.Codex, "any-provider/model", "adapter.confirmed_session_event")]
+    public async Task CaptureProvenanceMarksOnlyUnmeteredSessions(CliKind cliKind, string model, string capture)
     {
         await using var env = await Environment.Create(cliKind: cliKind);
         var id = env.Ready();
-        var result = await env.Start(id);
+        var result = await env.Start(id, model);
         Assert.True(result.Succeeded);
         await result.Completion!.WaitAsync(Timeout);
         var session = Assert.Single(env.Sessions.GetByTicket(id));
         Assert.Equal(cliKind, session.CliKind);
         using var provenance = JsonDocument.Parse(session.CaptureProvenance);
         Assert.Equal(capture, provenance.RootElement.GetProperty("Capture").GetString());
-        if (cliKind == CliKind.Codex) Assert.DoesNotContain("unmetered", session.CaptureProvenance);
     }
 
     [Fact]
@@ -834,8 +835,8 @@ public sealed class ExecutionSupervisorTests
             return id;
         }
         public Ticket Ticket(TicketId id) => provider.GetRequiredService<ITicketRepository>().Get(id)!;
-        public SpawnRequest Request(TicketId id) => new(id.Value, "instruction.md", Directory, "workspace-write", "fake-model", "prompt.md");
-        public Task<ExecutionResult> Start(TicketId id) => Supervisor.StartExecution(id, Worker, Request(id)).WaitAsync(Timeout);
+        public SpawnRequest Request(TicketId id, string model = "fake-model") => new(id.Value, "instruction.md", Directory, "workspace-write", model, "prompt.md");
+        public Task<ExecutionResult> Start(TicketId id, string model = "fake-model") => Supervisor.StartExecution(id, Worker, Request(id, model)).WaitAsync(Timeout);
         public SqliteConnection Open()
         { var connection = new SqliteConnection(ConnectionString); connection.Open(); return connection; }
         public void Execute(string sql)

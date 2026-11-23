@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Mcp/MeOwVERsE.Mcp.csproj" />
     <None Include="../../tools/fake-cli/codex-cli.py" Link="fake-cli/codex-cli.py" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/fake-cli/opencode-cli.py" Link="fake-cli/opencode-cli.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../distribution/skill-pack-v1/host/MeOwVERsE.SkillPack.csproj" />
     <ProjectReference Include="../../src/Host/MeOwVERsE.Host.csproj" />
     <ProjectReference Include="../../src/Cli/MeOwVERsE.Cli.csproj" />

@@ -63,7 +63,7 @@ if [ "$operation" = probe ]; then
     printf '{"type":"probe.completed","result":{"cliKind":"fake","version":"1.0.0","authStatus":"valid","models":["fake-model","fake-model-secondary"],"probedAt":"%s","rawSummary":"deterministic fake CLI"}}\n' "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')"
     exit 0
 fi
-case "$model" in fake-model|fake-model-secondary) ;; *) fail 'model unavailable' ;; esac
+case "$model" in fake-model|fake-model-secondary|opencode/*|anthropic/*|any-provider/*) ;; *) fail 'model unavailable' ;; esac
 # A known fixture session, not a latest-session alias or a persistent session store.
 known_id=11111111-2222-4333-8444-555555555555
 case "$operation" in
