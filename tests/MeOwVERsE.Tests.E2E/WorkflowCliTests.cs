@@ -792,6 +792,51 @@ public sealed partial class WorkflowCliTests : IDisposable
     }
 
     [Fact]
+    public void OpenCodeActorSpawnPersistsAcpIdentityUnmeteredProvenanceAndUsage()
+    {
+        var bin = Path.Combine(root, "opencode-bin");
+        Directory.CreateDirectory(bin);
+        var executable = Path.Combine(bin, "opencode");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "opencode-cli.py");
+        File.WriteAllText(executable, $"#!/bin/sh\nexport KKT_OPENCODE_EXTRA_MODELS='opencode/model'\nexec python3 '{fixture}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var previousPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", bin + Path.PathSeparator + previousPath);
+            var registered = Ok("boss", "actor", "register", "opencode-worker", "--kind", "cli", "--cli", "opencode");
+            Assert.Equal("disabled", registered.GetProperty("state").GetString());
+            var probe = Ok("boss", "actor", "probe", "opencode-worker");
+            Assert.True(probe.GetProperty("is_authenticated").GetBoolean());
+            Assert.Contains("opencode/model", probe.GetProperty("snapshot").GetProperty("models").EnumerateArray().Select(m => m.GetString()));
+
+            var id = Ok("operator", "register", "--title", "OpenCode dispatch", "--instruction", "instruction.md",
+                "--assignee", "opencode-worker").GetProperty("id").GetString()!;
+            Ok("operator", "ready", id);
+            var spawned = Ok("opencode-worker", "spawn", id, "--model", "opencode/model", "--prompt", "verbatim ACP prompt");
+            Assert.Equal("ses_12345678901234567890123456", spawned.GetProperty("external_session_id").GetString());
+
+            var session = Show(id).GetProperty("sessions")[0];
+            Assert.Equal("ses_12345678901234567890123456", session.GetProperty("external_session_id").GetString());
+            using var provenance = JsonDocument.Parse(session.GetProperty("capture_provenance").GetString()!);
+            Assert.Equal("adapter.confirmed_session_event+unmetered", provenance.RootElement.GetProperty("Capture").GetString());
+
+            using var connection = new SqliteConnection(Connection);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT completion_evidence FROM execution_intents WHERE ticket_id=$ticket AND state='finished'";
+            command.Parameters.AddWithValue("$ticket", id);
+            using var evidence = JsonDocument.Parse((string)command.ExecuteScalar()!);
+            var output = evidence.RootElement.GetProperty("StandardOutput").EnumerateArray().Select(line => line.GetString() ?? "");
+            using var usage = JsonDocument.Parse(output.Single(line => line.Contains("stopReason", StringComparison.Ordinal)));
+            Assert.Equal("end_turn", usage.RootElement.GetProperty("stopReason").GetString());
+            Assert.Equal(7, usage.RootElement.GetProperty("usage").GetProperty("totalTokens").GetInt32());
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+    }
+
+    [Fact]
     public async Task InterruptFromAnotherCliStopsRunningSessionWithoutInventingAnErrorAndCanResume()
     {
         var id = New();

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import json, os, sys
 scenario = os.environ.get('KKT_OPENCODE_SCENARIO', 'success')
-sid = 'ses_12345678901234567890123456'; current = 'test/model'; models = ['test/model', 'test/secondary']
+sid = 'ses_12345678901234567890123456'; models = ['test/model', 'test/secondary']
+models.extend(m for m in os.environ.get('KKT_OPENCODE_EXTRA_MODELS', '').split(',') if m)
+current = models[0]
 cwd = os.getcwd()
 def send(value): print(json.dumps(value), flush=True)
 def result(i, value): send({'jsonrpc':'2.0','id':i,'result':value})
