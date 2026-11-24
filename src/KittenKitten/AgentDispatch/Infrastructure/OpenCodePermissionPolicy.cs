@@ -5,7 +5,8 @@ namespace MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 /// <summary>Allows only concrete paths wholly inside the OpenCode run directory.</summary>
 public static class OpenCodePermissionPolicy
 {
-    public sealed record Decision(string? OptionId, string LogLine, IReadOnlyList<string> Paths);
+    /// <summary>Rejected marks a decision that does not grant the tool call: a reject option or no grantable option at all.</summary>
+    public sealed record Decision(string? OptionId, string LogLine, IReadOnlyList<string> Paths, bool Rejected = false);
 
     public static Decision Decide(JsonElement toolCall, JsonElement options, string workingDirectory)
     {
@@ -26,8 +27,10 @@ public static class OpenCodePermissionPolicy
             optionId = options.EnumerateArray().FirstOrDefault(option => option.TryGetProperty("kind", out var k) && k.GetString() == kind)
                 .TryGetProperty("optionId", out var id) == true ? id.GetString() : null;
         var decision = inside ? "allow" : "reject";
+        // A decision that grants nothing — a reject option, or no option at all — is a rejection.
+        var rejected = !inside || optionId is null;
         var callId = toolCall.TryGetProperty("toolCallId", out var tc) ? tc.GetString() : null;
-        return new(optionId, $"[permission] {callId ?? ""} {decision} [{string.Join(", ", paths)}]", paths);
+        return new(optionId, $"[permission] {callId ?? ""} {decision} [{string.Join(", ", paths)}]", paths, rejected);
 
         void Add(JsonElement element, string property = "")
         {
