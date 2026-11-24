@@ -2,6 +2,7 @@ using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -25,6 +26,7 @@ public static class DependencyInjection
         services.AddAgentDispatch();
         services.TryAddSingleton<ISessionRepository, SqliteSessionRepository>();
         services.TryAddSingleton<IExecutionIntentStore, SqliteExecutionIntentStore>();
+        services.TryAddSingleton<IManualSessionCompletion, ManualSessionCompletion>();
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
         services.TryAddSingleton<CodexWorkerAdapter>();

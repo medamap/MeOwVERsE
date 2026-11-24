@@ -53,7 +53,9 @@ public sealed class SqliteExecutionIntentStore(SqliteTicketingDatabase database)
     });
     public bool Recover(DateTimeOffset now) => database.Run(() =>
     {
-        var active = Read("state NOT IN ('finished','abandoned') AND $id=$id", "all");
+        // A manual intent launches no external process: its open session is the record of truth,
+        // so an absent owner process never makes it uncertain.
+        var active = Read("state NOT IN ('finished','abandoned') AND cli_kind<>'manual' AND $id=$id", "all");
         foreach (var intent in active)
         {
             if (intent.State == "uncertain") continue;
@@ -65,7 +67,7 @@ public sealed class SqliteExecutionIntentStore(SqliteTicketingDatabase database)
         using var legacy = database.Command("SELECT a.attempt_id FROM session_attempts a WHERE a.ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM execution_intents i WHERE i.attempt_id=a.attempt_id) AND NOT EXISTS(SELECT 1 FROM execution_intent_events e WHERE e.attempt_id=a.attempt_id AND e.reason='legacy_unowned')");
         List<string> ids = []; using (var r = legacy.ExecuteReader()) while (r.Read()) ids.Add(r.GetString(0));
         foreach (var id in ids) database.Execute("INSERT INTO execution_intent_events(attempt_id,occurred_at,reason,evidence) VALUES($id,$now,'legacy_unowned','Recovery blocked; no historical intent fabricated; lookup unsupported, liveness unknown')", ("$id", id), ("$now", Utc(now)));
-        return LegacyUnfinished || Read("state NOT IN ('finished','abandoned') AND $id=$id", "all").Count > 0;
+        return LegacyUnfinished || Read("state NOT IN ('finished','abandoned') AND cli_kind<>'manual' AND $id=$id", "all").Count > 0;
     });
     private bool OwnerGone(string id)
     {
@@ -80,7 +82,8 @@ public sealed class SqliteExecutionIntentStore(SqliteTicketingDatabase database)
         string workspace, string requestJson, string ticketVersion, string? body, string? expectedId, DateTimeOffset now) => database.Run(() =>
     {
         if (LegacyUnfinished) throw new InvalidOperationException("recovery_required");
-        using (var active = database.Command("SELECT count(*) FROM execution_intents WHERE state NOT IN ('finished','abandoned')"))
+        // A manual intent launches no external process and therefore fences no new launch.
+        using (var active = database.Command("SELECT count(*) FROM execution_intents WHERE state NOT IN ('finished','abandoned') AND cli_kind<>'manual'"))
             if ((long)active.ExecuteScalar()! != 0) throw new InvalidOperationException("recovery_required");
         using (var binding = database.Command("SELECT workspace FROM execution_intents WHERE workspace<>$workspace LIMIT 1", ("$workspace", Canonical(workspace))))
             if (binding.ExecuteScalar() is not null) throw new InvalidOperationException("project_workspace_binding_mismatch");

@@ -18,7 +18,8 @@ public sealed class SqliteSessionRepository(SqliteTicketingDatabase database) : 
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(session.ExternalSessionId);
         var body = session.ExternalSessionPk;
-        if (session.Operation == "resume")
+        // A resumed process attempt continues the recorded body; a manual attempt owns its own.
+        if (session.Operation == "resume" && session.CliKind != CliKind.Manual)
         {
             using var lookup = database.Command("SELECT external_session_id,ticket_id,owner_actor_id,cli_kind FROM external_sessions WHERE external_session_pk=$pk", ("$pk", body));
             using var reader = lookup.ExecuteReader();

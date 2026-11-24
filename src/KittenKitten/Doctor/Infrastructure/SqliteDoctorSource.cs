@@ -101,6 +101,11 @@ public sealed partial class SqliteDoctorSource(string connectionString, string w
             SELECT external_session_pk FROM session_attempts WHERE ended_at IS NULL GROUP BY external_session_pk HAVING count(*)>1
             UNION SELECT ticket_id FROM session_attempts WHERE ended_at IS NULL GROUP BY ticket_id HAVING count(*)>1
             """)) findings.Add(new("session-active-duplicate", row[0], "Multiple unfinished attempts share a body or ticket."));
+        // An open manual session waits for its report or an explicit interrupt.
+        foreach (var row in Rows(connection, transaction, """
+            SELECT ticket_id,attempt_id,started_at FROM session_attempts WHERE ended_at IS NULL AND cli_kind='manual' ORDER BY recorded_order
+            """)) findings.Add(new("manual-session-open", row[0], "Manual execution session is open and awaits a report or an interrupt.",
+            DiagnosticSeverity.Warning, $"attempt={row[1]}; started_at={row[2]}"));
     }
 
     public IReadOnlyList<StalledTicket> ListStalled(DateTimeOffset before)
