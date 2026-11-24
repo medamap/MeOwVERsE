@@ -8,14 +8,17 @@ namespace MeOwVERsE.KittenKitten.Archive.Application;
 public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage storage,
     ITicketRepository tickets, ITicketEventStore events, ITicketingTransaction transactions, IClock clock)
 {
-    public ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files)
-        => BuildArchive(ticketId, actionKind, files, reuseAction: false);
+    public ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files,
+        string? summary = null)
+        => BuildArchive(ticketId, actionKind, files, reuseAction: false, summary);
 
     // Workflow tokens identify a single committed action, unlike reusable manual action kinds.
-    public ArchiveRecord BuildActionArchive(TicketId ticketId, string actionToken, IEnumerable<ArchiveSourceFile> files)
-        => BuildArchive(ticketId, actionToken, files, reuseAction: true);
+    public ArchiveRecord BuildActionArchive(TicketId ticketId, string actionToken, IEnumerable<ArchiveSourceFile> files,
+        string? summary = null)
+        => BuildArchive(ticketId, actionToken, files, reuseAction: true, summary);
 
-    private ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files, bool reuseAction)
+    private ArchiveRecord BuildArchive(TicketId ticketId, string actionKind, IEnumerable<ArchiveSourceFile> files, bool reuseAction,
+        string? summary)
     {
         ArgumentNullException.ThrowIfNull(files);
         // Action names are portable filename tokens; callers never supply the zip filename or sequence.
@@ -24,17 +27,21 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
             throw new ArgumentException("Action must be a lowercase ASCII token (a-z, 0-9, _), at most 64 characters.", nameof(actionKind));
         var sources = files.ToArray();
         using var transaction = transactions.Begin();
-        if (tickets.Get(ticketId) is null) throw new InvalidOperationException("Ticket does not exist.");
+        var ticket = tickets.Get(ticketId) ?? throw new InvalidOperationException("Ticket does not exist.");
         if (reuseAction && archives.GetByTicket(ticketId).FirstOrDefault(a => a.ActionKind == actionKind) is { } existing)
         {
             transaction.Commit();
             return existing;
         }
+        // The summary and the participant slots are frozen at build time (design D5/D6).
+        var effectiveSummary = Describe(ticket, summary);
+        var implementer = ticket.ImplementerParticipant;
+        var auditor = ticket.AuditorParticipant;
         var seq = archives.NextSequence(ticketId);
         var created = clock.UtcNow.ToUniversalTime();
-        using var staged = storage.Stage(ticketId, seq, actionKind, created, sources);
+        using var staged = storage.Stage(ticketId, seq, actionKind, created, sources, effectiveSummary, implementer, auditor);
         var record = new ArchiveRecord(Guid.NewGuid(), ticketId, seq, actionKind,
-            staged.ZipPath, staged.ZipHash, staged.ManifestRef, created);
+            staged.ZipPath, staged.ZipHash, staged.ManifestRef, created, effectiveSummary, implementer, auditor);
         staged.Publish();
         archives.Save(record);
         using (var zip = storage.OpenZip(record)) archives.Preserve(record, zip, staged.OpenStaged);
@@ -44,6 +51,10 @@ public sealed class ZipDeKure(IArchiveRepository archives, IZipDeKureStorage sto
         staged.Accept();
         return record;
     }
+
+    // An explicit summary wins; otherwise the ticket title keeps the record searchable.
+    private static string Describe(Ticket ticket, string? summary) =>
+        string.IsNullOrWhiteSpace(summary) ? ticket.Title : summary;
 
     public ArchiveRecord RestoreArchive(Guid archiveId, ActorId actor)
     {
