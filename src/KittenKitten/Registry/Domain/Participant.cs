@@ -1,23 +1,6 @@
-using System.Text.RegularExpressions;
 using MeOwVERsE.KittenKitten.Core.Domain;
 
 namespace MeOwVERsE.KittenKitten.Registry.Domain;
-
-/// <summary>Stable identifier of a participant. Callers choose the token; the domain validates it.</summary>
-public readonly record struct ParticipantId
-{
-    public string Value { get; }
-    public ParticipantId(string value)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(value);
-        // Lowercase ASCII letters, digits, '-' and '_' only; the token is 1..64 characters.
-        if (value.Length > 64 || !Regex.IsMatch(value, @"\A[a-z0-9_-]+\z"))
-            throw new ArgumentException(
-                "Participant ID must contain only lowercase ASCII letters, digits, '-' and '_' (1..64 characters).", nameof(value));
-        Value = value;
-    }
-    public override string ToString() => Value;
-}
 
 /// <summary>Participant classification. The lowercase token text is what the database stores.</summary>
 public enum ParticipantKind { Human, Persona, Agent, External }

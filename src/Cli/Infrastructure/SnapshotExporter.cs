@@ -91,7 +91,12 @@ public sealed partial class SnapshotExporter(string connectionString, string wor
             catch (JsonException) { /* An invalid previous snapshot is replaced. */ }
         }
         var now = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-        var tickets = Rows("SELECT ticket_id,title,kind,status,assignee_actor_id,milestone_id,instruction_ref,created_at,updated_at FROM tickets ORDER BY ticket_id");
+        // A datastore predating schema v24 has no participant slot columns; the slots are then null.
+        var ticketColumns = Rows("PRAGMA table_info(tickets)").Select(column => column[1]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var participantColumns = string.Join(",", new[] { "implementer_participant_id", "auditor_participant_id" }
+            .Select(column => ticketColumns.Contains(column) ? column : "NULL"));
+        var tickets = Rows("SELECT ticket_id,title,kind,status,assignee_actor_id,milestone_id,instruction_ref,created_at,updated_at," +
+            participantColumns + " FROM tickets ORDER BY ticket_id");
         var relations = Rows("SELECT from_ticket_id,to_ticket_id,relation_kind FROM ticket_relations ORDER BY rowid");
         var verdicts = Rows("SELECT ticket_id,decision FROM verdicts ORDER BY rowid DESC");
         var attempts = Rows("SELECT ticket_id,cli_kind FROM session_attempts ORDER BY recorded_order DESC");
@@ -153,6 +158,7 @@ public sealed partial class SnapshotExporter(string connectionString, string wor
                 timeline = Timeline(events.Where(e => e[5] == t[0])),
                 instruction = instruction.Text, instruction_truncated = instruction.Truncated,
                 assignee = t[4], milestone = t[5], summary = Summary(t[6], t[1]!), created_at = t[7], updated_at = t[8],
+                implementer_participant_id = t[9], auditor_participant_id = t[10],
                 reject_count = verdicts.Count(v => v[0] == t[0] && v[1] == "reject"),
                 blocks = relations.Where(r => r[0] == t[0] && r[2] == "blocks").Select(r => r[1]).ToArray(),
                 requires_info = relations.Where(r => r[0] == t[0] && r[2] == "requires_info").Select(r => r[1]).ToArray(),

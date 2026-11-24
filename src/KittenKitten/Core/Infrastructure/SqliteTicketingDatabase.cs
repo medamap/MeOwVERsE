@@ -437,6 +437,14 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             throw new InvalidOperationException("System actors cannot perform authority operations.");
     }
 
+    /// <summary>A participant slot may only reference a registered participant.</summary>
+    internal void RequireRegisteredParticipant(ParticipantId participant)
+    {
+        using var command = Command("SELECT COUNT(*) FROM participants WHERE participant_id=$id", ("$id", participant.Value));
+        if ((long)command.ExecuteScalar()! == 0)
+            throw new InvalidOperationException($"Participant '{participant.Value}' is not registered.");
+    }
+
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     internal static string Name<T>(T value) where T : struct, Enum =>

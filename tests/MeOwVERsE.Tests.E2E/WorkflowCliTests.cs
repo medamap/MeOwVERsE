@@ -233,6 +233,64 @@ public sealed partial class WorkflowCliTests : IDisposable
         Assert.Equal("Entry One", shownAgain.GetProperty("participant").GetProperty("display_name").GetString());
     }
 
+    [Fact]
+    public void ParticipantSlotsAreAssignedAtCreationAndChangedByAssign()
+    {
+        Ok("operator", "participant", "register", "entry-one", "--name", "Entry One", "--kind", "persona");
+        Ok("operator", "participant", "register", "entry-two", "--name", "Entry Two", "--kind", "human");
+
+        var created = Ok("operator", "register", "--title", "slotted", "--implementer", "entry-one");
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal("entry-one", created.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("auditor_participant_id").ValueKind);
+        // The actor assignee keeps its own meaning and is untouched by the participant slots.
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("assignee").ValueKind);
+
+        var shown = Ok("operator", "show", id).GetProperty("ticket");
+        Assert.Equal("entry-one", shown.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, shown.GetProperty("auditor_participant_id").ValueKind);
+
+        var listed = Ok("operator", "list").EnumerateArray().Single(t => t.GetProperty("id").GetString() == id);
+        Assert.Equal("entry-one", listed.GetProperty("implementer_participant_id").GetString());
+
+        // assign changes only the named slot and leaves the other one alone.
+        var assigned = Ok("operator", "assign", id, "--auditor", "entry-two");
+        Assert.Equal("entry-one", assigned.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal("entry-two", assigned.GetProperty("auditor_participant_id").GetString());
+
+        var cleared = Ok("operator", "assign", id, "--clear-auditor");
+        Assert.Equal("entry-one", cleared.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("auditor_participant_id").ValueKind);
+
+        var failure = Fails("operator", "assign", id, "--implementer", "not-registered");
+        Assert.Contains("not-registered", failure.GetProperty("message").GetString());
+        Fails("operator", "assign", "KKT-9999", "--implementer", "entry-one");
+        Assert.Contains("not-registered",
+            Fails("operator", "register", "--title", "unregistered", "--implementer", "not-registered")
+                .GetProperty("message").GetString());
+        Assert.Contains("not-registered",
+            Fails("operator", "register", "--title", "unregistered", "--auditor", "not-registered")
+                .GetProperty("message").GetString());
+
+        // The failed assignments left the stored slots untouched.
+        var unchanged = Ok("operator", "show", id).GetProperty("ticket");
+        Assert.Equal("entry-one", unchanged.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, unchanged.GetProperty("auditor_participant_id").ValueKind);
+        // A failed registration consumes no ticket number.
+        var next = Ok("operator", "register", "--title", "next");
+        Assert.Equal("KKT-0002", next.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public void ParticipantSlotsAreDocumentedInTheHelpText()
+    {
+        var help = Ok("operator", "--help").GetProperty("help").GetString()!;
+        Assert.Contains("--implementer", help);
+        Assert.Contains("--auditor", help);
+        Assert.Contains("--clear-implementer", help);
+        Assert.Contains("--clear-auditor", help);
+    }
+
     private ServiceProvider Provider()
     {
         var services = new ServiceCollection();

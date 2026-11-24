@@ -1,3 +1,4 @@
+using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Registry.Domain;
 using Xunit;
 
