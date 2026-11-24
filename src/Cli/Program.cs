@@ -10,6 +10,7 @@ using MeOwVERsE.Common.Domain;
 using MeOwVERsE.Cli.Application;
 using MeOwVERsE.KittenKitten.AgentDispatch.Application;
 using MeOwVERsE.KittenKitten.Archive.Application;
+using MeOwVERsE.KittenKitten.Archive.Domain;
 using System.Text.Json.Serialization;
 using ConsoleAppFramework;
 using MeOwVERsE.KittenKitten.Core.Application;
@@ -598,7 +599,10 @@ public static class Program
             app.Add("document restore", documentCommands.Restore);
             app.Add("archive restore", ([Argument] string id) => Emit(workflow.Value.RestoreArchive(Guid.Parse(id), actor)));
             app.Add("archive preserve", ([Argument] string id) => Emit(workflow.Value.PreserveArchive(Guid.Parse(id), actor)));
-            app.Add("archive", ([Argument] string id, string action, string[] files) => Emit(workflow.Value.Archive(new(id), action, files)));
+            app.Add("archive", ([Argument] string id, string action, string[] files, string? summary = null) =>
+                Emit(workflow.Value.Archive(new(id), action, files, summary)));
+            app.Add("archive list", (string? ticket = null, string? participant = null, string? summary = null) =>
+                Emit(workflow.Value.ListArchives(ticket, participant, summary).Select(ArchiveView).ToArray()));
             // ConsoleAppFramework arrays use JSON/comma syntax; archive additionally accepts space-separated files.
             if (remaining.FirstOrDefault() == "archive" && remaining.IndexOf("--files") is var filesIndex && filesIndex >= 0)
             {
@@ -621,6 +625,7 @@ public static class Program
                     "Register --blocked-by <id[]>: This ticket is blocked by the specified tickets (stored as this ticket -> each specified ticket).\n" +
                     "Participant slots: register --implementer <participant-id> --auditor <participant-id> stores the implementer and auditor participant slots on the created ticket; assign <ticket-id> --implementer <participant-id> --auditor <participant-id> --clear-implementer --clear-auditor updates only the named slots and clears the others. Both fail explicitly for an unregistered participant or an unknown ticket. The slots are separate from --assignee, which stays an actor.\n" +
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
+                    "Archive: archive <ticket-id> --action <token> --files <paths> [--summary <text>] stores the files as a zip archive for the ticket; the summary defaults to the ticket title and the participant slots are frozen at build time. archive list [--ticket <ticket-id>] [--participant <participant-id>] [--summary <substring>] searches the archive index; the participant filter matches either frozen slot and the summary filter is a case-insensitive substring match. archive restore <archive-id> and archive preserve <archive-id> restore or preserve the stored zip.\n" +
                     "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
@@ -710,6 +715,13 @@ public static class Program
         id = t.Id.Value, t.Title, t.Kind, t.Status, t.PreviousStatus, assignee = t.Assignee?.Value,
         implementer_participant_id = t.ImplementerParticipant?.Value, auditor_participant_id = t.AuditorParticipant?.Value,
         t.InstructionRef, t.Milestone, t.BaselineJson, t.CreatedAt, t.UpdatedAt
+    };
+
+    private static object ArchiveView(ArchiveRecord r) => new
+    {
+        archive_id = r.ArchiveId, ticket = r.TicketId.Value, r.Seq, action = r.ActionKind, r.Summary,
+        implementer_participant_id = r.ImplementerParticipant?.Value, auditor_participant_id = r.AuditorParticipant?.Value,
+        r.ZipPath, r.ZipHash, r.CreatedAt
     };
 
     public sealed record Batch(BatchTicket[] Tickets, BatchRelation[]? Relations = null);

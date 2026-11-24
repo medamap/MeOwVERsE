@@ -27,7 +27,9 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff,
+    IArchiveRepository archiveIndex, DelegationService? delegations = null, ContextService? contextFiles = null,
+    IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
 {
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
@@ -188,7 +190,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     public ArchiveRecord RestoreArchive(Guid id, ActorId actor) => archives.RestoreArchive(id, actor);
     public ArchiveRecord PreserveArchive(Guid id, ActorId actor) => archives.PreserveArchive(id, actor);
 
-    public ArchiveRecord Archive(TicketId id, string action, string[] files)
+    public ArchiveRecord Archive(TicketId id, string action, string[] files, string? summary = null)
     {
         if (files.Length == 0) throw new ArgumentException("Archive requires files.");
         var sources = files.SelectMany(input =>
@@ -200,7 +202,19 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         var separator = action.LastIndexOf('_');
         var workflowToken = separator > 0 && action[..separator] is "report" or "review" or "verdict" or "accept"
             && Guid.TryParseExact(action[(separator + 1)..], "N", out _);
-        return workflowToken ? archives.BuildActionArchive(id, action, sources) : archives.BuildArchive(id, action, sources);
+        return workflowToken
+            ? archives.BuildActionArchive(id, action, sources, summary)
+            : archives.BuildArchive(id, action, sources, summary);
+    }
+
+    /// <summary>Searches the archive index. A null filter means "no filter on this field".</summary>
+    public IReadOnlyList<ArchiveRecord> ListArchives(string? ticket = null, string? participant = null, string? summary = null)
+    {
+        var query = new ArchiveQuery(
+            ticket is null ? null : new TicketId(ticket),
+            participant is null ? null : new ParticipantId(participant),
+            summary);
+        return archiveIndex.Query(query);
     }
 
     private Ticket Required(TicketId id) => tickets.Get(id) ?? throw new ArgumentException("Ticket not found.");
