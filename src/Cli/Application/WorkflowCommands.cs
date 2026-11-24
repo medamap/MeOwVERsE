@@ -13,6 +13,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Application;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
 using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
 using MeOwVERsE.KittenKitten.Verification.Application;
 using MeOwVERsE.KittenKitten.Verification.Domain;
 
@@ -31,12 +32,22 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     IArchiveRepository archiveIndex, DelegationService? delegations = null, ContextService? contextFiles = null,
     IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
 {
+    /// <summary>Model recorded for a manual session when the caller omits one.</summary>
+    private const string ManualModel = "manual";
+
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
         var wind = ProgressService.ValidateWind(progressWind ?? progressWindStore?.Get() ?? "calm");
         var ticket = Required(id);
-        model ??= registry.GetActor(actor)?.AllowedModels.FirstOrDefault()
-            ?? throw new ArgumentException("Actor has no probed model; specify --model.");
+        // A manual actor has no probed model; its session records the manual dispatch model.
+        // A non-worker actor is refused by the supervisor with an explicit code, so it needs no model.
+        model ??= registry.GetActor(actor) is { } registered ? registered.ActorKind switch
+        {
+            ActorKind.Manual => ManualModel,
+            ActorKind.Cli or ActorKind.Api => registered.AllowedModels.FirstOrDefault()
+                ?? throw new ArgumentException("Actor has no probed model; specify --model."),
+            _ => string.Empty
+        } : throw new ArgumentException("Actor has no probed model; specify --model.");
         if (contextFiles is not null)
         {
             var generated = await contextFiles.RegenerateAsync();
@@ -98,7 +109,20 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         return await Complete(id, await execution.ResumeExecution(id, actor, promptReference: reference));
     }
 
-    public Task<ExecutionSession> Interrupt(TicketId id) => ExecutionCommandChannel.Interrupt(paths.ExecutionScope, id);
+    public async Task<ExecutionSession> Interrupt(TicketId id)
+    {
+        // A manual session has no supervising process: the interruption is recorded directly.
+        // Process sessions keep the named-pipe path to the foreground execution owner.
+        if (execution.GetOpenSession(id) is { CliKind: CliKind.Manual })
+        {
+            var recorded = await execution.InterruptExecution(id);
+            if (!recorded.Succeeded)
+                throw new FrameworkErrorException(recorded.Error ?? ErrorMapper.UnexpectedError,
+                    $"{recorded.Error?.Code}: {recorded.Error?.Message}");
+            return recorded.Session!;
+        }
+        return await ExecutionCommandChannel.Interrupt(paths.ExecutionScope, id);
+    }
 
     private async Task<ExecutionSession> Complete(TicketId id, ExecutionResult result)
     {

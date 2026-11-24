@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace MeOwVERsE.KittenKitten.Common.Domain;
 
 [JsonConverter(typeof(CliKindJsonConverter))]
-public enum CliKind { Codex, OpenCode, ClaudeCode, Gemini, Other, Fake, OpenAiCompatible, Antigravity }
+public enum CliKind { Codex, OpenCode, ClaudeCode, Gemini, Other, Fake, OpenAiCompatible, Antigravity, Manual }
 
 public sealed record ProbeResult
 {

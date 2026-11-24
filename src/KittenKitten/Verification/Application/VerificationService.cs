@@ -8,7 +8,8 @@ namespace MeOwVERsE.KittenKitten.Verification.Application;
 
 public sealed class VerificationService(ITicketRepository tickets, IReportRepository reports,
     ITicketEventStore events, IEnumerable<IClaimVerifier> verifiers, IClock clock,
-    ITicketingTransaction transactions, TicketingService ticketing, DocumentVersionStore documents)
+    ITicketingTransaction transactions, TicketingService ticketing, DocumentVersionStore documents,
+    IManualSessionCompletion? manualSessions = null)
 {
     private readonly IReadOnlyDictionary<ClaimKind, IClaimVerifier> verifiers = verifiers.ToDictionary(v => v.Kind);
 
@@ -43,6 +44,8 @@ public sealed class VerificationService(ITicketRepository tickets, IReportReposi
             report = reports.Save(new(Guid.NewGuid(), ticketId, 0, bodyRef, frozen, submittedBy, now), results);
             events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.ReportRegistered, ReportId: report.ReportId));
             events.Append(new(Guid.NewGuid(), now, submittedBy, ticketId, TicketEventKind.VerificationCompleted, ReportId: report.ReportId));
+            // A manual session ends with the report that completes its work, in the same transaction.
+            manualSessions?.CompleteManualSession(ticketId, report.ReportId, now);
         }
         if (markProcessed)
         {

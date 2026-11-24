@@ -182,9 +182,9 @@ public sealed class ExecutionSupervisorTests
         if (mode == "excluded") env.Registry.SetState(actor, ActorState.Excluded);
         if (mode == "unprobed")
         {
-            actor = new("unprobed");
-            env.Registry.RegisterActor(new(actor, "Manual", ActorKind.Manual, DateTimeOffset.UtcNow,
-                cliKind: CliKind.Fake, state: ActorState.Active));
+            // The registry keeps an active CLI actor authenticated; the projection carries the probe state.
+            env.ProbeOverride = (actor, probe) => probe is null ? null :
+                new ProbeResult(probe.CliKind, probe.Version, "expired", probe.Models, probe.ProbedAt, probe.RawSummary);
         }
         var before = env.Dump();
         var result = await env.Supervisor.StartExecution(id, actor, env.Request(id));
@@ -776,6 +776,19 @@ public sealed class ExecutionSupervisorTests
         cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("24", cmd.ExecuteScalar());
     }
 
+    /// <summary>Delegates to the registry projection and may rewrite the probe snapshot it carries.</summary>
+    private sealed class ProbeRewritingRegistry(IExecutionRegistry inner, Environment env) : IExecutionRegistry
+    {
+        public ExecutionActor? GetExecutionActor(string actorId)
+        {
+            var actor = inner.GetExecutionActor(actorId);
+            if (actor is null || env.ProbeOverride is null) return actor;
+            return actor with { ProbeSnapshot = env.ProbeOverride(actor, actor.ProbeSnapshot) };
+        }
+
+        public void UpdateProbe(string actorId, ProbeResult probe) => inner.UpdateProbe(actorId, probe);
+    }
+
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter
     {
         public int SpawnCalls { get; private set; }
@@ -807,6 +820,8 @@ public sealed class ExecutionSupervisorTests
         public TicketingService Ticketing => provider.GetRequiredService<TicketingService>();
         public ISessionRepository Sessions => provider.GetRequiredService<ISessionRepository>();
         public ITicketEventStore Events => provider.GetRequiredService<ITicketEventStore>();
+        /// <summary>Rewrites the probe snapshot carried by the execution projection.</summary>
+        public Func<ExecutionActor, ProbeResult?, ProbeResult?>? ProbeOverride { get; set; }
         public string DatabaseConnectionString => ConnectionString;
         private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString();
         public static async Task<Environment> Create(string scenario = "success", CliKind cliKind = CliKind.Fake)
@@ -827,6 +842,10 @@ public sealed class ExecutionSupervisorTests
                 env.Adapter = new(p.GetRequiredService<FakeWorkerAdapter>());
                 return new WorkerAdapterResolver(new Dictionary<CliKind, IWorkerAdapter> { [cliKind] = env.Adapter });
             });
+            // The projection is the dispatch boundary: a test may rewrite the probe it carries.
+            services.AddSingleton<MeOwVERsE.KittenKitten.Registry.Application.ExecutionRegistry>();
+            services.AddSingleton<IExecutionRegistry>(p => new ProbeRewritingRegistry(
+                p.GetRequiredService<MeOwVERsE.KittenKitten.Registry.Application.ExecutionRegistry>(), env));
             env.provider = services.BuildServiceProvider();
             env.Registry.RegisterActor(new(Worker, "Fake", ActorKind.Cli, DateTimeOffset.UtcNow,
                 cliKind, "fake-cli.sh", "probe"));

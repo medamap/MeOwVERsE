@@ -20,6 +20,12 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     private sealed class ExistingExternalSessionException : Exception;
     private sealed record Provenance(string Operation, string Capture, SpawnRequest Request);
 
+    /// <summary>Recorded CLI kind of a manual session; the actors table never holds it.</summary>
+    private const string ManualCliKind = "manual";
+
+    /// <summary>External session id of a manual session: unique and self-describing.</summary>
+    internal static string ManualExternalSessionId(Guid sessionId) => "manual:" + sessionId.ToString("D");
+
     public async Task<ExecutionResult> StartExecution(TicketId ticketId, ActorId actorId, SpawnRequest request,
         CancellationToken cancellationToken = default, string? intentId = null)
     {
@@ -40,6 +46,18 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (request.TicketId != ticketId.Value) return Failure("ticket_mismatch", "Request ticket ID differs.");
             intent = Reserve(intentId, ticketId, actorId, actor!, "spawn", request, null);
             if (observer is not null) await observer.Observe("reserved", intent);
+            // A manual actor opens a session without starting a process: no adapter, no git baseline.
+            if (actor!.WorkerClass == WorkerClass.Manual)
+            {
+                var manual = await AcceptManual(ticketId, actorId, request, "spawn", intent);
+                if (manual.Succeeded)
+                {
+                    // No worker owns the session in this process: the records carry it across CLI invocations.
+                    owner.Dispose();
+                    owner = null;
+                }
+                return manual;
+            }
             var baseline = await baselines.CaptureAsync(request.WorkingDirectory, cancellationToken);
             if (baseline is null)
             {
@@ -76,7 +94,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (rejected is not null) return rejected;
             var previous = sessions.GetByTicket(ticketId).LastOrDefault();
             if (previous is null) return Failure("session_missing", "No recorded session to resume.");
-            if (previous.WorkerActorId != actorId || previous.CliKind != actor!.CliKind)
+            var manual = actor!.WorkerClass == WorkerClass.Manual;
+            // A manual actor has no CLI kind of its own: manual sessions only resume manual sessions.
+            if (previous.WorkerActorId != actorId || (manual ? previous.CliKind != CliKind.Manual : previous.CliKind != actor.CliKind))
                 return Failure("session_owner_mismatch", "Recorded session belongs to another actor or CLI.");
             Provenance? provenance;
             try { provenance = JsonSerializer.Deserialize<Provenance>(previous.CaptureProvenance); }
@@ -87,6 +107,17 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             request = request with { WorkingDirectory = intents.ResolveWorkspace(request.WorkingDirectory) };
             // Auditor-approved §8.5: durable execution control history precedes existence verification.
             intent = Reserve(intentId, ticketId, actorId, actor!, "resume", request, previous);
+            if (manual)
+            {
+                var manualResult = await AcceptManual(ticketId, actorId, request, "resume", intent);
+                if (manualResult.Succeeded)
+                {
+                    // No worker owns the session in this process: the records carry it across CLI invocations.
+                    owner.Dispose();
+                    owner = null;
+                }
+                return manualResult;
+            }
             intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
             if (observer is not null) await observer.Observe("launching", intent);
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
@@ -119,9 +150,16 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     {
         var rejected = CheckAdmission(ticket, actor, operation == "spawn" ? TicketStatus.Ready : TicketStatus.Interrupted, out _, out _);
         if (rejected is not null) throw new InvalidOperationException(rejected.Error!.Code);
-        return intents.Reserve(id ?? Guid.NewGuid().ToString(), ticket, actor, JsonNamingPolicy.SnakeCaseLower.ConvertName(worker.CliKind!.Value.ToString()), operation,
+        // A manual actor has no CLI kind; the intent records the manual dispatch class instead.
+        var manual = worker.WorkerClass == WorkerClass.Manual;
+        var cli = manual
+            ? ManualCliKind
+            : JsonNamingPolicy.SnakeCaseLower.ConvertName(worker.CliKind!.Value.ToString());
+        // A manual attempt owns its own body: it never continues a recorded process session.
+        return intents.Reserve(id ?? Guid.NewGuid().ToString(), ticket, actor, cli, operation,
             request.WorkingDirectory, JsonSerializer.Serialize(new Provenance(operation, "request.v1", request)),
-            tickets.Get(ticket)!.UpdatedAt.ToString("O"), previous?.ExternalSessionPk, previous?.ExternalSessionId, clock.UtcNow);
+            tickets.Get(ticket)!.UpdatedAt.ToString("O"), manual ? null : previous?.ExternalSessionPk,
+            manual ? null : previous?.ExternalSessionId, clock.UtcNow);
     });
 
     private void PreserveUncertainty(ExecutionIntent? intent)
@@ -141,6 +179,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         {
             var session = sessions.GetByTicket(ticketId).SingleOrDefault(s => s.EndedAt is null);
             if (session is null) return Failure("session_not_running", "No unfinished session for this ticket.");
+            // A manual session has no process to stop: the interruption is recorded.
+            if (session.CliKind == CliKind.Manual) return await InterruptManual(ticketId, session);
             if (!workers.TryGetValue(session.SessionId, out var worker) || worker.InterruptOwnedRun is null)
                 return Failure("run_not_owned", "This supervisor does not own the recorded attempt's Run.");
             var intent = intents.ForAttempt(session.SessionId)!;
@@ -164,6 +204,74 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     public ExecutionIntent? GetIntent(string id) => intents.Get(id);
+
+    /// <summary>The ticket's unfinished session, if any. Manual sessions have no supervising process.</summary>
+    public ExecutionSession? GetOpenSession(TicketId ticketId) =>
+        sessions.GetByTicket(ticketId).SingleOrDefault(s => s.EndedAt is null);
+
+    /// <summary>Records the interruption of a manual session: no process exists to stop.</summary>
+    private async Task<ExecutionResult> InterruptManual(TicketId ticketId, ExecutionSession session)
+    {
+        var intent = intents.ForAttempt(session.SessionId);
+        if (intent is not null)
+        {
+            intent = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
+            if (observer is not null) await observer.Observe("stopping", intent);
+        }
+        var evidence = JsonSerializer.Serialize(new
+        {
+            Kind = "manual.interrupt",
+            SessionId = session.SessionId,
+            ExternalSessionId = session.ExternalSessionId,
+            ExitCode = (int?)null,
+            InterruptedAt = clock.UtcNow
+        });
+        var transition = ticketing.TransitionWithPersistence(ticketId, TicketStatus.Interrupted,
+            session.WorkerActorId, () =>
+            {
+                sessions.End(session.SessionId, clock.UtcNow, exitCode: null, errorKind: null, outcome: "interrupted");
+                if (intent is not null)
+                    intents.Change(intent, "finished", clock.UtcNow, "manual_interrupt_observed", evidence: evidence, exitObservedAt: clock.UtcNow);
+            },
+            reason: "manual_interrupt_requested");
+        return transition.Success ? new(true, sessions.Get(session.SessionId), null)
+            : Failure("transition_failed", transition.Error!);
+    }
+
+    /// <summary>Opens a manual session. No adapter is resolved and no git baseline is captured.</summary>
+    private async Task<ExecutionResult> AcceptManual(TicketId ticketId, ActorId actorId, SpawnRequest request,
+        string operation, ExecutionIntent intent)
+    {
+        intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
+        if (observer is not null) await observer.Observe("launching", intent);
+        var sessionId = intent.ProposedAttemptId;
+        var session = new ExecutionSession(sessionId, ManualExternalSessionId(sessionId), ticketId, actorId,
+            CliKind.Manual, string.IsNullOrWhiteSpace(request.Model) ? "manual" : request.Model, clock.UtcNow,
+            JsonSerializer.Serialize(new Provenance(operation, "manual.v1", request)), Operation: operation);
+        try
+        {
+            var transitioned = ticketing.TransitionWithPersistence(ticketId, TicketStatus.InProgress, actorId,
+                () =>
+                {
+                    if (sessions.ExternalSessionExists(session.ExternalSessionId))
+                        throw new ExistingExternalSessionException();
+                    var admission = CheckAdmission(ticketId, actorId, operation == "spawn" ? TicketStatus.Ready : TicketStatus.Interrupted, out _, out _);
+                    if (admission is not null) throw new InvalidOperationException(admission.Error!.Code);
+                    if (tickets.Get(ticketId)!.UpdatedAt.ToString("O") != intent.TicketVersion)
+                        throw new InvalidOperationException("ticket_changed_since_reservation");
+                    sessions.Create(session);
+                    intents.Change(intent, "accepted", clock.UtcNow, "attempt_accepted", attempt: session.SessionId);
+                }, sessionRef: session.ExternalSessionId);
+            if (!transitioned.Success) return Failure("transition_failed", transitioned.Error!);
+        }
+        catch (ExistingExternalSessionException)
+        {
+            return Failure("external_session_exists", "A new spawn returned an already recorded external session ID. Use explicit resume.");
+        }
+        if (observer is not null) await observer.Observe("accepted", intents.Get(intent.IntentId)!);
+        // A manual session has no completion task: it stays open until a report or an interrupt closes it.
+        return new(true, sessions.Get(session.SessionId), null, null, intents.Get(intent.IntentId));
+    }
 
     public ExecutionIntent ResolveExecution(string id, int version, ActorId actor, ExecutionResolution resolution)
     {
@@ -278,11 +386,18 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         out ExecutionActor? actor, out IWorkerAdapter? adapter)
     {
         actor = registry.GetExecutionActor(actorId.Value);
-        adapter = actor is null ? null : adapters.Resolve(actor);
+        // A manual actor needs no adapter; only process actors resolve one.
+        adapter = actor is null || actor.WorkerClass != WorkerClass.Process ? null : adapters.Resolve(actor);
         if (actor?.CanAssign != true) return Failure("actor_unavailable", "Actor is not assignable.");
-        if (actor.ProbeSnapshot is not { IsAuthenticated: true, Error: null })
-            return Failure("probe_required", $"An authenticated probe snapshot is required for actor '{actorId.Value}'.");
-        if (adapter is null) return Failure("adapter_missing", "No adapter is registered for this CLI.");
+        if (actor.WorkerClass == WorkerClass.NonWorker)
+            return Failure("actor_not_worker", $"Actor '{actorId.Value}' cannot be dispatched as a worker.");
+        // Manual dispatch explicitly waives the probe gate and needs no adapter.
+        if (actor.WorkerClass == WorkerClass.Process)
+        {
+            if (actor.ProbeSnapshot is not { IsAuthenticated: true, Error: null })
+                return Failure("probe_required", $"An authenticated probe snapshot is required for actor '{actorId.Value}'.");
+            if (adapter is null) return Failure("adapter_missing", "No adapter is registered for this CLI.");
+        }
         var status = tickets.Get(ticketId)?.Status;
         if (status != expected && !(expected == TicketStatus.Interrupted && status == TicketStatus.Rejected)) return Failure("invalid_status", $"Ticket must be {expected}.");
         if (sessions.GetByTicket(ticketId).Any(s => s.EndedAt is null))
@@ -290,7 +405,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         if (sessions.GetUnfinishedByActor(actorId).Count >= actor.MaxConcurrency)
             return Failure("max_concurrency", "Actor concurrency limit reached.");
         if (tickets.GetAll().Any(t => t.Id != ticketId && t.Status == TicketStatus.InProgress))
-            return Failure("workspace_busy", "The project workspace already has an in_progress ticket.");
+            return Failure("workspace_busy", "The project workspace already has an in-progress ticket.");
         return null;
     }
 
