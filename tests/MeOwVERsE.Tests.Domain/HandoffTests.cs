@@ -29,7 +29,7 @@ public sealed class HandoffTests : IDisposable
             Directory.CreateDirectory(Path.Combine(root, "MewMew", "Instructions"));
             File.WriteAllText(Path.Combine(root, "MewMew", "Instructions", "target.md"), "Implement target, preserving the invariants.");
             File.WriteAllText(Path.Combine(root, "MewMew", "latest.zip"), "archive bytes");
-            Sql("INSERT INTO archives VALUES('archive','KKT-0001',1,'accept','latest.zip','hash','manifest.json','2026-11-13T00:00:00Z')");
+            Sql("INSERT INTO archives(archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at) VALUES('archive','KKT-0001',1,'accept','latest.zip','hash','manifest.json','2026-11-13T00:00:00Z')");
         }
         return p;
     }
@@ -135,7 +135,7 @@ public sealed class HandoffTests : IDisposable
         Assert.Contains("未確認の手動操作の有無: あり", File.ReadAllText(Path.Combine(root, "ContextFiles", "30_open_items.md")));
         using var c = new SqliteConnection(Connection); c.Open();
         using var command = c.CreateCommand(); command.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-        Assert.Equal("23", command.ExecuteScalar());
+        Assert.Equal("24", command.ExecuteScalar());
     }
 
     [Fact]

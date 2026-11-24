@@ -202,6 +202,37 @@ public sealed partial class WorkflowCliTests : IDisposable
         Assert.Null(registry.GetActor(new("new-system")));
     }
 
+    [Fact]
+    public void ParticipantCommandsRegisterListShowAndBindThroughCli()
+    {
+        var registered = Ok("operator", "participant", "register", "entry-one", "--name", "Entry One", "--kind", "persona",
+            "--affiliation", "Muse", "--notes", "first");
+        Assert.Equal("entry-one", registered.GetProperty("id").GetString());
+        Assert.Equal("Entry One", registered.GetProperty("display_name").GetString());
+        Assert.Equal("Muse", registered.GetProperty("affiliation").GetString());
+        Assert.Equal("persona", registered.GetProperty("kind").GetString());
+        Assert.Equal("first", registered.GetProperty("notes").GetString());
+
+        var repeated = Ok("operator", "participant", "register", "entry-one", "--name", "Changed", "--kind", "human");
+        Assert.Equal("Entry One", repeated.GetProperty("display_name").GetString());
+        Assert.Equal("persona", repeated.GetProperty("kind").GetString());
+
+        var listed = Ok("operator", "participant", "list").EnumerateArray()
+            .Single(p => p.GetProperty("id").GetString() == "entry-one");
+        Assert.Equal("Entry One", listed.GetProperty("display_name").GetString());
+        Assert.Equal("persona", listed.GetProperty("kind").GetString());
+
+        var shown = Ok("operator", "participant", "show", "entry-one");
+        Assert.Empty(shown.GetProperty("actors").EnumerateArray());
+
+        var bound = Ok("operator", "participant", "bind", "entry-one", "--actor-id", "worker");
+        Assert.Equal(new[] { "worker" }, bound.GetProperty("actors").EnumerateArray().Select(a => a.GetString()).ToArray());
+
+        var shownAgain = Ok("operator", "participant", "show", "entry-one");
+        Assert.Equal(new[] { "worker" }, shownAgain.GetProperty("actors").EnumerateArray().Select(a => a.GetString()).ToArray());
+        Assert.Equal("Entry One", shownAgain.GetProperty("participant").GetProperty("display_name").GetString());
+    }
+
     private ServiceProvider Provider()
     {
         var services = new ServiceCollection();

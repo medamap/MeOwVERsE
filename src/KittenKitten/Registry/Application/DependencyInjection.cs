@@ -17,6 +17,8 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<IClock, SystemClock>();
         services.TryAddSingleton<IActorRepository, InMemoryActorRepository>();
+        services.TryAddSingleton<IParticipantRepository>(provider =>
+            new InMemoryParticipantRepository(provider.GetRequiredService<IActorRepository>()));
         services.TryAddSingleton<RegistryService>();
         services.TryAddSingleton<IExecutionRegistry, ExecutionRegistry>();
         return services;
@@ -28,6 +30,7 @@ public static class DependencyInjection
         services.AddProjectDatabaseSqlite(connectionString);
         services.AddRegistry();
         services.Replace(ServiceDescriptor.Singleton<IActorRepository, SqliteActorRepository>());
+        services.Replace(ServiceDescriptor.Singleton<IParticipantRepository, SqliteParticipantRepository>());
         services.Replace(ServiceDescriptor.Singleton(p => new RegistryService(
             p.GetRequiredService<IActorRepository>(), p.GetRequiredService<IClock>(),
             p.GetRequiredService<SqliteTicketingDatabase>())));

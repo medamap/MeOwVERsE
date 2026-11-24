@@ -103,7 +103,7 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
         using var stage = storage.Stage(ticket.Id, 1, "completed", time, [new("data.txt", source)]);
         stage.Publish(); stage.Accept();
         var id = Guid.NewGuid();
-        Sql($"INSERT INTO archives VALUES('{id}','{ticket.Id.Value}',1,'completed','{stage.ZipPath}','{stage.ZipHash}','{stage.ManifestRef}','{time:O}')");
+        Sql($"INSERT INTO archives(archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at) VALUES('{id}','{ticket.Id.Value}',1,'completed','{stage.ZipPath}','{stage.ZipHash}','{stage.ManifestRef}','{time:O}')");
         Assert.Contains(Findings(), d => d.Code == "archive-legacy");
         Assert.DoesNotContain(Findings(), d => (d.Code.StartsWith("archive-", StringComparison.Ordinal) && d.Code != "archive-legacy") || d.Code == "orphan-zip");
         var zipPath = Path.Combine(Mew, stage.ZipPath);

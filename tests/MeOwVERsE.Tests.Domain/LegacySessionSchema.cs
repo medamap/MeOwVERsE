@@ -3,7 +3,18 @@ namespace MeOwVERsE.Tests.Domain;
 // Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
-    internal const string RestoreV19 = """
+    // Undo the participant registry migration so a replay from an older schema can run again.
+    internal const string RestoreV23 = """
+        DROP TABLE IF EXISTS participant_actors;
+        DROP TABLE IF EXISTS participants;
+        ALTER TABLE tickets DROP COLUMN implementer_participant_id;
+        ALTER TABLE tickets DROP COLUMN auditor_participant_id;
+        ALTER TABLE archives DROP COLUMN summary;
+        ALTER TABLE archives DROP COLUMN implementer_participant_id;
+        ALTER TABLE archives DROP COLUMN auditor_participant_id;
+        DELETE FROM meta WHERE key='migration:0024';
+        """;
+    internal const string RestoreV19 = RestoreV23 + """
         ALTER TABLE dev_milestones DROP COLUMN progress_note;
         ALTER TABLE dev_milestones DROP COLUMN progress_note_at;
         ALTER TABLE dev_milestones DROP COLUMN progress_note_by;
