@@ -192,6 +192,31 @@ public sealed class SnapshotCliTests : IDisposable
     }
 
     [Fact]
+    public void TicketParticipantSlotsAreExportedAndAbsentSlotsStayNull()
+    {
+        var participants = provider.GetRequiredService<IParticipantRepository>();
+        participants.Register(new(new("alpha"), "Alpha", ParticipantKind.Human, at));
+        participants.Register(new(new("beta"), "Beta", ParticipantKind.Persona, at));
+        var assigned = Register("Assigned");
+        var plain = Register("Plain");
+        Sql($"UPDATE tickets SET implementer_participant_id='alpha',auditor_participant_id='beta' WHERE ticket_id='{assigned.Id}'");
+
+        Call();
+        var tickets = Read().GetProperty("tickets");
+        var exported = tickets.EnumerateArray().Single(t => t.GetProperty("id").GetString() == assigned.Id.Value);
+        Assert.Equal("alpha", exported.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal("beta", exported.GetProperty("auditor_participant_id").GetString());
+        var unassigned = tickets.EnumerateArray().Single(t => t.GetProperty("id").GetString() == plain.Id.Value);
+        Assert.Equal(JsonValueKind.Null, unassigned.GetProperty("implementer_participant_id").ValueKind);
+        Assert.Equal(JsonValueKind.Null, unassigned.GetProperty("auditor_participant_id").ValueKind);
+        // The pre-existing fields keep their names, types and meaning.
+        Assert.Equal("Assigned", exported.GetProperty("title").GetString());
+        Assert.Equal("boss", exported.GetProperty("assignee").GetString());
+        Assert.Equal("implement", exported.GetProperty("kind").GetString());
+        Assert.Equal(2, Read().GetProperty("format").GetInt32());
+    }
+
+    [Fact]
     public void DoctorExceptionsAreContainedAtExporterCompositionBoundary()
     {
         new SnapshotExporter(Connection, root, Mew, diagnose: () => throw new IOException("diagnostic failure")).Export(Out);
@@ -525,7 +550,7 @@ public sealed class SnapshotCliTests : IDisposable
         var milestone = snapshot.GetProperty("milestones")[0];
         AssertFields(milestone, "id:String name:String state:String created_at:String closed_at:Null progress_note:Null progress_note_at:Null progress_note_by:Null ticket_counts:Object", "timeline");
         AssertFields(milestone.GetProperty("ticket_counts"), "total:Number completed:Number cancelled:Number failed:Number");
-        AssertFields(snapshot.GetProperty("tickets")[0], "id:String title:String kind:String status:String is_completed:False is_cancelled:False is_failed:False cancel_reason:Null latest_progress:Null assignee:String milestone:String summary:String created_at:String updated_at:String reject_count:Number blocks:Array requires_info:Array relates:Array blocked_by_open:Array last_operator:Null last_verdict:Null", "timeline", "instruction", "instruction_truncated");
+        AssertFields(snapshot.GetProperty("tickets")[0], "id:String title:String kind:String status:String is_completed:False is_cancelled:False is_failed:False cancel_reason:Null latest_progress:Null assignee:String milestone:String summary:String created_at:String updated_at:String reject_count:Number blocks:Array requires_info:Array relates:Array blocked_by_open:Array last_operator:Null last_verdict:Null", "timeline", "instruction", "instruction_truncated", "implementer_participant_id", "auditor_participant_id");
         AssertFields(snapshot.GetProperty("recent_events")[0], "sequence:Number at:String kind:String actor:String ticket:String milestone:String");
         static void AssertFields(JsonElement value, string contract, params string[] added)
         {

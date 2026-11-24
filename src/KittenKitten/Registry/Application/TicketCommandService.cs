@@ -2,13 +2,14 @@ using MeOwVERsE.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
 using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Core.Infrastructure;
+using MeOwVERsE.KittenKitten.Registry.Domain;
 
 namespace MeOwVERsE.KittenKitten.Registry.Application;
 
 /// <summary>Actor authorization at the command boundary; state rules remain in Ticketing.</summary>
 public sealed class TicketCommandService(RegistryService registry, TicketingService ticketing,
     IForceAuthorizationStore authorizations, IClock clock, ITicketRepository tickets,
-    SessionIdentityStore sessions, DelegationService? delegations = null)
+    SessionIdentityStore sessions, DelegationService? delegations = null, IParticipantRepository? participants = null)
 {
     public ActorId RequireActor(string id)
     {
@@ -24,8 +25,30 @@ public sealed class TicketCommandService(RegistryService registry, TicketingServ
     {
         RequireActor(actor.Value);
         foreach (var ticket in tickets)
+        {
             if (ticket.Assignee is { } assignee) RequireActor(assignee.Value);
+            RequireParticipant(ticket.ImplementerParticipant);
+            RequireParticipant(ticket.AuditorParticipant);
+        }
         return Value(ticketing.RegisterTickets(tickets, relations, actor, persistenceChange));
+    }
+
+    /// <summary>Updates the participant slots of a ticket. Unnamed slots keep their value.</summary>
+    public Ticket AssignParticipants(TicketId id, ParticipantId? implementer, ParticipantId? auditor, ActorId actor)
+    {
+        RequireActor(actor.Value);
+        RequireParticipant(implementer);
+        RequireParticipant(auditor);
+        return Value(ticketing.AssignParticipants(id, implementer, auditor));
+    }
+
+    /// <summary>An unregistered participant fails explicitly and names the id.</summary>
+    private void RequireParticipant(ParticipantId? participant)
+    {
+        if (participant is not { } value) return;
+        _ = new ParticipantId(value.Value);
+        if (participants is not null && participants.Get(value) is null)
+            throw new ArgumentException($"Participant '{value.Value}' is not registered.");
     }
 
     public Ticket AddRelation(TicketId from, TicketId to, RelationKind kind, ActorId actor)

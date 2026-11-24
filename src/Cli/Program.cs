@@ -105,7 +105,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -480,10 +480,12 @@ public static class Program
                 Emit(Resolve<HandoffService>().GetStatus(Path.GetFullPath(directory, workspace), actor, session)));
             app.Add("register", (string title, string kind = "implement", string? instruction = null,
                 string? assignee = null, string? milestone = null, string[]? blocks = null, string[]? blockedBy = null,
-                string[]? requiresInfo = null, string[]? relates = null) =>
+                string[]? requiresInfo = null, string[]? relates = null, string? implementer = null, string? auditor = null) =>
             {
                 var request = new TicketRegistration("ticket", title, Parse<TicketKind>(kind),
-                    assignee is null ? null : new ActorId(assignee), instruction, milestone);
+                    assignee is null ? null : new ActorId(assignee), instruction, milestone,
+                    implementer is null ? null : new ParticipantId(implementer),
+                    auditor is null ? null : new ParticipantId(auditor));
                 var relations = new List<TicketRelationRequest>();
                 void Add(string[]? targets, RelationKind relation) => relations.AddRange(
                     (targets ?? []).Select(target => new TicketRelationRequest("ticket", target, relation)));
@@ -507,6 +509,19 @@ public static class Program
                     foreach (var request in requests) CaptureInstruction(request);
                 });
                 if (json) Emit(tickets.Select(TicketView)); else foreach (var ticket in tickets) EmitTicket(ticket);
+            });
+            app.Add("assign", ([Argument] string id, string? implementer = null, string? auditor = null,
+                bool clearImplementer = false, bool clearAuditor = false) =>
+            {
+                var ticket = Required(id);
+                if (implementer is null && auditor is null && !clearImplementer && !clearAuditor)
+                    throw new ArgumentException("Supply --implementer, --auditor, --clear-implementer or --clear-auditor.");
+                // Unnamed slots keep their current value; only the named slots change.
+                var nextImplementer = clearImplementer ? null
+                    : implementer is null ? ticket.ImplementerParticipant : new ParticipantId(implementer);
+                var nextAuditor = clearAuditor ? null
+                    : auditor is null ? ticket.AuditorParticipant : new ParticipantId(auditor);
+                EmitTicket(commands.Value.AssignParticipants(ticket.Id, nextImplementer, nextAuditor, actor));
             });
             app.Add("relation add", ([Argument] string from, [Argument] string to, string kind) =>
                 EmitTicket(commands.Value.AddRelation(new(from), new(to), Parse<RelationKind>(kind.Replace("-", "_")), actor)));
@@ -604,6 +619,7 @@ public static class Program
                 var text = string.Join(Environment.NewLine, helpMessages) + Environment.NewLine +
                     "Register --blocks <id[]>: This ticket blocks the specified tickets (stored as each specified ticket -> this ticket).\n" +
                     "Register --blocked-by <id[]>: This ticket is blocked by the specified tickets (stored as this ticket -> each specified ticket).\n" +
+                    "Participant slots: register --implementer <participant-id> --auditor <participant-id> stores the implementer and auditor participant slots on the created ticket; assign <ticket-id> --implementer <participant-id> --auditor <participant-id> --clear-implementer --clear-auditor updates only the named slots and clears the others. Both fail explicitly for an unregistered participant or an unknown ticket. The slots are separate from --assignee, which stays an actor.\n" +
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
                     "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
@@ -692,6 +708,7 @@ public static class Program
     private static object TicketView(Ticket t) => new
     {
         id = t.Id.Value, t.Title, t.Kind, t.Status, t.PreviousStatus, assignee = t.Assignee?.Value,
+        implementer_participant_id = t.ImplementerParticipant?.Value, auditor_participant_id = t.AuditorParticipant?.Value,
         t.InstructionRef, t.Milestone, t.BaselineJson, t.CreatedAt, t.UpdatedAt
     };
 
