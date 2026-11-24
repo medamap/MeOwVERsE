@@ -694,10 +694,14 @@ public sealed class ExecutionSupervisorTests
     {
         await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
-        var business = env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        var business = env.Dump("actors", "external_sessions", "session_attempts", "events");
+        // tickets gains two nullable participant columns in schema 24; compare the business columns.
+        const string ticketColumns = "ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,baseline_json,reject_count,last_reject_reason_code,created_at,updated_at,milestone_id";
+        var tickets = env.DumpColumns("tickets", ticketColumns);
         using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
-        Assert.Equal(business, env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events"));
+        Assert.Equal(business, env.Dump("actors", "external_sessions", "session_attempts", "events"));
+        Assert.Equal(tickets, env.DumpColumns("tickets", ticketColumns));
         Assert.True(env.Supervisor.ReconcileExecution()); Assert.True(env.Supervisor.ReconcileExecution());
         var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(env.DatabaseConnectionString, env.Directory, env.Directory);
         var controlBefore = env.Dump("execution_intents", "execution_intent_events");
@@ -761,7 +765,7 @@ public sealed class ExecutionSupervisorTests
     public async Task Migration19FailureRollsBackDdlAndMetadata()
     {
         await using var env = await Environment.Create(); env.Ready();
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
         var before = env.Dump();
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
         Assert.Equal(before, env.Dump());
@@ -769,7 +773,7 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(0L, cmd.ExecuteScalar());
         env.Execute("DROP TABLE execution_intent_events");
         using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
-        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("23", cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("24", cmd.ExecuteScalar());
     }
 
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter
@@ -858,6 +862,18 @@ public sealed class ExecutionSupervisorTests
                 while (reader.Read())
                 { var row = new object[reader.FieldCount]; reader.GetValues(row); result.Add(JsonSerializer.Serialize(row)); }
             }
+            return string.Join('\n', result);
+        }
+        // Dumps the business columns of a table, so a migration that appends nullable
+        // columns does not change the evidence a preservation check compares.
+        public string DumpColumns(string table, string columns)
+        {
+            using var connection = Open();
+            List<string> result = [];
+            using var command = connection.CreateCommand(); command.CommandText = $"SELECT {columns} FROM {table} ORDER BY rowid";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            { var row = new object[reader.FieldCount]; reader.GetValues(row); result.Add(JsonSerializer.Serialize(row)); }
             return string.Join('\n', result);
         }
         public async Task<string> Git(params string[] args)

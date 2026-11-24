@@ -316,7 +316,7 @@ public sealed class ArchiveTests : IDisposable
             Execute("DROP TABLE archives");
         }
         using (var p = Provider()) Assert.Empty(p.GetRequiredService<IArchiveRepository>().GetByTicket(new("KKT-0001")));
-        Assert.Equal("23", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("24", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0006'"));
         Assert.Equal(tickets, Scalar("SELECT group_concat(ticket_id || ':' || title) FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));

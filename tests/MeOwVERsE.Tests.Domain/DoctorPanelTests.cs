@@ -72,7 +72,7 @@ public sealed class DoctorPanelTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(root, "MewMew", "Instructions", "work.md"), "instruction");
         File.WriteAllText(Path.Combine(root, "MewMew", "archive.zip"), "archive fixture");
         var ticket = provider.GetRequiredService<TicketingService>().RegisterTicket("handoff", actor, instructionRef: "Instructions/work.md").Value!;
-        Sql($"INSERT INTO archives VALUES('archive','{ticket.Id.Value}',1,'fixture','archive.zip','hash','manifest','2026-11-13')");
+        Sql($"INSERT INTO archives(archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at) VALUES('archive','{ticket.Id.Value}',1,'fixture','archive.zip','hash','manifest','2026-11-13')");
         var events = provider.GetRequiredService<ITicketEventStore>(); var id = Guid.NewGuid();
         events.Append(new(id, DateTimeOffset.UtcNow, actor, ticket.Id, TicketEventKind.StatusChanged, IsManual: true));
         var api = provider.GetRequiredService<INyajestyPanelApi>();

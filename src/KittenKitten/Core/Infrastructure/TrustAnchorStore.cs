@@ -18,17 +18,27 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
         string PrevAnchorDigest, string CreatedAt, long SchemaVersion, TableProof[] Tables, string AnchorDigest);
     public sealed record Projection(string ProjectionFormat, string Domain, string ProjectId, long Epoch,
         long Format, long Seq, string AnchorDigest);
-    private sealed record Definition(string Name, string Columns, string Order, int KeyLength = 1, bool Ordered = false);
+    private sealed record Definition(string Name, string Columns, string Order, int KeyLength = 1, bool Ordered = false,
+        string? LegacyColumns = null, long LegacySchemaBelow = 0);
     private static readonly Definition[] Definitions =
     [
         new("verdicts", "verdict_id,ticket_id,stage,decision,reason_code,reason,reason_location,judge_actor_id,model,session_ref,decided_at,reverses_verdict_id,prev_hash,entry_hash", "rowid", Ordered: true),
         new("events", "event_id,occurred_at,actor_id,ticket_id,event_kind,payload_json,is_manual,is_force", "rowid", Ordered: true),
-        new("archives", "archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at", "archive_id COLLATE BINARY"),
+        // Schema 24 added three columns to archives. Generations issued before it keep the
+        // eight-column evidence they signed; their digests stay verifiable against the
+        // leading columns of the wider table.
+        new("archives", "archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at,summary,implementer_participant_id,auditor_participant_id", "archive_id COLLATE BINARY",
+            LegacyColumns: "archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at", LegacySchemaBelow: 24),
         new("archive_snapshots", "archive_id,manifest_blob_hash,zip_blob_hash,format_version,recipe_version,content_set_hash", "archive_id COLLATE BINARY"),
         new("archive_entries", "archive_id,path,ordinal,blob_hash,size", "archive_id COLLATE BINARY,ordinal", 2),
         new("archive_blobs", "hash,size,data", "hash COLLATE BINARY"),
         new("artifact_versions", "ref,version,blob_hash,size,captured_at,captured_by,source", "ref COLLATE BINARY,version", 2)
     ];
+    // The anchored column set follows the schema version the generation was issued under.
+    private static string[] Columns(Definition definition, long schema) =>
+        (definition.LegacyColumns is not null && schema < definition.LegacySchemaBelow
+            ? definition.LegacyColumns : definition.Columns).Split(',');
+    private static string[] Columns(Definition definition) => Columns(definition, 24);
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow };
     private string DirectoryPath => Path.Combine(workspace, ".mewmew-anchor");
@@ -87,7 +97,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
         if (!Guid.TryParseExact(c.ProjectId, "D", out _) || c.Epoch != 1 || c.Format != 1 || c.LatestSeq < 0) throw new InvalidDataException("Unsupported anchor configuration.");
         return c;
     }
-    private static bool ValidTables(TableProof[]? tables)
+    private static bool ValidTables(TableProof[]? tables, long schema)
     {
         if (tables is null || tables.Length < Definitions.Length || tables.Any(t => t is null || t.Name is null) ||
             tables.Select(t => t.Name).Distinct(StringComparer.Ordinal).Count() != tables.Length) return false;
@@ -96,7 +106,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             var t = tables[index];
             var d = index < Definitions.Length ? Definitions[index] : Definitions[0];
             if (index < Definitions.Length ? t.Name != d.Name : !t.Name.StartsWith("verdicts/ticket/", StringComparison.Ordinal)) return false;
-            var columns = d.Name == "archive_blobs" ? new[] { "hash", "size", "actual_sha256" } : d.Columns.Split(',');
+            var columns = d.Name == "archive_blobs" ? new[] { "hash", "size", "actual_sha256" } : Columns(d, schema);
             if (t.Columns is null || !t.Columns.SequenceEqual(columns) || t.Keys is null || t.Count < 0 || t.Count != t.Keys.LongLength ||
                 !IsHash(t.Root) || t.Keys.Any(k => k is null || !IsHash(k.Key) || !IsHash(k.Digest)) ||
                 t.Keys.Select(k => k.Key).Distinct(StringComparer.Ordinal).Count() != t.Keys.Length) return false;
@@ -115,7 +125,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             var g = JsonSerializer.Deserialize<Generation>(line, Json) ?? throw new InvalidDataException("Empty anchor line.");
             if (g.Domain != "trust-anchor-generation-v1" || g.ProjectId != config.ProjectId || g.Epoch != config.Epoch || g.Format != 1 ||
                 g.Seq != result.Count + 1L || g.PrevAnchorDigest != (result.LastOrDefault()?.AnchorDigest ?? "") ||
-                g.SchemaVersion is not (18 or 19 or 20 or 21 or 22 or 23) || !ValidTables(g.Tables) ||
+                g.SchemaVersion is not (18 or 19 or 20 or 21 or 22 or 23 or 24) || !ValidTables(g.Tables, g.SchemaVersion) ||
                 !DateTimeOffset.TryParseExact(g.CreatedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) || Digest(g) != g.AnchorDigest)
                 throw new InvalidDataException($"Invalid anchor chain at seq={g.Seq}.");
             result.Add(g);
@@ -124,15 +134,16 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
     }
     private static List<object?[]> ReadRows(SqliteConnection c, Definition d)
     {
+        var columns = Columns(d);
         using var schema = c.CreateCommand(); schema.CommandText = $"PRAGMA table_info({d.Name})";
         using (var r = schema.ExecuteReader())
         {
             var names = new List<string>(); while (r.Read()) names.Add(r.GetString(1));
-            if (!names.SequenceEqual(d.Columns.Split(','))) throw new InvalidDataException("Unsupported columns: " + d.Name);
+            if (!names.SequenceEqual(columns)) throw new InvalidDataException("Unsupported columns: " + d.Name);
         }
         using var cmd = c.CreateCommand();
         // Read TEXT as raw bytes so the SQLite provider cannot replace invalid UTF-8 silently.
-        cmd.CommandText = $"SELECT {string.Join(',', d.Columns.Split(',').Select(col => $"typeof({col}),CAST({col} AS BLOB),{col}"))} FROM {d.Name} ORDER BY {d.Order}";
+        cmd.CommandText = $"SELECT {string.Join(',', columns.Select(col => $"typeof({col}),CAST({col} AS BLOB),{col}"))} FROM {d.Name} ORDER BY {d.Order}";
         using var reader = cmd.ExecuteReader(); var rows = new List<object?[]>();
         while (reader.Read())
         {
@@ -157,7 +168,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
     }
     private static TableProof Proof(Definition d, List<object?[]> rows, string? name = null)
     {
-        var columns = d.Name == "archive_blobs" ? new[] { "hash", "size", "actual_sha256" } : d.Columns.Split(',');
+        var columns = d.Name == "archive_blobs" ? new[] { "hash", "size", "actual_sha256" } : Columns(d);
         return new(name ?? d.Name, columns, rows.Count, Root(d.Name, columns, rows),
             rows.Select(r => new RowProof(Hash(r.Take(d.KeyLength).ToArray()), Hash(r))).ToArray(),
             d.Ordered && rows.Count > 0 ? (string?)rows[^1][0] : null,
@@ -175,7 +186,7 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()); c.Open();
             snapshotReady?.Invoke();
             using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'";
-            if (cmd.ExecuteScalar() is not string version || version is not ("18" or "19" or "20" or "21" or "22" or "23")) throw new InvalidDataException("Unsupported anchor schema version.");
+            if (cmd.ExecuteScalar() is not string version || version is not ("18" or "19" or "20" or "21" or "22" or "23" or "24")) throw new InvalidDataException("Unsupported anchor schema version.");
             var rows = Definitions.ToDictionary(d => d.Name, d => ReadRows(c, d), StringComparer.Ordinal);
             var proofs = Definitions.Select(d => Proof(d, rows[d.Name])).ToList();
             cmd.CommandText = "SELECT CAST(ticket_id AS BLOB) FROM tickets ORDER BY ticket_id COLLATE BINARY";
@@ -201,6 +212,10 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
             if (old.Name.StartsWith("verdicts/ticket/", StringComparison.Ordinal)) rows = rows.Where(r => (string?)r[1] == old.Name[16..]).ToList();
             var actual = ordered ? Proof(def, rows.Take(checked((int)old.Count)).ToList(), old.Name) : current;
             var currentKeys = current?.Keys.ToDictionary(k => k.Key, k => k.Digest, StringComparer.Ordinal);
+            // A generation issued before the table gained columns signed the narrower evidence.
+            // Recompute its digests from the leading columns so the old signature stays verifiable.
+            if (!ordered && def.LegacyColumns is not null && previous.SchemaVersion < def.LegacySchemaBelow)
+                currentKeys = LegacyKeys(def, rows, previous.SchemaVersion);
             var missing = current is null || current.Count < old.Count || old.Keys.Any(k => !currentKeys!.ContainsKey(k.Key));
             var mismatch = ordered ? actual!.Root != old.Root || actual.TailId != old.TailId || actual.TailHash != old.TailHash :
                 current is null || old.Keys.Any(k => !currentKeys!.TryGetValue(k.Key, out var digest) || digest != k.Digest);
@@ -215,6 +230,18 @@ public sealed class TrustAnchorStore(string connectionString, string workspace)
         added += capture.Proofs.Count(p => p.Name.StartsWith("verdicts/ticket/", StringComparison.Ordinal) && previous.Tables.All(t => t.Name != p.Name));
         if (findings.Count == 0 && added > 0) findings.Add(new("anchor-uncovered", "checkpoint", $"seq={previous.Seq}; added={added} (rows plus new ticket identities)", true));
         return findings;
+    }
+    // Row digests over the column set a legacy generation signed: the leading columns of the wider row.
+    private static Dictionary<string, string> LegacyKeys(Definition definition, List<object?[]> rows, long schema)
+    {
+        var width = Columns(definition, schema).Length;
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var narrowed = row.Take(width).ToArray();
+            keys[Hash(narrowed.Take(definition.KeyLength).ToArray())] = Hash(narrowed);
+        }
+        return keys;
     }
     public Generation Checkpoint(string actor, Action? snapshotReady = null)
     {

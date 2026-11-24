@@ -413,6 +413,20 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         DROP TABLE actors;
         ALTER TABLE actors_v23 RENAME TO actors;
         CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        -- Participant registry (design D1/D3/D8). Additive only: no table rebuilds and no
+        -- CHECK constraints, so the participant tokens are validated by the domain layer.
+        CREATE TABLE participants (
+            participant_id TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL, affiliation TEXT,
+            kind TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE participant_actors (
+            participant_id TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(participant_id,actor_id));
+        ALTER TABLE tickets ADD COLUMN implementer_participant_id TEXT;
+        ALTER TABLE tickets ADD COLUMN auditor_participant_id TEXT;
+        ALTER TABLE archives ADD COLUMN summary TEXT;
+        ALTER TABLE archives ADD COLUMN implementer_participant_id TEXT;
+        ALTER TABLE archives ADD COLUMN auditor_participant_id TEXT;
         """];
 
 
