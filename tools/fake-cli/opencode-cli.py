@@ -29,7 +29,18 @@ for line in sys.stdin:
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','locations':[{'path':cwd+'/inside.txt'}], 'rawInput':{'directories':[cwd]}}
             if os.environ.get('KKT_PERMISSION_OUTSIDE') == '1': tool['rawInput']={'path':'/outside/file'}
             send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'always','kind':'allow_always','name':'Always'},{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
-        send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
+        # Terminal-shape scenarios: the session ends right after a failure, or recovers from it.
+        if scenario in ('rejection-stop','rejection-recovered'):
+            tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','rawInput':{'path':'/outside/file'}}
+            send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
+        if scenario == 'rejection-recovered':
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'tool_call_update','toolCallId':'tc-1','title':'write','status':'completed'}}})
+        if scenario in ('tool-failed','tool-failed-recovered'):
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'tool_call_update','toolCallId':'tc-1','title':'write','status':'failed'}}})
+        if scenario == 'tool-failed-recovered':
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
+        if scenario not in ('rejection-stop','rejection-recovered','tool-failed','tool-failed-recovered'):
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
         result(i, {'stopReason':'end_turn','usage':{'inputTokens':3,'outputTokens':4,'totalTokens':7,'cachedReadTokens':1,'thoughtTokens':2}})
     elif method in ('session/cancel','session/close'): result(i, {})
     else: error(i,-32601,'Method not found')

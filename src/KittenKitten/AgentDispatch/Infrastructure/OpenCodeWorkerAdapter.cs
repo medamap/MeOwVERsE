@@ -19,6 +19,8 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow; public volatile bool Interrupted;
         public string? SessionId; public int NextId; public readonly SemaphoreSlim Writer = new(1, 1);
         public readonly List<string> Output = []; public readonly List<string> Error = [];
+        // Permission rejections the adapter issued, and whether a failure is still unrecovered at the session's end.
+        public int PermissionRejections; public bool FailureOpen;
         public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
     }
@@ -74,7 +76,14 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             run.Ready.TrySetResult(new SpawnResult(run.SessionId, run.StartedAt, null, run.Completion) { InterruptOwnedRun = t => InterruptRun(run, t) });
             var response = await Call(run, "session/prompt", new { sessionId = run.SessionId, prompt = new[] { new { type = "text", text = prompt } } });
             OutputLine(run, JsonSerializer.Serialize(new { stopReason = Text(response, "stopReason"), usage = response.TryGetProperty("usage", out var u) ? u : (JsonElement?)null }));
-            var reason = Text(response, "stopReason") ?? "unknown"; if (reason == "end_turn") exitCode = 0; else if (!(reason == "cancelled" && run.Interrupted)) error = Failure("acp_stop_" + reason, "ACP prompt stopped: " + reason);
+            var reason = Text(response, "stopReason") ?? "unknown";
+            if (reason == "end_turn")
+            {
+                // A turn that ends right after a failed tool call or a rejected permission is not a finished job.
+                if (run.FailureOpen && !run.Interrupted) { exitCode = null; error = Failure("worker_stopped_after_failure", "The worker session ended immediately after a failed tool call or a rejected permission request, with no recovery."); }
+                else exitCode = 0;
+            }
+            else if (!(reason == "cancelled" && run.Interrupted)) error = Failure("acp_stop_" + reason, "ACP prompt stopped: " + reason);
         }
         catch (Exception ex) when (ex is FrameworkErrorException or IOException or JsonException or InvalidOperationException or Win32Exception) { error = run.Interrupted ? null : ErrorMapper.FromException(ex); }
         finally
@@ -83,7 +92,10 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             if (!run.Interrupted && error is null && run.Process.HasExited && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error);
             run.Process.Dispose(); run.Writer.Dispose(); if (token.IsCancellationRequested) run.Ready.TrySetCanceled(token); else run.Ready.TrySetResult(SpawnResult.Failed(error ?? Failure("missing_session_id", "No confirmed session ID was received.")));
         }
-        token.ThrowIfCancellationRequested(); return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
+        token.ThrowIfCancellationRequested();
+        // Every completed run states the facts a downstream audit needs to tell a finished job from an abandoned one.
+        OutputLine(run, JsonSerializer.Serialize(new { run_facts = new { permission_rejections = run.PermissionRejections, ended_after_failure = run.FailureOpen } }));
+        return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
     }
     private static Task<JsonElement> Initialize(Run run) => Call(run, "initialize", new { protocolVersion = 1, clientInfo = new { name = "meowverse-kittenkitten", version = "1.0" }, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false } });
     private static async Task Send(Run run, object message) { await run.Writer.WaitAsync(); try { await run.Process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message)); await run.Process.StandardInput.FlushAsync(); } finally { run.Writer.Release(); } }
@@ -109,12 +121,26 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         if (message.TryGetProperty("id", out var id) && method == "session/request_permission")
         {
             var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory); OutputLine(run, decision.LogLine);
+            // A decision that grants nothing is a rejection: the policy picked a reject option, or no option was selected.
+            var rejected = decision.Rejected; if (rejected) { run.PermissionRejections++; run.FailureOpen = true; }
             object outcome = decision.OptionId is { } option ? new { outcome = "selected", optionId = option } : new { outcome = "cancelled" }; await Send(run, new { jsonrpc = "2.0", id = id.Clone(), result = new { outcome } });
         }
         else if (method == "session/update")
         {
-            var update = message.GetProperty("params").GetProperty("update"); if (Text(update, "sessionUpdate") == "agent_message_chunk" && update.TryGetProperty("content", out var content) && Text(content, "type") == "text") OutputLine(run, Text(content, "text") ?? "");
-            else if (Text(update, "sessionUpdate") is "tool_call" or "tool_call_update") OutputLine(run, "[tool] " + (Text(update, "title") ?? ""));
+            var update = message.GetProperty("params").GetProperty("update");
+            if (Text(update, "sessionUpdate") == "agent_message_chunk" && update.TryGetProperty("content", out var content) && Text(content, "type") == "text")
+            {
+                var text = Text(content, "text") ?? ""; OutputLine(run, text);
+                // A delivered agent message is evidence that the session moved on past a failure.
+                if (text.Length > 0) run.FailureOpen = false;
+            }
+            else if (Text(update, "sessionUpdate") is "tool_call" or "tool_call_update")
+            {
+                OutputLine(run, "[tool] " + (Text(update, "title") ?? ""));
+                var status = Text(update, "status");
+                if (status == "failed") run.FailureOpen = true;
+                else if (status == "completed") run.FailureOpen = false;
+            }
         }
         else if (message.TryGetProperty("id", out var unknownId)) await Send(run, new { jsonrpc = "2.0", id = unknownId.Clone(), error = new { code = -32601, message = "Method not found" } });
     }
