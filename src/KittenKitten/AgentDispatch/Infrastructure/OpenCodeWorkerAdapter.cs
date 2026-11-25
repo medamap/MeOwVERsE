@@ -16,6 +16,9 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
     private sealed class Run(Process process, string directory)
     {
         public Process Process { get; } = process; public string Directory { get; } = directory;
+        // The process id is read once at launch: the raw process is disposed when the
+        // run completes, so a later read would race with that disposal.
+        public int? ProcessId { get; } = TryId(process);
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow; public volatile bool Interrupted;
         public string? SessionId; public int NextId; public readonly SemaphoreSlim Writer = new(1, 1);
         public readonly List<string> Output = []; public readonly List<string> Error = [];
@@ -23,6 +26,11 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         public int PermissionRejections; public bool FailureOpen;
         public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
+        private static int? TryId(Process process)
+        {
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
     }
 
     public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) => Start(request.WorkingDirectory, request.Model, request.PromptReference, null, cancellationToken);
@@ -73,7 +81,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
                 }
             }
             if (!active.TryAdd(run.SessionId, run)) throw new FrameworkErrorException(Failure("session_already_running", "Session already has a running process.")); registered = run.SessionId;
-            run.Ready.TrySetResult(new SpawnResult(run.SessionId, run.StartedAt, null, run.Completion) { InterruptOwnedRun = t => InterruptRun(run, t) });
+            run.Ready.TrySetResult(new SpawnResult(run.SessionId, run.StartedAt, null, run.Completion) { InterruptOwnedRun = t => InterruptRun(run, t), ProcessId = run.ProcessId });
             var response = await Call(run, "session/prompt", new { sessionId = run.SessionId, prompt = new[] { new { type = "text", text = prompt } } });
             OutputLine(run, JsonSerializer.Serialize(new { stopReason = Text(response, "stopReason"), usage = response.TryGetProperty("usage", out var u) ? u : (JsonElement?)null }));
             var reason = Text(response, "stopReason") ?? "unknown";

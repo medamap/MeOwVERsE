@@ -40,16 +40,16 @@ public sealed class SqliteSessionRepository(SqliteTicketingDatabase database) : 
         // Run uses BEGIN IMMEDIATE (or the caller's shared write transaction): neither counter consumes a value on rollback.
         database.Execute("""
             INSERT INTO session_attempts(attempt_id,external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,
-                started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,recorded_order)
+                started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,recorded_order,worker_pid)
             VALUES($id,$pk,(SELECT COALESCE(MAX(attempt_no),0)+1 FROM session_attempts WHERE external_session_pk=$pk),
                 $ticket,$actor,$cli,$model,$started,$ended,$exit,$error,$provenance,$operation,$outcome,
-                (SELECT COALESCE(MAX(recorded_order),0)+1 FROM session_attempts))
+                (SELECT COALESCE(MAX(recorded_order),0)+1 FROM session_attempts),$pid)
             """, ("$id", session.SessionId.ToString()), ("$pk", body),
             ("$ticket", session.TicketId.Value), ("$actor", session.WorkerActorId.Value),
             ("$cli", Name(session.CliKind)), ("$model", session.Model), ("$started", Utc(session.StartedAt)),
             ("$ended", session.EndedAt is { } end ? Utc(end) : null), ("$exit", session.ExitCode),
             ("$error", session.ErrorKind?.ToString()), ("$provenance", session.CaptureProvenance),
-            ("$operation", session.Operation), ("$outcome", session.Outcome));
+            ("$operation", session.Operation), ("$outcome", session.Outcome), ("$pid", session.WorkerPid));
         return true;
     });
 
@@ -75,7 +75,7 @@ public sealed class SqliteSessionRepository(SqliteTicketingDatabase database) : 
     {
         using var command = database.Command("""
             SELECT session_id,external_session_id,ticket_id,worker_actor_id,cli_kind,model,started_at,
-                capture_provenance,ended_at,exit_code,error_kind,external_session_pk,attempt_no,recorded_order,operation,outcome FROM sessions WHERE
+                capture_provenance,ended_at,exit_code,error_kind,external_session_pk,attempt_no,recorded_order,operation,outcome,worker_pid FROM sessions WHERE
             """ + " " + predicate + " ORDER BY recorded_order", ("$id", id));
         using var reader = command.ExecuteReader();
         List<ExecutionSession> result = [];
@@ -87,7 +87,8 @@ public sealed class SqliteSessionRepository(SqliteTicketingDatabase database) : 
                 new(reader.GetString(3)), EnumValue<CliKind>(reader.GetString(4)), reader.GetString(5),
                 Time(reader.GetString(6)), reader.GetString(7), ended is null ? null : Time(ended),
                 reader.IsDBNull(9) ? null : reader.GetInt32(9), error is null ? null : EnumValue<ErrorKind>(error),
-                reader.GetString(11), reader.GetInt32(12), reader.GetInt64(13), reader.GetString(14), reader.GetString(15)));
+                reader.GetString(11), reader.GetInt32(12), reader.GetInt64(13), reader.GetString(14), reader.GetString(15),
+                reader.IsDBNull(16) ? null : reader.GetInt32(16)));
         }
         return result.AsReadOnly();
     }

@@ -23,9 +23,18 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
     private sealed class Run(Process process)
     {
         public Process Process { get; } = process;
+        // The process id is read once at launch: the raw process is disposed when the
+        // run completes, so a later read would race with that disposal. A launch that
+        // never produced a process has no id.
+        public int? ProcessId { get; } = TryId(process);
         public volatile bool Interrupted;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
         public Task<WorkerCompletion> Completion { get; set; } = null!;
+        private static int? TryId(Process process)
+        {
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
     }
 
     public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) =>
@@ -86,7 +95,7 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
         var id = await captured.Task;
         if (id is not null)
             return new SpawnResult(id, run.StartedAt, null, run.Completion)
-            { InterruptOwnedRun = token => InterruptRun(run, token) };
+            { InterruptOwnedRun = token => InterruptRun(run, token), ProcessId = run.ProcessId };
         var completion = await run.Completion;
         return SpawnResult.Failed(completion.Error ?? ProtocolError("missing_session_id", "No confirmed session ID was received."));
     }

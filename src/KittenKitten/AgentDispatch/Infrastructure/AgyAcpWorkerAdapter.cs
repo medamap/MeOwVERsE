@@ -19,6 +19,9 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
     private sealed class Run(Process process, string directory)
     {
         public Process Process { get; } = process;
+        // The process id is read once at launch: the raw process is disposed when the
+        // run completes, so a later read would race with that disposal.
+        public int? ProcessId { get; } = TryId(process);
         public string Directory { get; } = directory;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
         public volatile bool Interrupted;
@@ -30,6 +33,11 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
         public readonly StringBuilder Fragment = new();
         public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
+        private static int? TryId(Process process)
+        {
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
     }
 
     public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) =>
@@ -107,7 +115,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             registered = run.SessionId;
             if (run.Interrupted) throw new IOException("Run disposed before prompt.");
             run.Ready.TrySetResult(new SpawnResult(run.SessionId, run.StartedAt, null, run.Completion)
-                { InterruptOwnedRun = t => InterruptRun(run, t) });
+                { InterruptOwnedRun = t => InterruptRun(run, t), ProcessId = run.ProcessId });
             var response = await Call(run, "session/prompt", new
             { sessionId = run.SessionId, prompt = new[] { new { type = "text", text = prompt } } });
             var reason = Text(response, "stopReason") ?? "unknown";

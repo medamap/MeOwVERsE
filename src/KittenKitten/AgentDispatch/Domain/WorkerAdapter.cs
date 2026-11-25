@@ -20,6 +20,9 @@ public sealed record SpawnResult(string? SessionId, DateTimeOffset? StartedAt,
     // Captures the exact Run; callers must never clean up by external ID after an admission failure.
     [JsonIgnore]
     public Func<CancellationToken, Task<InterruptResult>>? InterruptOwnedRun { get; init; }
+    // The OS process id of the launched worker process, when the adapter started one.
+    [JsonIgnore]
+    public int? ProcessId { get; init; }
     public bool Succeeded => SessionId is not null && Error is null;
     public static SpawnResult Failed(AdapterError error) => new(null, null, error, null);
 }

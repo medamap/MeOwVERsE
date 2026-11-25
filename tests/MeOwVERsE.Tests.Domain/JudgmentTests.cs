@@ -220,7 +220,7 @@ public sealed class JudgmentTests : IDisposable
             _ = p.GetRequiredService<IVerdictLedger>().GetAll();
             Assert.True(p.GetRequiredService<JudgmentService>().VerifyChain().IsValid);
         }
-        Assert.Equal("24", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("25", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal(tickets, Scalar("SELECT ticket_id || ':' || title || ':' || status FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));
         Assert.Equal("3", Scalar("SELECT count(*) FROM pragma_foreign_key_list('verdicts')"));
@@ -265,7 +265,7 @@ public sealed class JudgmentTests : IDisposable
         Assert.Equal(hashes, ledger.GetByTicket(id).Select(v => v.EntryHash));
         Record(upgraded, Create(id, VerdictDecision.Fail));
         Assert.True(upgraded.GetRequiredService<JudgmentService>().VerifyChain(id).IsValid);
-        Assert.Equal("24", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("25", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
     }
 
     [Fact]

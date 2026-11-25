@@ -7,7 +7,7 @@ public sealed record ExecutionSession(Guid SessionId, string ExternalSessionId, 
     ActorId WorkerActorId, CliKind CliKind, string Model, DateTimeOffset StartedAt,
     string CaptureProvenance, DateTimeOffset? EndedAt = null, int? ExitCode = null, ErrorKind? ErrorKind = null,
     string? ExternalSessionPk = null, int AttemptNo = 0, long RecordedOrder = 0,
-    string Operation = "unknown", string Outcome = "unknown");
+    string Operation = "unknown", string Outcome = "unknown", int? WorkerPid = null);
 
 public interface ISessionRepository
 {
