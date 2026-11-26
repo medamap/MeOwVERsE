@@ -26,6 +26,10 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         public readonly List<string> Output = []; public readonly List<string> Error = [];
         // Permission rejections the adapter issued, and whether a failure is still unrecovered at the session's end.
         public int PermissionRejections; public bool FailureOpen;
+        // Every permission request the policy judged, and whether a permission rejection is still unrecovered.
+        public int PermissionRequests; public bool PermissionFailureOpen;
+        // The distinct paths the policy refused, first seen first, capped so the evidence line stays small.
+        public readonly List<string> RejectedPaths = []; public const int RejectedPathLimit = 10;
         public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
         private static int? TryId(Process process)
@@ -95,7 +99,9 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             if (reason == "end_turn")
             {
                 // A turn that ends right after a failed tool call or a rejected permission is not a finished job.
-                if (run.FailureOpen && !run.Interrupted) { exitCode = null; error = Failure("worker_stopped_after_failure", "The worker session ended immediately after a failed tool call or a rejected permission request, with no recovery."); }
+                // A permission rejection the policy issued gets its own code: the run ended without ever recovering it.
+                if (run.PermissionFailureOpen && !run.Interrupted) { exitCode = null; error = Failure("worker_stopped_after_permission_rejection", "The worker session ended with an unrecovered permission rejection and no subsequent successful tool call."); }
+                else if (run.FailureOpen && !run.Interrupted) { exitCode = null; error = Failure("worker_stopped_after_failure", "The worker session ended immediately after a failed tool call or a rejected permission request, with no recovery."); }
                 else exitCode = 0;
             }
             else if (!(reason == "cancelled" && run.Interrupted)) error = Failure("acp_stop_" + reason, "ACP prompt stopped: " + reason);
@@ -109,7 +115,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         }
         token.ThrowIfCancellationRequested();
         // Every completed run states the facts a downstream audit needs to tell a finished job from an abandoned one.
-        OutputLine(run, JsonSerializer.Serialize(new { run_facts = new { permission_rejections = run.PermissionRejections, ended_after_failure = run.FailureOpen } }));
+        OutputLine(run, JsonSerializer.Serialize(new { run_facts = new { permission_requests = run.PermissionRequests, permission_rejections = run.PermissionRejections, rejected_paths = run.RejectedPaths.ToArray(), ended_after_failure = run.FailureOpen, ended_after_permission_rejection = run.PermissionFailureOpen } }));
         return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
     }
     private static Task<JsonElement> Initialize(Run run) => Call(run, "initialize", new { protocolVersion = 1, clientInfo = new { name = "meowverse-kittenkitten", version = "1.0" }, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false } });
@@ -136,8 +142,10 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         if (message.TryGetProperty("id", out var id) && method == "session/request_permission")
         {
             var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory, run.ScratchDirectory); OutputLine(run, decision.LogLine);
+            // Every request the policy judged is counted, granted or refused.
+            run.PermissionRequests++;
             // A decision that grants nothing is a rejection: the policy picked a reject option, or no option was selected.
-            var rejected = decision.Rejected; if (rejected) { run.PermissionRejections++; run.FailureOpen = true; }
+            var rejected = decision.Rejected; if (rejected) { run.PermissionRejections++; run.FailureOpen = true; run.PermissionFailureOpen = true; foreach (var path in decision.Paths) if (run.RejectedPaths.Count < Run.RejectedPathLimit && !run.RejectedPaths.Contains(path, StringComparer.Ordinal)) run.RejectedPaths.Add(path); }
             object outcome = decision.OptionId is { } option ? new { outcome = "selected", optionId = option } : new { outcome = "cancelled" }; await Send(run, new { jsonrpc = "2.0", id = id.Clone(), result = new { outcome } });
         }
         else if (method == "session/update")
@@ -147,14 +155,16 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             {
                 var text = Text(content, "text") ?? ""; OutputLine(run, text);
                 // A delivered agent message is evidence that the session moved on past a failure.
+                // It says nothing about a refused permission: only a successful tool call recovers that.
                 if (text.Length > 0) run.FailureOpen = false;
             }
             else if (Text(update, "sessionUpdate") is "tool_call" or "tool_call_update")
             {
                 OutputLine(run, "[tool] " + (Text(update, "title") ?? ""));
                 var status = Text(update, "status");
+                // A failed tool call does not recover a refused permission; a completed one does.
                 if (status == "failed") run.FailureOpen = true;
-                else if (status == "completed") run.FailureOpen = false;
+                else if (status == "completed") { run.FailureOpen = false; run.PermissionFailureOpen = false; }
             }
         }
         else if (message.TryGetProperty("id", out var unknownId)) await Send(run, new { jsonrpc = "2.0", id = unknownId.Clone(), error = new { code = -32601, message = "Method not found" } });

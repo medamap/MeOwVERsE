@@ -42,17 +42,39 @@ for line in sys.stdin:
                 send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
                 log({'permissionReply':json.loads(next(sys.stdin))})
         # Terminal-shape scenarios: the session ends right after a failure, or recovers from it.
-        if scenario in ('rejection-stop','rejection-recovered'):
+        if scenario in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many'):
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','rawInput':{'path':'/outside/file'}}
             send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
+        if scenario == 'rejection-many':
+            # Several refusals with a repeated path, and more distinct paths than the cap allows.
+            paths=['/outside/a','/outside/b','/outside/a']+['/outside/p'+str(n) for n in range(12)]
+            for index, path in enumerate(paths):
+                tool={'toolCallId':'tc-m'+str(index),'title':'write','kind':'execute','status':'pending','rawInput':{'path':path}}
+                send({'jsonrpc':'2.0','id':78+index,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
         if scenario == 'rejection-recovered':
             send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'tool_call_update','toolCallId':'tc-1','title':'write','status':'completed'}}})
-        if scenario in ('tool-failed','tool-failed-recovered'):
+        if scenario == 'rejection-message':
+            # A refusal followed by words only: speech does not recover a refused permission.
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'I cannot write there.'}}}})
+        if scenario in ('tool-failed','tool-failed-recovered','rejection-tool-failed'):
             send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'tool_call_update','toolCallId':'tc-1','title':'write','status':'failed'}}})
         if scenario == 'tool-failed-recovered':
             send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
-        if scenario not in ('rejection-stop','rejection-recovered','tool-failed','tool-failed-recovered'):
+        if scenario == 'rejection-hang':
+            # The turn never ends on its own: the operator interrupts it.
+            # The refusal is answered first, so the adapter has judged it before the hang.
+            reply=json.loads(sys.stdin.readline())
+            log({'permissionReply':reply})
+            while True:
+                line=sys.stdin.readline()
+                if not line: break
+                try: msg=json.loads(line)
+                except Exception: continue
+                if msg.get('method') in ('session/cancel','session/close'): result(msg.get('id'), {})
+            break
+        if scenario not in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many','tool-failed','tool-failed-recovered'):
             send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
-        result(i, {'stopReason':'end_turn','usage':{'inputTokens':3,'outputTokens':4,'totalTokens':7,'cachedReadTokens':1,'thoughtTokens':2}})
+        if scenario != 'rejection-hang':
+            result(i, {'stopReason':'end_turn','usage':{'inputTokens':3,'outputTokens':4,'totalTokens':7,'cachedReadTokens':1,'thoughtTokens':2}})
     elif method in ('session/cancel','session/close'): result(i, {})
     else: error(i,-32601,'Method not found')
