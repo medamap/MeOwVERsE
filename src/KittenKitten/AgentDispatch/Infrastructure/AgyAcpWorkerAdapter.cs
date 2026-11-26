@@ -183,8 +183,8 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             if (message.TryGetProperty("error", out var rpcError))
             {
                 var detail = Text(rpcError, "message") ?? rpcError.ToString();
-                // Load and model-selection errors retain their operation-specific codes.
-                var auth = errorCode == "acp_rpc_error" && IsAuth(detail);
+                // Authentication is the reason itself, so it outranks any operation-specific code.
+                var auth = IsAuth(detail);
                 throw new FrameworkErrorException(new AdapterError(auth ? "auth_required" : errorCode,
                     auth ? ErrorKind.auth : ErrorKind.unknown,
                     auth ? "Sign in with agy acp --login." : "ACP request failed: " + method, rpcError.ToString()));

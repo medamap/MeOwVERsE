@@ -45,6 +45,8 @@ for line in sys.stdin:
     elif method in ('session/new', 'session/load'):
         if scenario == 'auth':
             error(req, 'Authentication required: please sign in')
+        elif scenario == 'load-auth' and method == 'session/load':
+            error(req, 'Authentication required: please sign in')
         elif scenario == 'load-error' and method == 'session/load':
             error(req, 'Session not found')
         else:

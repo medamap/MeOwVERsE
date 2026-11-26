@@ -23,6 +23,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     /// <summary>Recorded CLI kind of a manual session; the actors table never holds it.</summary>
     private const string ManualCliKind = "manual";
 
+    /// <summary>How old a stored probe snapshot may be before the spawn path probes again.</summary>
+    private static readonly TimeSpan ProbeFreshnessWindow = TimeSpan.FromHours(24);
+
     /// <summary>External session id of a manual session: unique and self-describing.</summary>
     internal static string ManualExternalSessionId(Guid sessionId) => "manual:" + sessionId.ToString("D");
 
@@ -41,6 +44,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             replay = Replay(intentId, ticketId, actorId, "spawn", request);
             if (replay is not null) return replay;
             if (intents.Recover(clock.UtcNow)) return Failure("recovery_required", "Resolve execution uncertainty before launching.");
+            var stale = await EnsureFreshAuth(actorId, cancellationToken);
+            if (stale is not null) return stale;
             var rejected = CheckAdmission(ticketId, actorId, TicketStatus.Ready, out var actor, out var adapter);
             if (rejected is not null) return rejected;
             if (request.TicketId != ticketId.Value) return Failure("ticket_mismatch", "Request ticket ID differs.");
@@ -90,6 +95,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference);
             if (replay is not null) return replay;
             if (intents.Recover(clock.UtcNow)) return Failure("recovery_required", "Resolve execution uncertainty before launching.");
+            var stale = await EnsureFreshAuth(actorId, cancellationToken);
+            if (stale is not null) return stale;
             var rejected = CheckAdmission(ticketId, actorId, TicketStatus.Interrupted, out var actor, out var adapter);
             if (rejected is not null) return rejected;
             var previous = sessions.GetByTicket(ticketId).LastOrDefault();
@@ -380,6 +387,36 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             return probe;
         }
         finally { gate.Release(); }
+    }
+
+    /// <summary>Pre-step for the spawn and resume entry points: an AGY actor must hold a fresh
+    /// authenticated probe snapshot before admission decides anything.</summary>
+    /// <remarks>The caller already holds the supervisor gate, so the probe runs inline instead of
+    /// through <see cref="ProbeActor"/>: that path takes the same non-reentrant gate and would
+    /// deadlock. A probe that throws does not fall through: the snapshot was already untrusted,
+    /// so the same verdict admission gives it applies.</remarks>
+    private async Task<ExecutionResult?> EnsureFreshAuth(ActorId actorId, CancellationToken cancellationToken)
+    {
+        var actor = registry.GetExecutionActor(actorId.Value);
+        // Only an AGY process worker has a sign-in that can expire unnoticed.
+        if (actor is not { WorkerClass: WorkerClass.Process, CliKind: CliKind.Antigravity }) return null;
+        var snapshot = actor.ProbeSnapshot;
+        // The stored snapshot is acceptable only when it is authenticated and still fresh.
+        if (snapshot is { IsAuthenticated: true } && snapshot.ProbedAt >= clock.UtcNow - ProbeFreshnessWindow)
+            return null;
+        var adapter = adapters.Resolve(actor);
+        if (adapter is null) return null;
+        ProbeResult probe;
+        try { probe = await adapter.ProbeAsync(cancellationToken); }
+        catch (OperationCanceledException) { throw; }
+        // The stored snapshot was already untrusted, so there is no fresh evidence to admit on:
+        // a failed probe keeps the verdict admission itself gives for such a snapshot.
+        catch { return new(false, null, new("probe_required", ErrorKind.unknown,
+            $"A fresh authenticated probe could not be completed for actor '{actorId.Value}'. Probe again.")); }
+        registry.UpdateProbe(actorId.Value, probe);
+        if (probe.IsAuthenticated) return null;
+        return new(false, null, new("auth_required", ErrorKind.auth,
+            $"Actor '{actorId.Value}' requires sign-in. Sign in with 'agy acp --login' (the boss's step), then probe again."));
     }
 
     private ExecutionResult? CheckAdmission(TicketId ticketId, ActorId actorId, TicketStatus expected,
