@@ -13,9 +13,11 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
     private readonly CliErrorClassifier errors = classifier ?? new(Path.Combine(AppContext.BaseDirectory, "Infrastructure", "error-patterns.opencode.json"));
     private readonly ConcurrentDictionary<string, Run> active = new(StringComparer.Ordinal);
     private readonly HashSet<Run> pending = []; private readonly object lifecycle = new(); private bool disposed;
-    private sealed class Run(Process process, string directory)
+    private sealed class Run(Process process, string directory, string scratchDirectory)
     {
         public Process Process { get; } = process; public string Directory { get; } = directory;
+        // The second permitted root for permission grants, and the place the worker puts temporary files.
+        public string ScratchDirectory { get; } = scratchDirectory;
         // The process id is read once at launch: the raw process is disposed when the
         // run completes, so a later read would race with that disposal.
         public int? ProcessId { get; } = TryId(process);
@@ -47,11 +49,16 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             _ = run.Completion.ContinueWith(_ => { lock (lifecycle) pending.Remove(run); }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default); return run.Ready.Task;
         }
     }
-    private Run Launch(string directory)
+    private Run Launch(string directory, bool withScratch = true)
     {
+        // The scratch area is created per run and never deleted: the OS temp area owns its cleanup.
+        var scratch = WorkerScratchDirectory.For(directory);
+        if (withScratch) Directory.CreateDirectory(scratch);
         var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        // The worker shell inherits the scratch location, so temporary files go to a permitted root.
+        info.Environment[WorkerScratchDirectory.EnvironmentVariable] = Path.GetFullPath(scratch);
         // OpenCode has no sandbox switch; host isolation is authoritative.
-        info.ArgumentList.Add("acp"); var process = new Process { StartInfo = info }; try { process.Start(); return new Run(process, directory); } catch { process.Dispose(); throw; }
+        info.ArgumentList.Add("acp"); var process = new Process { StartInfo = info }; try { process.Start(); return new Run(process, directory, scratch); } catch { process.Dispose(); throw; }
     }
 
     private async Task<WorkerCompletion> Execute(Run run, string? model, string prompt, string? recordedId, CancellationToken token)
@@ -128,7 +135,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
     {
         if (message.TryGetProperty("id", out var id) && method == "session/request_permission")
         {
-            var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory); OutputLine(run, decision.LogLine);
+            var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory, run.ScratchDirectory); OutputLine(run, decision.LogLine);
             // A decision that grants nothing is a rejection: the policy picked a reject option, or no option was selected.
             var rejected = decision.Rejected; if (rejected) { run.PermissionRejections++; run.FailureOpen = true; }
             object outcome = decision.OptionId is { } option ? new { outcome = "selected", optionId = option } : new { outcome = "cancelled" }; await Send(run, new { jsonrpc = "2.0", id = id.Clone(), result = new { outcome } });
@@ -181,7 +188,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         var directory = Path.Combine(Path.GetTempPath(), "opencode-probe-" + Guid.NewGuid()); Directory.CreateDirectory(directory); string version = ""; string[] models = []; AdapterError? error = null; var summary = new List<string>(); Run? run = null;
         try
         {
-            run = Launch(directory); var stderr = DrainError(run); try
+            run = Launch(directory, withScratch: false); var stderr = DrainError(run); try
             {
                 var init = await Initialize(run); if (init.TryGetProperty("agentInfo", out var agent) && agent.ValueKind == JsonValueKind.Object) version = Text(agent, "version") ?? "";
                 var result = await Call(run, "session/new", new { cwd = directory, mcpServers = Array.Empty<object>() }); (models, _) = Catalog(result); summary.Add(result.ToString());

@@ -16,13 +16,15 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
     private readonly object lifecycle = new();
     private bool disposed;
 
-    private sealed class Run(Process process, string directory)
+    private sealed class Run(Process process, string directory, string scratchDirectory)
     {
         public Process Process { get; } = process;
         // The process id is read once at launch: the raw process is disposed when the
         // run completes, so a later read would race with that disposal.
         public int? ProcessId { get; } = TryId(process);
         public string Directory { get; } = directory;
+        // The second permitted root for permission grants, and the place the worker puts temporary files.
+        public string ScratchDirectory { get; } = scratchDirectory;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
         public volatile bool Interrupted;
         public string? SessionId;
@@ -69,17 +71,22 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
         }
     }
 
-    private Run Launch(string directory, string sandbox)
+    private Run Launch(string directory, string sandbox, bool withScratch = true)
     {
+        // The scratch area is created per run and never deleted: the OS temp area owns its cleanup.
+        var scratch = WorkerScratchDirectory.For(directory);
+        if (withScratch) Directory.CreateDirectory(scratch);
         var info = new ProcessStartInfo(executable)
         {
             WorkingDirectory = directory, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        // The worker shell inherits the scratch location, so temporary files go to a permitted root.
+        info.Environment[WorkerScratchDirectory.EnvironmentVariable] = Path.GetFullPath(scratch);
         info.ArgumentList.Add("acp");
         if (sandbox != "danger-full-access") info.ArgumentList.Add("--sandbox");
         var process = new Process { StartInfo = info };
-        try { process.Start(); return new Run(process, directory); }
+        try { process.Start(); return new Run(process, directory, scratch); }
         catch { process.Dispose(); throw; }
     }
 
@@ -194,7 +201,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             if (method == "session/request_permission")
             {
                 var p = message.GetProperty("params");
-                var decision = AgyPermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory);
+                var decision = AgyPermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory, run.ScratchDirectory);
                 OutputLine(run, decision.LogLine);
                 object outcome = decision.OptionId is { } optionId ? new { outcome = "selected", optionId } : new { outcome = "cancelled" };
                 await Send(run, new { jsonrpc = "2.0", id = id.Clone(), result = new { outcome } });
@@ -324,7 +331,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             lock (lifecycle)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
-                run = Launch(directory, "workspace-write");
+                run = Launch(directory, "workspace-write", withScratch: false);
                 pending.Add(run);
                 run.Completion = Task.Run(ProbeSession, CancellationToken.None);
             }

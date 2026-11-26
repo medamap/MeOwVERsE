@@ -18,10 +18,11 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
     private OpenCodeWorkerAdapter Adapter(string scenario = "success")
     {
         var script = Path.Combine(directory, Guid.NewGuid() + ".sh"); var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "opencode-cli.py");
-        File.WriteAllText(script, $"#!/bin/sh\nexport KKT_OPENCODE_SCENARIO='{scenario}'\nexec python3 '{fixture}' \"$@\"\n");
+        File.WriteAllText(script, $"#!/bin/sh\nexport KKT_OPENCODE_SCENARIO='{scenario}'\nexport KKT_OPENCODE_LOG='{Log}'\nexec python3 '{fixture}' \"$@\"\n");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); return new(script);
     }
-    private SpawnRequest Spawn(string model = "test/model") => new("ticket", "instructions", directory, "workspace-write", model, "prompt");
+    private string Log => Path.Combine(directory, "opencode-requests.jsonl");
+    private JsonElement[] Messages() => File.ReadAllLines(Log).Select(l => JsonDocument.Parse(l).RootElement.Clone()).ToArray();    private SpawnRequest Spawn(string model = "test/model") => new("ticket", "instructions", directory, "workspace-write", model, "prompt");
     private ResumeRequest Resume(string id = Id) => new(id, directory, "read-only", "test/model", "resume");
     private static (int Rejections, bool EndedAfterFailure) RunFacts(IReadOnlyList<string> output)
     {
@@ -48,4 +49,51 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
     [Fact] public async Task FailedToolCallFollowedByEndTurnIsRecordedAsFailed() { await using var adapter = Adapter("tool-failed"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Equal("worker_stopped_after_failure", completion.Error!.Code); Assert.Null(completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.True(facts.EndedAfterFailure); }
     [Fact] public async Task FailedToolCallFollowedByAgentMessageSucceeds() { await using var adapter = Adapter("tool-failed-recovered"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.False(facts.EndedAfterFailure); }
     [Fact] public async Task CleanRunStatesRunFactsWithoutFailure() { await using var adapter = Adapter(); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.False(facts.EndedAfterFailure); }
+
+    [Fact] public async Task ScratchPathIsAllowedAndOutsidePathIsRejected()
+    {
+        await using var adapter = Adapter("scratch");
+        var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
+        Assert.True(result.Succeeded);
+        var completion = await result.Completion!.WaitAsync(Timeout);
+        Assert.Null(completion.Error);
+        // The scratch area is a second permitted root; a path outside both roots is refused.
+        var outcomes = Messages().Where(m => m.TryGetProperty("permissionReply", out _))
+            .Select(m => m.GetProperty("permissionReply").GetProperty("result").GetProperty("outcome")).ToArray();
+        Assert.Equal(2, outcomes.Length);
+        Assert.Equal("once", outcomes[0].GetProperty("optionId").GetString());
+        Assert.Equal("reject", outcomes[1].GetProperty("optionId").GetString());
+        Assert.Contains(completion.StandardOutput, line => line.StartsWith("[permission] tc-0 allow", StringComparison.Ordinal));
+        Assert.Contains(completion.StandardOutput, line => line.StartsWith("[permission] tc-1 reject", StringComparison.Ordinal));
+    }
+
+    [Fact] public async Task ScratchDirectoryIsCreatedAndExportedToTheServerProcess()
+    {
+        await using var adapter = Adapter("scratch");
+        var scratch = WorkerScratchDirectory.For(directory);
+        var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
+        Assert.True(result.Succeeded);
+        // The scratch area exists and is not removed when the run ends.
+        Assert.True(Directory.Exists(scratch));
+        await result.Completion!.WaitAsync(Timeout);
+        Assert.True(Directory.Exists(scratch));
+        // The server process inherited the scratch location through the environment.
+        var inherited = Assert.Single(Messages(), m => m.TryGetProperty("scratchDir", out _))
+            .GetProperty("scratchDir").GetString();
+        Assert.Equal(Path.GetFullPath(scratch), inherited);
+    }
+
+    [Fact] public async Task ResumeCreatesTheScratchDirectoryAndExportsIt()
+    {
+        await using var adapter = Adapter("scratch");
+        var scratch = WorkerScratchDirectory.For(directory);
+        var result = await adapter.ResumeAsync(Resume()).WaitAsync(Timeout);
+        Assert.True(result.Succeeded);
+        await result.Completion!.WaitAsync(Timeout);
+        // The resume path creates the same scratch area and hands it to the server process.
+        Assert.True(Directory.Exists(scratch));
+        var inherited = Assert.Single(Messages(), m => m.TryGetProperty("scratchDir", out _))
+            .GetProperty("scratchDir").GetString();
+        Assert.Equal(Path.GetFullPath(scratch), inherited);
+    }
 }

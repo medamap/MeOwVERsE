@@ -3,14 +3,16 @@ using System.Text.RegularExpressions;
 
 namespace MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 
-/// <summary>Restricts permission grants to absolute paths within the worker directory.</summary>
+/// <summary>Restricts permission grants to absolute paths within the worker directory or the worker scratch directory.</summary>
 public static class AgyPermissionPolicy
 {
     public sealed record Decision(string? OptionId, string LogLine);
 
-    public static Decision Decide(JsonElement toolCall, JsonElement options, string workingDirectory)
+    public static Decision Decide(JsonElement toolCall, JsonElement options, string workingDirectory, string? scratchDirectory = null)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory));
+        // The scratch area is a second permitted root; without it the decision is exactly the single-root one.
+        var scratch = scratchDirectory is null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(scratchDirectory));
         var allow = true;
         foreach (var value in Strings(toolCall))
         foreach (var candidate in Paths(value, root))
@@ -18,8 +20,7 @@ public static class AgyPermissionPolicy
             try
             {
                 var path = Path.GetFullPath(candidate);
-                if (path != root && !path.StartsWith(root == "/" ? root : root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-                    allow = false;
+                if (!IsInside(path, root) && !(scratch is not null && IsInside(path, scratch))) allow = false;
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { allow = false; }
         }
@@ -34,6 +35,9 @@ public static class AgyPermissionPolicy
         return new(selected.ValueKind != JsonValueKind.Undefined && selected.TryGetProperty("optionId", out var id)
             ? id.GetString() : null, $"[permission] {(allow ? "allow" : "deny")} {title}");
     }
+
+    private static bool IsInside(string path, string root) =>
+        path == root || path.StartsWith(root == "/" ? root : root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
     private static IEnumerable<string> Paths(string value, string root)
     {
