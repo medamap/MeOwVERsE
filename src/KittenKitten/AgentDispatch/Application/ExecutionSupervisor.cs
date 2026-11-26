@@ -433,7 +433,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             JsonSerializer.Serialize(new Provenance(operation,
                 cli == CliKind.Antigravity || (cli == CliKind.OpenCode && request.Model.StartsWith("opencode/", StringComparison.Ordinal))
                     ? "adapter.confirmed_session_event+unmetered" : "adapter.confirmed_session_event", request)),
-            ExternalSessionPk: bodyId, Operation: operation);
+            ExternalSessionPk: bodyId, Operation: operation, WorkerPid: spawned.ProcessId);
         try
         {
             var transitioned = ticketing.TransitionWithPersistence(ticketId, TicketStatus.InProgress, actorId,

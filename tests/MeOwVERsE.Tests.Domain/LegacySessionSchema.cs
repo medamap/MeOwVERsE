@@ -3,8 +3,19 @@ namespace MeOwVERsE.Tests.Domain;
 // Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
+    // Undo the worker PID migration so a replay from an older schema can run again.
+    // The sessions view is rebuilt without the new column and the attempt table loses it.
+    internal const string RestoreV24 = """
+        DROP VIEW sessions;
+        CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,
+            a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,
+            a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome
+            FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk;
+        ALTER TABLE session_attempts DROP COLUMN worker_pid;
+        DELETE FROM meta WHERE key='migration:0025';
+        """;
     // Undo the participant registry migration so a replay from an older schema can run again.
-    internal const string RestoreV23 = """
+    internal const string RestoreV23 = RestoreV24 + """
         DROP TABLE IF EXISTS participant_actors;
         DROP TABLE IF EXISTS participants;
         ALTER TABLE tickets DROP COLUMN implementer_participant_id;

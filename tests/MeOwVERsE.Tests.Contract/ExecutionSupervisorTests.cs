@@ -694,14 +694,19 @@ public sealed class ExecutionSupervisorTests
     {
         await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
-        var business = env.Dump("actors", "external_sessions", "session_attempts", "events");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP VIEW sessions; CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk; ALTER TABLE session_attempts DROP COLUMN worker_pid; DELETE FROM meta WHERE key='migration:0025'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        var business = env.Dump("actors", "external_sessions", "events");
         // tickets gains two nullable participant columns in schema 24; compare the business columns.
         const string ticketColumns = "ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,baseline_json,reject_count,last_reject_reason_code,created_at,updated_at,milestone_id";
         var tickets = env.DumpColumns("tickets", ticketColumns);
+        // session_attempts gains the nullable worker PID column in schema 25; compare the business columns.
+        const string attemptColumns = "attempt_id,external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model," +
+            "started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,recorded_order";
+        var attempts = env.DumpColumns("session_attempts", attemptColumns);
         using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
-        Assert.Equal(business, env.Dump("actors", "external_sessions", "session_attempts", "events"));
+        Assert.Equal(business, env.Dump("actors", "external_sessions", "events"));
         Assert.Equal(tickets, env.DumpColumns("tickets", ticketColumns));
+        Assert.Equal(attempts, env.DumpColumns("session_attempts", attemptColumns));
         Assert.True(env.Supervisor.ReconcileExecution()); Assert.True(env.Supervisor.ReconcileExecution());
         var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(env.DatabaseConnectionString, env.Directory, env.Directory);
         var controlBefore = env.Dump("execution_intents", "execution_intent_events");
@@ -765,7 +770,7 @@ public sealed class ExecutionSupervisorTests
     public async Task Migration19FailureRollsBackDdlAndMetadata()
     {
         await using var env = await Environment.Create(); env.Ready();
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP VIEW sessions; CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk; ALTER TABLE session_attempts DROP COLUMN worker_pid; DELETE FROM meta WHERE key='migration:0025'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
         var before = env.Dump();
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
         Assert.Equal(before, env.Dump());
@@ -773,7 +778,7 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(0L, cmd.ExecuteScalar());
         env.Execute("DROP TABLE execution_intent_events");
         using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
-        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("24", cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("25", cmd.ExecuteScalar());
     }
 
     /// <summary>Delegates to the registry projection and may rewrite the probe snapshot it carries.</summary>

@@ -427,6 +427,17 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         ALTER TABLE archives ADD COLUMN summary TEXT;
         ALTER TABLE archives ADD COLUMN implementer_participant_id TEXT;
         ALTER TABLE archives ADD COLUMN auditor_participant_id TEXT;
+        """,
+        """
+        -- Worker process PID (design D2). Additive only: one column on session_attempts and
+        -- the sessions view is rebuilt with the new column appended at the end, so every
+        -- existing column keeps its name and position.
+        ALTER TABLE session_attempts ADD COLUMN worker_pid INTEGER;
+        DROP VIEW sessions;
+        CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,
+            a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,
+            a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome,a.worker_pid
+            FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk;
         """];
 
 

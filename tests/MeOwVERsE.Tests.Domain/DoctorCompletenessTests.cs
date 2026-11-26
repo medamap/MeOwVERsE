@@ -80,9 +80,9 @@ public sealed class DoctorCompletenessTests : IAsyncLifetime
             DROP VIEW sessions;
             DROP TABLE session_attempts;
             ALTER TABLE corrupt_attempts RENAME TO session_attempts;
-            INSERT INTO session_attempts SELECT 'duplicate',external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,2 FROM session_attempts;
+            INSERT INTO session_attempts SELECT 'duplicate',external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,2,worker_pid FROM session_attempts;
             UPDATE session_attempts SET worker_actor_id='wrong' WHERE attempt_id='first';
-            INSERT INTO session_attempts SELECT 'orphan','missing',3,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,3 FROM session_attempts WHERE attempt_id='first';
+            INSERT INTO session_attempts SELECT 'orphan','missing',3,ticket_id,worker_actor_id,cli_kind,model,started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,3,worker_pid FROM session_attempts WHERE attempt_id='first';
             """);
         var before = File.ReadAllBytes(Path.Combine(root, "project.db"));
         var findings = Findings();
