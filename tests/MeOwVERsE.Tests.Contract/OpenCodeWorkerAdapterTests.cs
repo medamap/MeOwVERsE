@@ -31,6 +31,13 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
         var facts = json.RootElement.GetProperty("run_facts");
         return (facts.GetProperty("permission_rejections").GetInt32(), facts.GetProperty("ended_after_failure").GetBoolean());
     }
+    // PERM-2: the run facts line carries the request count, the refused paths and the permission-side flag.
+    private static JsonElement RunFactsElement(IReadOnlyList<string> output)
+    {
+        var line = Assert.Single(output, l => l.Contains("run_facts"));
+        using var json = JsonDocument.Parse(line);
+        return json.RootElement.GetProperty("run_facts").Clone();
+    }
 
     [Fact] public async Task SpawnUsesAcpAndSessionNewIdentity() { await using var adapter = Adapter(); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); Assert.Equal(Id, result.SessionId); Assert.Null((await result.Completion!).Error); }
     [Fact] public async Task ProbeUsesAgentInfoAndConfigCatalog() { await using var adapter = Adapter(); var probe = await adapter.ProbeAsync().WaitAsync(Timeout); Assert.Null(probe.Error); Assert.Equal(CliKind.OpenCode, probe.CliKind); Assert.Equal("1.19.6", probe.Version); Assert.Equal(new[] { "test/model", "test/secondary" }, probe.Models); Assert.True(probe.IsAuthenticated); }
@@ -44,8 +51,9 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
     [Fact] public void PermissionPolicyAllowsOnlyConcreteInsidePaths() { var tool = JsonSerializer.SerializeToElement(new { toolCallId = "tc", locations = new[] { new { path = directory + "/file" } }, rawInput = new { patterns = new[] { "/outside/**" }, directories = new[] { directory } } }); var options = JsonSerializer.SerializeToElement(new[] { new { kind = "allow_always", optionId = "always" }, new { kind = "allow_once", optionId = "once" }, new { kind = "reject_once", optionId = "reject" } }); Assert.Equal("once", OpenCodePermissionPolicy.Decide(tool, options, directory).OptionId); }
     [Fact] public void PermissionPolicyRejectsOutsideAndNoPath() { var options = JsonSerializer.SerializeToElement(new[] { new { kind = "allow_once", optionId = "once" }, new { kind = "reject_once", optionId = "reject" } }); Assert.Equal("reject", OpenCodePermissionPolicy.Decide(JsonSerializer.SerializeToElement(new { rawInput = new { path = "/outside" } }), options, directory).OptionId); Assert.Equal("reject", OpenCodePermissionPolicy.Decide(JsonSerializer.SerializeToElement(new { rawInput = new { patterns = new[] { directory + "/*" } } }), options, directory).OptionId); }
     [Fact] public async Task CompositionKeepsOpenCodeMapping() { var services = new ServiceCollection(); services.AddAgentDispatchSqlite("Data Source=:memory:", new("missing")); await using var provider = services.BuildServiceProvider(); Assert.IsType<OpenCodeWorkerAdapter>(provider.GetRequiredService<IWorkerAdapterResolver>().Resolve(CliKind.OpenCode)); }
-    [Fact] public async Task RejectionFollowedByEndTurnIsRecordedAsFailed() { await using var adapter = Adapter("rejection-stop"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Equal("worker_stopped_after_failure", completion.Error!.Code); Assert.Null(completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(1, facts.Rejections); Assert.True(facts.EndedAfterFailure); }
-    [Fact] public async Task RejectionFollowedByCompletedToolCallSucceeds() { await using var adapter = Adapter("rejection-recovered"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(1, facts.Rejections); Assert.False(facts.EndedAfterFailure); }
+    [Fact] public async Task RejectionFollowedByEndTurnIsRecordedAsFailed() { await using var adapter = Adapter("rejection-stop"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Equal("worker_stopped_after_permission_rejection", completion.Error!.Code); Assert.Null(completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(1, facts.Rejections); Assert.True(facts.EndedAfterFailure); // PERM-2: the refusal the policy issued gets its own code, and the run is still recorded as failed.
+        Assert.True(RunFactsElement(completion.StandardOutput).GetProperty("ended_after_permission_rejection").GetBoolean()); }
+    [Fact] public async Task RejectionFollowedByCompletedToolCallSucceeds() { await using var adapter = Adapter("rejection-recovered"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(1, facts.Rejections); Assert.False(facts.EndedAfterFailure); Assert.False(RunFactsElement(completion.StandardOutput).GetProperty("ended_after_permission_rejection").GetBoolean()); }
     [Fact] public async Task FailedToolCallFollowedByEndTurnIsRecordedAsFailed() { await using var adapter = Adapter("tool-failed"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Equal("worker_stopped_after_failure", completion.Error!.Code); Assert.Null(completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.True(facts.EndedAfterFailure); }
     [Fact] public async Task FailedToolCallFollowedByAgentMessageSucceeds() { await using var adapter = Adapter("tool-failed-recovered"); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.False(facts.EndedAfterFailure); }
     [Fact] public async Task CleanRunStatesRunFactsWithoutFailure() { await using var adapter = Adapter(); var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout); Assert.True(result.Succeeded); var completion = await result.Completion!.WaitAsync(Timeout); Assert.Null(completion.Error); Assert.Equal(0, completion.ExitCode); var facts = RunFacts(completion.StandardOutput); Assert.Equal(0, facts.Rejections); Assert.False(facts.EndedAfterFailure); }
@@ -56,7 +64,9 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
         var result = await adapter.SpawnAsync(Spawn()).WaitAsync(Timeout);
         Assert.True(result.Succeeded);
         var completion = await result.Completion!.WaitAsync(Timeout);
-        Assert.Null(completion.Error);
+        // PERM-2: the refusal is never recovered here, so the run ends in the permission code.
+        Assert.Equal("worker_stopped_after_permission_rejection", completion.Error!.Code);
+        Assert.Null(completion.ExitCode);
         // The scratch area is a second permitted root; a path outside both roots is refused.
         var outcomes = Messages().Where(m => m.TryGetProperty("permissionReply", out _))
             .Select(m => m.GetProperty("permissionReply").GetProperty("result").GetProperty("outcome")).ToArray();
@@ -65,6 +75,11 @@ public sealed class OpenCodeWorkerAdapterTests : IDisposable
         Assert.Equal("reject", outcomes[1].GetProperty("optionId").GetString());
         Assert.Contains(completion.StandardOutput, line => line.StartsWith("[permission] tc-0 allow", StringComparison.Ordinal));
         Assert.Contains(completion.StandardOutput, line => line.StartsWith("[permission] tc-1 reject", StringComparison.Ordinal));
+        // The evidence names the refused path, so the escalation is visible to the operator.
+        var facts = RunFactsElement(completion.StandardOutput);
+        Assert.Equal(2, facts.GetProperty("permission_requests").GetInt32());
+        Assert.Equal(1, facts.GetProperty("permission_rejections").GetInt32());
+        Assert.Contains("/outside/file", facts.GetProperty("rejected_paths").EnumerateArray().Select(p => p.GetString()));
     }
 
     [Fact] public async Task ScratchDirectoryIsCreatedAndExportedToTheServerProcess()
