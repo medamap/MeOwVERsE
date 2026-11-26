@@ -6,6 +6,10 @@ models.extend(m for m in os.environ.get('KKT_OPENCODE_EXTRA_MODELS', '').split('
 current = models[0]
 cwd = os.getcwd()
 def send(value): print(json.dumps(value), flush=True)
+def log(value):
+    path=os.environ.get('KKT_OPENCODE_LOG')
+    if path:
+        with open(path,'a') as f: f.write(json.dumps(value)+'\n')
 def result(i, value): send({'jsonrpc':'2.0','id':i,'result':value})
 def error(i, code, message): send({'jsonrpc':'2.0','id':i,'error':{'code':code,'message':message}})
 def catalog(): return [{'id':'model','currentValue':current,'options':[{'value':m,'name':m} for m in models]}]
@@ -29,6 +33,14 @@ for line in sys.stdin:
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','locations':[{'path':cwd+'/inside.txt'}], 'rawInput':{'directories':[cwd]}}
             if os.environ.get('KKT_PERMISSION_OUTSIDE') == '1': tool['rawInput']={'path':'/outside/file'}
             send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'always','kind':'allow_always','name':'Always'},{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
+        if scenario == 'scratch':
+            # The scratch area is a second permitted root: its own path and an outside path are both requested.
+            scratch=os.environ.get('KK_SCRATCH_DIR','')
+            log({'scratchDir':scratch})
+            for index, path in enumerate((os.path.join(scratch,'scratch.cpp'), '/outside/file')):
+                tool={'toolCallId':'tc-'+str(index),'title':'write','kind':'execute','status':'pending','rawInput':{'path':path}}
+                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
+                log({'permissionReply':json.loads(next(sys.stdin))})
         # Terminal-shape scenarios: the session ends right after a failure, or recovers from it.
         if scenario in ('rejection-stop','rejection-recovered'):
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','rawInput':{'path':'/outside/file'}}

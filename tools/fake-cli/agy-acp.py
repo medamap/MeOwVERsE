@@ -82,6 +82,15 @@ for line in sys.stdin:
                 log(dict(permissionReply=json.loads(next(sys.stdin))))
             send(dict(id='unsupported', method='terminal/create', params={}))
             log(dict(unsupportedReply=json.loads(next(sys.stdin))))
+        if scenario == 'scratch':
+            # The scratch area is a second permitted root: its own path and an outside path are both requested.
+            scratch = os.environ.get('KK_SCRATCH_DIR', '')
+            log(dict(scratchDir=scratch))
+            for i, path in enumerate((os.path.join(scratch, 'scratch.cpp'), '/outside-secret/file')):
+                send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
+                    toolCall=dict(title='write-' + str(i), rawInput=dict(path=path)),
+                    options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
+                log(dict(permissionReply=json.loads(next(sys.stdin))))
         update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='hello ')))
         update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='world\nlast')))
         update(dict(sessionUpdate='tool_call', title='write'))

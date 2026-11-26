@@ -272,4 +272,38 @@ public sealed class AgyAcpWorkerAdapterTests : IDisposable
         Assert.Null(decision.OptionId);
         Assert.Equal("[permission] deny ", decision.LogLine);
     }
+
+    [Fact]
+    public async Task ScratchPathIsAllowedAndOutsidePathIsRejected()
+    {
+        await using var adapter = Adapter("scratch");
+        var result = await adapter.SpawnAsync(Request()).WaitAsync(Timeout);
+        var completion = await result.Completion!.WaitAsync(Timeout);
+        Assert.Null(completion.Error);
+        // The scratch area is a second permitted root; a path outside both roots is refused.
+        Assert.Contains("[permission] allow write-0", completion.StandardOutput);
+        Assert.Contains("[permission] deny write-1", completion.StandardOutput);
+        var outcomes = Messages().Where(m => m.TryGetProperty("permissionReply", out _))
+            .Select(m => m.GetProperty("permissionReply").GetProperty("result").GetProperty("outcome")).ToArray();
+        Assert.Equal(2, outcomes.Length);
+        Assert.Equal("allow-id", outcomes[0].GetProperty("optionId").GetString());
+        Assert.Equal("reject-id", outcomes[1].GetProperty("optionId").GetString());
+    }
+
+    [Fact]
+    public async Task ScratchDirectoryIsCreatedAndExportedToTheServerProcess()
+    {
+        await using var adapter = Adapter("scratch");
+        var scratch = WorkerScratchDirectory.For(directory);
+        var result = await adapter.SpawnAsync(Request()).WaitAsync(Timeout);
+        Assert.True(result.Succeeded);
+        // The scratch area exists and is not removed when the run ends.
+        Assert.True(Directory.Exists(scratch));
+        await result.Completion!.WaitAsync(Timeout);
+        Assert.True(Directory.Exists(scratch));
+        // The server process inherited the scratch location through the environment.
+        var inherited = Assert.Single(Messages(), m => m.TryGetProperty("scratchDir", out _))
+            .GetProperty("scratchDir").GetString();
+        Assert.Equal(Path.GetFullPath(scratch), inherited);
+    }
 }
