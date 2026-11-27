@@ -438,6 +438,18 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,
             a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome,a.worker_pid
             FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk;
+        """,
+        """
+        -- Verdict prompts (design D1). Additive only: a new table, no existing table is touched,
+        -- so the verdicts ledger and its hash chain stay byte-for-byte what they were.
+        CREATE TABLE verdict_prompts (
+            verdict_id TEXT PRIMARY KEY NOT NULL REFERENCES verdicts(verdict_id),
+            ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            prompt TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','delivered','superseded')),
+            delivered_session_id TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE INDEX verdict_prompts_ticket_state ON verdict_prompts(ticket_id,state);
         """];
 
 

@@ -20,6 +20,7 @@ public static class DependencyInjection
         services.AddTicketingSqlite(connectionString);
         services.AddJudgment();
         services.TryAddSingleton<IVerdictLedger, SqliteVerdictLedger>();
+        services.TryAddSingleton<IVerdictPromptStore, SqliteVerdictPromptStore>();
         return services;
     }
 }

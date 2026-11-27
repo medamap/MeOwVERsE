@@ -95,7 +95,7 @@ public sealed class SnapshotCliTests : IDisposable
         var project = snapshot.GetProperty("project"); Assert.Equal(JsonValueKind.Null, project.GetProperty("id").ValueKind);
         Assert.Equal(new DirectoryInfo(root).Name, project.GetProperty("name").GetString());
         Assert.Equal("SBX-", project.GetProperty("ticket_prefix").GetString()); Assert.Equal("Project prompt", project.GetProperty("summary").GetString());
-        Assert.Equal(25, project.GetProperty("db_schema_version").GetInt32());
+        Assert.Equal(26, project.GetProperty("db_schema_version").GetInt32());
         var milestones = snapshot.GetProperty("milestones"); Assert.Equal(2, milestones.GetArrayLength());
         Assert.Equal("Seven done", milestones[0].GetProperty("progress_note").GetString());
         Assert.Equal(at, milestones[0].GetProperty("progress_note_at").GetDateTimeOffset()); Assert.Equal("boss", milestones[0].GetProperty("progress_note_by").GetString());

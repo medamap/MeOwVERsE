@@ -69,6 +69,7 @@
 | reports | report_id PK, ticket_id FK, seq, body_ref（MewMew パス）, claims_json, submitted_by FK, submitted_at | seq はチケット内で連番 |
 | verifications | verification_id PK, report_id FK, claim_index, result, actual_value, verified_at | claim 毎に1行 |
 | verdicts | verdict_id PK, ticket_id FK, stage, decision, reason_code, reason, judge_actor_id FK, model, session_ref, decided_at, reverses_verdict_id FK（NULL可）, prev_hash, entry_hash | 追記専用。entry_hash にユニーク索引。チェーン検証を doctor が行う |
+| verdict_prompts | verdict_id PK FK verdicts, ticket_id FK, prompt, state, delivered_session_id（NULL可）, created_at, updated_at | reject 判定に付された受付指示。台帳本体には列を持たせない |
 | archives | archive_id PK, ticket_id FK, seq, action_kind, zip_path, zip_hash, manifest_ref, created_at | |
 | force_authorizations | authorization_id PK, kind（force / acceptance / delegation), scope_json（対象プロジェクト・開発マイルストン・操作種別）, granted_by FK, granted_at, expires_at（NULL可）, note, revoked_at（NULL可） | 承認文脈と包括委任（FR-T08 / FR-T11）を同じ仕組みで管理する。委任は対象マイルストンの完了でも終了する |
 | force_operations | operation_id PK, ticket_id FK, from_status, to_status, authorization_id FK, executed_by FK, reason, executed_at | |
@@ -379,3 +380,14 @@ ARCHIVE-REBUILD 追記の「正常 ZIP が既存なら何も変更せず成功�
 ## 追記: REGISTRY-SELECT の対象解決
 
 schema v21（0021、REGISTRY-SELECT）は `meta.selection_model=root-identity-v21` を記録する。対象は明示 DB → root marker `.meowverse/project.json` → `--project <id>` と登録簿の順で解決し、`project_selection` は legacy・情報用として残る。
+
+## 追記: PROMPT-2 の verdict 受付指示
+
+schema v26（0026、PROMPT-2）は `verdict_prompts` を新設する。既存の表は一切変更しない。verdicts 台帳は追記専用のハッシュチェーンであり、本テーブルへ列を足したり既存行を更新したりしない。
+
+| verdict_prompts | verdict_id PK FK verdicts, ticket_id FK tickets, prompt, state（pending／delivered／superseded）, delivered_session_id（NULL可）, created_at, updated_at |
+|---|---|
+
+state は `pending`／`delivered`／`superseded` の3値。`delivered_session_id` はその指示を消費した試行のセッション ID で、未消費は NULL。ticket_id と state の索引を持つ。
+
+指示は reject 判定に付されたときだけ保存され（`kk verdict --result reject --prompt|--prompt-file`）、次の実行（spawn または resume）で配送される。配送は実行が受理された時点で確定し、受理前に失敗した実行では pending のまま残る。保存済み指示より明示プロンプトが優先され、その場合保存済み指示は superseded として消費記録が残る。新しい判定が記録された時点で、そのチケットの pending 指示は superseded になる（session は記録しない）。
