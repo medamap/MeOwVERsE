@@ -7,6 +7,7 @@ import time
 
 scenario = os.environ.get('KKT_AGY_SCENARIO', 'success')
 log_path = os.environ['KKT_AGY_LOG']
+current_model = os.environ.get('KKT_AGY_CURRENT_MODEL', 'model-a')
 if '--version' in sys.argv:
     print('agy 1.5.12-fake')
     sys.exit(0)
@@ -33,6 +34,11 @@ def error(req, message):
     send(dict(id=req['id'], error=dict(code=-32000, message=message)))
 
 
+def catalog(current=None):
+    return dict(currentModelId=current or current_model,
+                availableModels=[dict(modelId=m, name=m) for m in ('model-a', 'model-b')])
+
+
 log(dict(args=sys.argv[1:], cwd=os.getcwd()))
 for line in sys.stdin:
     req = json.loads(line)
@@ -52,23 +58,27 @@ for line in sys.stdin:
         else:
             if method == 'session/load':
                 update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='replay\n')))
-            catalog = dict(currentModelId='model-a', availableModels=[dict(modelId=m, name=m) for m in ('model-a', 'model-b')])
-            result = dict(sessionId='' if scenario == 'no-id' else 'opaque-session', models=catalog)
+            cat = catalog()
+            result = dict(sessionId='' if scenario == 'no-id' else 'opaque-session', models=cat)
             if scenario == 'top-level-models':
                 result.pop('models')
-                result.update(catalog)
+                result.update(cat)
             elif scenario == 'missing-current-model':
-                catalog.pop('currentModelId')
+                cat.pop('currentModelId')
             elif scenario == 'missing-available-models':
-                catalog.pop('availableModels')
+                cat.pop('availableModels')
             elif scenario == 'invalid-model-id':
-                catalog['availableModels'][0]['modelId'] = ''
+                cat['availableModels'][0]['modelId'] = ''
             reply(req, result)
     elif method == 'session/set_model':
         if scenario == 'model-error':
             error(req, 'Model selection unsupported')
+        elif scenario == 'no-model-setting':
+            # The transport implements no model setting at all.
+            send(dict(id=req['id'], error=dict(code=-32601, message='Method not found')))
         else:
-            reply(req, {})
+            current_model = req.get('params', {}).get('modelId', current_model)
+            reply(req, dict(models=catalog(current_model)))
     elif method == 'session/prompt':
         if scenario == 'interruptible':
             # Keep reading so cancellation notifications are captured.

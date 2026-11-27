@@ -82,17 +82,21 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     public async Task<ExecutionResult> ResumeExecution(TicketId ticketId, ActorId actorId,
-        CancellationToken cancellationToken = default, string? promptReference = null, string? intentId = null)
+        CancellationToken cancellationToken = default, string? promptReference = null, string? intentId = null,
+        string? modelOverride = null)
     {
         await gate.WaitAsync(cancellationToken);
         IDisposable? owner = null; ExecutionIntent? intent = null;
         try
         {
-            var replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference);
+            // The effective model is the override when given, and the recorded session's model
+            // otherwise. It is read up front so the replay identity carries it from the start.
+            var effectiveModel = modelOverride ?? sessions.GetByTicket(ticketId).LastOrDefault()?.Model;
+            var replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference, effectiveModel);
             if (replay is not null) return replay;
             owner = intents.TryAcquire();
             if (owner is null) return Failure("supervisor_busy", "Another supervisor owns this project.");
-            replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference);
+            replay = Replay(intentId, ticketId, actorId, "resume", null, promptReference, effectiveModel);
             if (replay is not null) return replay;
             if (intents.Recover(clock.UtcNow)) return Failure("recovery_required", "Resolve execution uncertainty before launching.");
             var stale = await EnsureFreshAuth(actorId, cancellationToken);
@@ -105,12 +109,23 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             // A manual actor has no CLI kind of its own: manual sessions only resume manual sessions.
             if (previous.WorkerActorId != actorId || (manual ? previous.CliKind != CliKind.Manual : previous.CliKind != actor.CliKind))
                 return Failure("session_owner_mismatch", "Recorded session belongs to another actor or CLI.");
+            // A model override is validated against the same allowed models spawn uses.
+            if (modelOverride is not null)
+            {
+                var allowed = actor.ProbeSnapshot?.Models ?? [];
+                if (!allowed.Contains(modelOverride, StringComparer.Ordinal))
+                    return Failure("resume_model_not_allowed",
+                        $"Model '{modelOverride}' is not among the models allowed for actor '{actorId.Value}'.");
+            }
             Provenance? provenance;
             try { provenance = JsonSerializer.Deserialize<Provenance>(previous.CaptureProvenance); }
             catch (JsonException) { return Failure("resume_context_missing", "Recorded invocation context is invalid."); }
             if (provenance?.Request is null || provenance.Request.TicketId != ticketId.Value)
                 return Failure("resume_context_missing", "Recorded invocation context is missing or belongs to another ticket.");
             var request = promptReference is null ? provenance.Request : provenance.Request with { PromptReference = promptReference };
+            // The effective model is the override when given, and the recorded model otherwise.
+            effectiveModel ??= previous.Model;
+            request = request with { Model = effectiveModel };
             request = request with { WorkingDirectory = intents.ResolveWorkspace(request.WorkingDirectory) };
             // Auditor-approved §8.5: durable execution control history precedes existence verification.
             intent = Reserve(intentId, ticketId, actorId, actor!, "resume", request, previous);
@@ -128,7 +143,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
             if (observer is not null) await observer.Observe("launching", intent);
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
-                request.Sandbox, previous.Model, request.PromptReference), cancellationToken);
+                request.Sandbox, effectiveModel, request.PromptReference, ResumePrompt(request.PromptReference)),
+                cancellationToken);
             var result = await AcceptSpawn(ticketId, actorId, previous.CliKind, request, resumed, "resume", intent, owner,
                 expectedId: previous.ExternalSessionId, bodyId: previous.ExternalSessionPk);
             if (result.Succeeded) owner = null;
@@ -138,13 +154,51 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         finally { try { RetainOrRelease(owner, intent); } finally { gate.Release(); } }
     }
 
-    private ExecutionResult? Replay(string? id, TicketId ticket, ActorId actor, string operation, SpawnRequest? request, string? promptReference = null)
+    /// <summary>The readable prompt delivered to a resumed worker. The context file is the payload
+    /// of record, so its content is what the worker reads; the operator instruction it carries is
+    /// also repeated verbatim, so the worker sees it as text and not only as a JSON field.</summary>
+    private static string? ResumePrompt(string? promptReference)
+    {
+        if (string.IsNullOrWhiteSpace(promptReference)) return null;
+        try
+        {
+            if (!File.Exists(promptReference)) return null;
+            var content = File.ReadAllText(promptReference);
+            if (string.IsNullOrWhiteSpace(content)) return null;
+            var instruction = OperatorInstruction(content);
+            return instruction is null ? content : $"{InstructionHeading}{Environment.NewLine}{instruction}{Environment.NewLine}{content}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { return null; }
+    }
+
+    /// <summary>The heading that introduces the operator instruction in the delivered prompt.</summary>
+    private const string InstructionHeading = "# Operator instruction";
+
+    /// <summary>The operator instruction recorded in a context file, read back verbatim.</summary>
+    private static string? OperatorInstruction(string context)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(context);
+            if (!document.RootElement.TryGetProperty("operator_instruction", out var field)) return null;
+            return field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Returns the recorded attempt of an intent bound to this exact request, or null.</summary>
+    /// <param name="requestedModel">The effective model of this call; null leaves it uncompared.</param>
+    private ExecutionResult? Replay(string? id, TicketId ticket, ActorId actor, string operation, SpawnRequest? request,
+        string? promptReference = null, string? requestedModel = null)
     {
         if (id is null || intents.Get(id) is not { } existing) return null;
         var provenance = JsonSerializer.Deserialize<Provenance>(existing.RequestJson);
         if (existing.TicketId != ticket.Value || existing.ActorId != actor.Value || provenance?.Operation != operation ||
             (request is not null && provenance.Request != request) ||
-            (promptReference is not null && provenance?.Request.PromptReference != promptReference))
+            (promptReference is not null && provenance?.Request.PromptReference != promptReference) ||
+            // Another model is another request: the intent stays bound to the recorded one.
+            (requestedModel is not null && provenance?.Request.Model != requestedModel))
             return Failure("intent_request_mismatch", "Intent ID is bound to another request.");
         var recorded = existing.AttemptId is { } attempt ? sessions.Get(attempt) : null;
         return recorded is not null && existing.State is "accepted" or "finished"

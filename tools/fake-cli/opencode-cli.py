@@ -17,6 +17,8 @@ for line in sys.stdin:
     try: msg=json.loads(line)
     except Exception: print('OpenCode diagnostic noise', flush=True); continue
     i, method, p = msg.get('id'), msg.get('method'), msg.get('params', {})
+    # Every request is captured, so a test can assert what the worker was actually prompted with.
+    log(msg)
     if method == 'initialize': result(i, {'protocolVersion':1,'agentInfo':{'name':'OpenCode','version':'1.19.6'},'agentCapabilities':{'loadSession':True}})
     elif method in ('session/new','session/load'):
         if scenario == 'probe-fail': error(i, -32000, 'not logged in'); continue
@@ -26,7 +28,10 @@ for line in sys.stdin:
         if method == 'session/new' or scenario == 'load-mismatch': response['sessionId'] = 'ses_mismatched' if scenario == 'load-mismatch' else sid
         result(i, response)
     elif method == 'session/set_config_option':
-        if p.get('value') not in models: error(i,-32602,'Invalid params: model not found: '+str(p.get('value')))
+        if scenario == 'no-model-setting':
+            # The transport implements no model setting at all.
+            error(i, -32601, 'Method not found')
+        elif p.get('value') not in models: error(i,-32602,'Invalid params: model not found: '+str(p.get('value')))
         else: current=p['value']; result(i, {'configOptions':catalog()})
     elif method == 'session/prompt':
         if scenario == 'permission':
