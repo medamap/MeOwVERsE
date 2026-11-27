@@ -47,11 +47,13 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
         if (!CodexSessionIdCapture.IsValid(request.RecordedSessionId))
             return Task.FromResult(SpawnResult.Failed(ProtocolError("invalid_session_id", "Invalid recorded session ID.")));
         // This CLI does not inherit configuration on resume; explicitly reapply the recorded settings.
+        // The requested model is passed exactly as spawn passes its own, so a resume model override
+        // reaches the session instead of the recorded one.
         // Sandbox belongs to exec, before the resume subcommand. Never use --last.
         return StartAsync("resume", request.WorkingDirectory,
             ["exec", "--json", "--skip-git-repo-check", "-s", request.Sandbox,
              "-c", "sandbox_workspace_write.network_access=true", "-m", request.Model,
-             "resume", "--", request.RecordedSessionId, request.PromptReference],
+             "resume", "--", request.RecordedSessionId, request.Prompt],
             request.RecordedSessionId, cancellationToken);
     }
 

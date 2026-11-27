@@ -18,7 +18,11 @@ kk --actor worker resume KKT-0123
 
 非 boss に許されるこの bridge は、Active な登録済み非 system Actor、現在 in_progress、そのチケットに外部セッション本体が一つ以上あることが条件です。セッションの終了状態は問いません。手動操作として実行者と理由が記録されます。実行中にも条件が成立するため、この遷移をプロセス停止の代用にしないでください。任意の外部会話を取り込む登録コマンドではありません。
 
-resume は rejected／interrupted から、DB の記録済み ID、同じ worker・CLI を使います。モデルは前の試行、sandbox と作業場所は保存された呼び出し来歴を使います。CLI の resume に `--model`、`--sandbox`、任意 ID、`--last` はありません。Codex アダプターは記録済みモデルと sandbox を明示して再適用します。OpenCode はモデルを明示しますが、sandbox は助言扱いです。
+resume は rejected／interrupted から、DB の記録済み ID、同じ worker・CLI を使います。sandbox と作業場所は保存された呼び出し来歴を使います。CLI の resume に任意 ID、`--last`、`--sandbox` はありません。Codex アダプターは記録済みモデルと sandbox を明示して再適用します。OpenCode はモデルを明示しますが、sandbox は助言扱いです。
+
+`--model` を渡すと前回セッションの記録モデルではなく指定モデルで再開し、新しい試行の記録には実際に使ったモデルが残ります。指定モデルはその actor の probe が返したモデルの一つでなければならず、外れると `resume_model_not_allowed` で何も起動せずに失敗します。適用できない輸送では `resume_model_unsupported` で明示的に失敗し、旧モデルのまま進むことはありません。省略時は従来どおり記録済みモデルを使います。
+
+`--prompt`（または `--prompt-file`）は、その場で書いた新しい指示をワーカーへ渡す口です。両者は排他で、空白だけの指示は引数エラーです。指示文はそのまま `MewMew/Context/<ticket>/resume-<生成ID>.json` の `operator_instruction` に原文で残り、worker が読むプロンプト本文にも含まれます。卻下理由の一覧と同じファイルに載るため、ワーカーが読む文脈と監査が読み戻す記録が一致します。
 
 CLI は MewMew の `Context/<ticket>/resume-<生成ID>.json` に指示参照、報告参照、差し戻し理由、失敗経験の文脈を作り、その参照を渡します。API worker は参照文字列をファイルとして読む機能を持たないため、この文脈ファイルが自動で展開されるとは考えないでください。
 

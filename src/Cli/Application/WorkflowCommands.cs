@@ -89,9 +89,24 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             "\nProgress is self-reported: recorded and displayed, never verified or gated. Report while the ticket is InProgress; keep notes within 1–500 characters.";
     }
 
-    public async Task<ExecutionSession> Resume(TicketId id, ActorId actor)
+    public async Task<ExecutionSession> Resume(TicketId id, ActorId actor, string? prompt = null,
+        string? promptFile = null, string? model = null)
     {
         Required(id);
+        // The prompt and the prompt file are mutually exclusive: an operator gives one instruction.
+        if (prompt is not null && promptFile is not null)
+            throw new ArgumentException("Supply exactly one of --prompt or --prompt-file.");
+        // A prompt file is read before anything is written: an unreadable file changes no state.
+        string? instruction = prompt;
+        if (promptFile is not null)
+        {
+            try { instruction = await File.ReadAllTextAsync(promptFile); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new ArgumentException($"Prompt file could not be read: {promptFile} ({ex.Message})", ex); }
+        }
+        // A whitespace-only instruction is an operator mistake, not a silent no-op.
+        if (instruction is not null && string.IsNullOrWhiteSpace(instruction))
+            throw new ArgumentException("The operator instruction must not be blank.");
         // Persist the exact rejection and report references passed to the recorded session.
         var context = new
         {
@@ -100,13 +115,15 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             reports = reports.GetByTicket(id).Select(r => new { r.ReportId, r.BodyRef }),
             failure_context = contextFiles is null ? null : (await contextFiles.RegenerateAsync()).Files["30_open_items.md"],
             rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
-                .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation })
+                .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation }),
+            operator_instruction = instruction
         };
         var directory = Path.Combine(paths.MewMew, "Context", id.Value);
         Directory.CreateDirectory(directory);
         var reference = Path.Combine(directory, $"resume-{Guid.NewGuid():N}.json");
         File.WriteAllText(reference, JsonSerializer.Serialize(context));
-        return await Complete(id, await execution.ResumeExecution(id, actor, promptReference: reference));
+        return await Complete(id, await execution.ResumeExecution(id, actor, promptReference: reference,
+            modelOverride: model));
     }
 
     public async Task<ExecutionSession> Interrupt(TicketId id)

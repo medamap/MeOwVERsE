@@ -567,7 +567,8 @@ public static class Program
             var workflow = Deferred<WorkflowCommands>();
             app.Add("spawn", async ([Argument] string id, string? model = null, string sandbox = "workspace-write", string? prompt = null, string? progressWind = null) =>
                 Emit(await workflow.Value.Spawn(new(id), actor, model, sandbox, prompt, progressWind)));
-            app.Add("resume", async ([Argument] string id) => Emit(await workflow.Value.Resume(new(id), actor)));
+            app.Add("resume", async ([Argument] string id, string? prompt = null, string? promptFile = null, string? model = null) =>
+                Emit(await workflow.Value.Resume(new(id), actor, prompt, promptFile, model)));
             app.Add("interrupt", async ([Argument] string id) => Emit(await workflow.Value.Interrupt(new(id))));
             var supervisor = Deferred<ExecutionSupervisor>();
             app.Add("execution show", ([Argument] string id) => Emit(supervisor.Value.GetIntent(id) ?? throw new ArgumentException("Intent not found.")));

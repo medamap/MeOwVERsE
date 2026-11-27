@@ -124,7 +124,8 @@ public sealed class OpenAiCompatibleWorkerAdapter : IOpenAiCompatibleWorkerAdapt
         // Unsuccessful first attempts retain system/user. A continuation replaces that pending user turn.
         var history = conversation.Messages.ToList();
         if (history[^1].Role == ApiMessageRole.User) history.RemoveAt(history.Count - 1);
-        history.Add(new(ApiMessageRole.User, Redact(request.PromptReference, credential)));
+        // The delivered prompt is the readable content, so the operator instruction reaches the worker.
+        history.Add(new(ApiMessageRole.User, Redact(request.Prompt, credential)));
         // Redact again if credentials were rotated since the previous turn.
         history = history.Select(m => m with { Content = Redact(m.Content, credential) }).ToList();
         return Start(conversation, history, credential, cancellationToken);

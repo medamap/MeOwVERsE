@@ -41,7 +41,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
 
     public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) => Start(request.WorkingDirectory, request.Model, request.PromptReference, null, cancellationToken);
     public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default) =>
-        string.IsNullOrWhiteSpace(request.RecordedSessionId) ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID."))) : Start(request.WorkingDirectory, request.Model, request.PromptReference, request.RecordedSessionId, cancellationToken);
+        string.IsNullOrWhiteSpace(request.RecordedSessionId) ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID."))) : Start(request.WorkingDirectory, request.Model, request.Prompt, request.RecordedSessionId, cancellationToken);
 
     private Task<SpawnResult> Start(string directory, string? model, string prompt, string? recordedId, CancellationToken token)
     {
@@ -87,6 +87,8 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
                 if (!catalog.Models.Contains(model, StringComparer.Ordinal)) throw new FrameworkErrorException(new AdapterError("model_unavailable", ErrorKind.model_unavailable, "Requested model is absent from the ACP catalog."));
                 if (model != catalog.Current)
                 {
+                    // A loaded session must end up on the requested model. When the transport offers
+                    // no model setting, the resume fails explicitly instead of running on the old model.
                     var switched = await Call(run, "session/set_config_option", new { sessionId = run.SessionId, configId = "model", value = model }, "model_selection_failed");
                     if (Catalog(switched).Current != model) throw new FrameworkErrorException(Failure("model_selection_failed", "OpenCode did not apply the requested model."));
                 }
@@ -153,6 +155,8 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             if (message.TryGetProperty("error", out var rpc))
             {
                 var detail = Text(rpc, "message") ?? rpc.ToString(); if (method == "session/set_config_option" && detail.Contains("model not found", StringComparison.OrdinalIgnoreCase)) throw new FrameworkErrorException(new AdapterError("model_unavailable", ErrorKind.model_unavailable, "Requested model is unavailable.", rpc.ToString()));
+                // A transport without a model setting cannot land a requested model on a loaded session.
+                if (method == "session/set_config_option" && IsMethodUnknown(rpc, detail)) throw new FrameworkErrorException(Failure("resume_model_unsupported", "The ACP transport offers no way to change the model of a loaded session.", rpc.ToString()));
                 throw new FrameworkErrorException(Failure(errorCode, "ACP request failed: " + method, rpc.ToString()));
             }
             return message.GetProperty("result").Clone();
@@ -205,6 +209,10 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         throw new FrameworkErrorException(Failure("invalid_model_catalog", "Missing or invalid ACP model configOption."));
     }
     private static AdapterError Failure(string code, string message, object? details = null) => new(code, ErrorKind.unknown, message, details);
+    /// <summary>The peer answered that it does not implement the requested method.</summary>
+    private static bool IsMethodUnknown(JsonElement rpc, string detail) =>
+        (rpc.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == -32601) ||
+        detail.Contains("Method not found", StringComparison.OrdinalIgnoreCase);
     private static async Task DrainError(Run run) { while (await run.Process.StandardError.ReadLineAsync() is { } line) run.Error.Add(line); }
     private static async Task Close(Run run)
     {

@@ -110,10 +110,17 @@ project wind の位置引数を省略すると現設定を読み、値を渡す�
 
 ```sh
 kk --actor worker resume KKT-0123
+kk --actor worker resume KKT-0123 --prompt '直した指示: テストを先に直せ'
+kk --actor worker resume KKT-0123 --prompt-file ./correction.md
+kk --actor worker resume KKT-0123 --model fake-model-secondary
 kk --actor operator interrupt KKT-0123
 ```
 
-どちらも位置引数 ID が必須で、固有のオプションはありません。resume は rejected／interrupted の記録済み会話を同じ worker・CLI で継続します。保存されたモデル・sandbox・作業場所を用い、`--model`／`--sandbox`／任意 session／`--last` は受けません。再開用の報告・差し戻し参照ファイルを作り、その参照を渡します。
+どちらも位置引数 ID が必須です。resume は rejected／interrupted の記録済み会話を同じ worker・CLI で継続します。保存された sandbox・作業場所を用い、任意 session／`--last`／`--sandbox` は受けません。再開用の報告・差し戻し参照ファイルを作り、その参照を渡します。
+
+`--prompt` と `--prompt-file` は排他で、どちらも省略できます。指示文はそのまま `MewMew/Context/<ticket>/resume-<生成ID>.json` の `operator_instruction` に原文で残り、worker が読むプロンプト本文にも含まれます。空白だけの指示は引数エラーです。`--prompt-file` は UTF-8 として読み、ファイルは移動しません。読めないファイルは状態を何も変えずに明示的に失敗します。
+
+`--model` は前回セッションの記録モデルではなく指定モデルで再開します。指定モデルはその actor の probe が返したモデルの一つでなければならず、外れると `resume_model_not_allowed` で何も起動せずに失敗します。適用できない輸送（モデルの変更手段を持たない ACP など）では `resume_model_unsupported` で明示的に失敗し、旧モデルのまま進むことはありません。
 
 interrupt は別 CLI から待機中の管理 CLI へ停止を要求します。クラッシュ後の自動接続や、API 提供側での課金停止を保証する操作ではありません。応答と show を確認し、不確定なら次の復旧へ進みます。
 

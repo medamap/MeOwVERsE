@@ -50,7 +50,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClass
     public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default) =>
         string.IsNullOrWhiteSpace(request.RecordedSessionId)
             ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID.")))
-            : Start(request.WorkingDirectory, request.Sandbox, request.Model, request.PromptReference,
+            : Start(request.WorkingDirectory, request.Sandbox, request.Model, request.Prompt,
                 request.RecordedSessionId, cancellationToken);
 
     private Task<SpawnResult> Start(string directory, string sandbox, string? model, string prompt,
@@ -117,7 +117,14 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClass
                 if (!models.Contains(model, StringComparer.Ordinal))
                     throw new FrameworkErrorException(Failure("model_not_available", "Requested model is unavailable.", models));
                 if (model != current)
-                    await Call(run, "session/set_model", new { sessionId = run.SessionId, modelId = model }, "model_selection_failed");
+                {
+                    // A loaded session must end up on the requested model. When the transport offers
+                    // no model setting, the resume fails explicitly instead of running on the old model.
+                    var switched = await Call(run, "session/set_model", new { sessionId = run.SessionId, modelId = model }, "model_selection_failed");
+                    var applied = Catalog(switched);
+                    if (applied.CurrentModelId != model)
+                        throw new FrameworkErrorException(Failure("model_selection_failed", "Antigravity did not apply the requested model."));
+                }
             }
             if (!active.TryAdd(run.SessionId, run))
                 throw new FrameworkErrorException(Failure("session_already_running", "Session already has a running process."));
@@ -203,6 +210,10 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClass
             if (message.TryGetProperty("error", out var rpcError))
             {
                 var detail = Text(rpcError, "message") ?? rpcError.ToString();
+                // A transport without a model setting cannot land a requested model on a loaded session.
+                if (method == "session/set_model" && IsMethodUnknown(rpcError, detail))
+                    throw new FrameworkErrorException(Failure("resume_model_unsupported",
+                        "The ACP transport offers no way to change the model of a loaded session.", rpcError.ToString()));
                 // Authentication is the reason itself, so it outranks any operation-specific code.
                 var auth = IsAuth(detail);
                 throw new FrameworkErrorException(new AdapterError(auth ? "auth_required" : errorCode,
@@ -276,6 +287,10 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClass
     }
     private static bool IsAuth(string message) => new[] { "auth", "sign in", "sign-in", "login", "log in", "unauthorized" }
         .Any(s => message.Contains(s, StringComparison.OrdinalIgnoreCase));
+    /// <summary>The peer answered that it does not implement the requested method.</summary>
+    private static bool IsMethodUnknown(JsonElement rpc, string detail) =>
+        (rpc.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() == -32601) ||
+        detail.Contains("Method not found", StringComparison.OrdinalIgnoreCase);
     private static AdapterError Failure(string code, string message, object? details = null) => new(code, ErrorKind.unknown, message, details);
 
     private static async Task DrainError(Run run)

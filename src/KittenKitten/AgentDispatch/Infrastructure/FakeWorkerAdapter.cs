@@ -54,9 +54,11 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
     {
         if (!CodexSessionIdCapture.IsValid(request.RecordedSessionId))
             return Task.FromResult(SpawnResult.Failed(ProtocolError("invalid_session_id", "Invalid recorded session ID.")));
+        // The recorded model and the delivered prompt reach the scenario output, so a test can
+        // assert which model the resumed session ran on and what the worker actually read.
         return StartAsync(invocation, "resume", request.WorkingDirectory,
             ["--session-id", request.RecordedSessionId, "--sandbox", request.Sandbox,
-             "--model", request.Model, "--prompt", request.PromptReference], request.RecordedSessionId, cancellationToken);
+             "--model", request.Model, "--prompt", request.Prompt], request.RecordedSessionId, cancellationToken);
     }
 
     public Task<ProbeResult> ProbeAsync(CancellationToken cancellationToken = default) =>
