@@ -37,14 +37,14 @@ public sealed class TrustAnchorV25Tests : IDisposable
     public void AV25DatastoreIssuesAndVerifiesAGeneration()
     {
         // The datastore is at the schema version the anchor gates now accept.
-        Assert.Equal("25", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("26", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
 
         Store.Initialize("operator");
         Sql("INSERT INTO events VALUES('event-0001','now','operator',NULL,'ProjectStarted','{}',0,0)");
         var generation = Store.Checkpoint("operator");
 
-        // The generation is issued under the v25 schema version and its chain verifies.
-        Assert.Equal(25L, generation.SchemaVersion);
+        // The generation is issued under the current schema version and its chain verifies.
+        Assert.Equal(26L, generation.SchemaVersion);
         Assert.Equal(1L, generation.Seq);
         Assert.NotEmpty(generation.AnchorDigest);
         Assert.Empty(Store.Inspect());

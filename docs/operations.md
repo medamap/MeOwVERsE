@@ -93,6 +93,21 @@ Branches 段は `git status --porcelain` を検査し、ウィザード由来の
 
 `resume <ticket>` は rejected / interrupted から、DB に保存した external_session_id を再利用する。差し戻しと報告の参照を再開文脈に含む。推測 ID や `--last` を使わない。`interrupt <ticket>` は別 CLI から待機中の実行へ中断要求を送る。モデル変更や force でエラーを隠さない。
 
+#### 差し戻しに直した指示を付ける（PROMPT-2）
+
+差し戻し（reject）の时候に、次の実行へ届ける直した指示を `--prompt` か `--prompt-file` で付けられる。両方を同時に指定、accept／fail への指定、空白だけ、読めないファイルはいずれも引数エラーで、判定も保存もされない。
+
+```
+kk verdict <ticket> --result reject --reason "<理由>" --reason-code <code> --reason-location <path> \
+  --model <model> --session <session> --prompt "<直した指示文>"
+```
+
+指示は `verdict_prompts` に pending として保存され、そのチケットの次の `spawn` か `resume` で配送される。`resume` では文脈 JSON の `verdict_instruction`（verdict_id と原文）に入り、ワーカーの読む本文にも原文が含まれる。`spawn` では合成プロンプトの専用節として原文が含まれ、実行意図の記録に残る。配送が確定するのは実行が受理された時点なので、受理前に失敗した実行では指示は pending のまま残る。
+
+明示プロンプトを渡した実行では保存済み指示はその実行で superseded になり、消費したセッション ID が記録される。新しい判定が記録された時点で、そのチケットの pending 指示は superseded になる。
+
+`show <ticket>` の `verdict_prompts` が、指示の state（pending／delivered／superseded）と消費したセッション ID を示す。届け待ちの指示があるかどうかは DB を直接見ずにこれで確認する。
+
 worker が正常終了して ticket が in_progress のままでも、その ticket に外部セッション本体の記録が一つ以上あれば、登録済みの非 system actor（operator 等）は `transition <ticket> --to interrupted --reason '中断理由'` で再開待ちにできる。セッションの状態は問わず、操作 actor と理由を従来どおり記録する。これは supervisor 管理の実行中にも同じ条件で適用され、プロセス停止が必要なら `interrupt` を使う。他の手動 transition は引き続き boss 専用で、cancel の boss 制限と accept の最終受理経路は変わらない。
 
 表外の状態修復には boss の理由付き `force-grant --reason ...` が発行する一回限りの承認、または範囲の合う有効な委任を使う。`force <ticket> --to <state> --reason <reason> --auth <authorization-id>` は理由と承認者・実行者を記録する。

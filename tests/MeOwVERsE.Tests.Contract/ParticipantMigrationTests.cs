@@ -41,7 +41,7 @@ public sealed class ParticipantMigrationTests : IDisposable
     private void CreateV23()
     {
         var migrations = Migrations();
-        Assert.Equal(25, migrations.Length);
+        Assert.Equal(26, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(23)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','23')");
@@ -64,7 +64,7 @@ public sealed class ParticipantMigrationTests : IDisposable
 
         Assert.Equal(actors, Rows("SELECT * FROM actors ORDER BY actor_id"));
         Assert.Equal(tickets, Rows("SELECT ticket_id,title,kind,status,created_at,updated_at FROM tickets ORDER BY ticket_id"));
-        Assert.Equal("[[\"25\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0024'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
     }
@@ -90,7 +90,7 @@ public sealed class ParticipantMigrationTests : IDisposable
     {
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"25\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='participants'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='participant_actors'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0024'"));

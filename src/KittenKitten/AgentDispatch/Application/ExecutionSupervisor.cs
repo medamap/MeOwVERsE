@@ -155,8 +155,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     }
 
     /// <summary>The readable prompt delivered to a resumed worker. The context file is the payload
-    /// of record, so its content is what the worker reads; the operator instruction it carries is
-    /// also repeated verbatim, so the worker sees it as text and not only as a JSON field.</summary>
+    /// of record, so its content is what the worker reads; the instructions it carries are also
+    /// repeated verbatim, so the worker sees them as text and not only as JSON fields.</summary>
     private static string? ResumePrompt(string? promptReference)
     {
         if (string.IsNullOrWhiteSpace(promptReference)) return null;
@@ -166,7 +166,11 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             var content = File.ReadAllText(promptReference);
             if (string.IsNullOrWhiteSpace(content)) return null;
             var instruction = OperatorInstruction(content);
-            return instruction is null ? content : $"{InstructionHeading}{Environment.NewLine}{instruction}{Environment.NewLine}{content}";
+            var verdict = VerdictInstruction(content);
+            var heading = string.Empty;
+            if (instruction is not null) heading += $"{InstructionHeading}{Environment.NewLine}{instruction}{Environment.NewLine}";
+            if (verdict is not null) heading += $"{VerdictHeading}{Environment.NewLine}{verdict}{Environment.NewLine}";
+            return heading.Length == 0 ? content : heading + content;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return null; }
@@ -174,6 +178,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
 
     /// <summary>The heading that introduces the operator instruction in the delivered prompt.</summary>
     private const string InstructionHeading = "# Operator instruction";
+
+    /// <summary>The heading that introduces the instruction stored with a rejection.</summary>
+    private const string VerdictHeading = "# Verdict instruction";
 
     /// <summary>The operator instruction recorded in a context file, read back verbatim.</summary>
     private static string? OperatorInstruction(string context)
@@ -183,6 +190,20 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             using var document = JsonDocument.Parse(context);
             if (!document.RootElement.TryGetProperty("operator_instruction", out var field)) return null;
             return field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The instruction stored with a rejection, read back verbatim from the context file.</summary>
+    private static string? VerdictInstruction(string context)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(context);
+            if (!document.RootElement.TryGetProperty("verdict_instruction", out var field)) return null;
+            if (field.ValueKind != JsonValueKind.Object) return null;
+            return field.TryGetProperty("prompt", out var prompt) && prompt.ValueKind == JsonValueKind.String
+                ? prompt.GetString() : null;
         }
         catch (JsonException) { return null; }
     }

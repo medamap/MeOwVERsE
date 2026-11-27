@@ -271,7 +271,7 @@ public sealed class VerificationTests : IDisposable
             Execute("DROP TABLE verifications");
         }
         using (var db = new SqliteTicketingDatabase(connection)) { }
-        Assert.Equal("25", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("26", Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.EndsWith("Z", Scalar("SELECT value FROM meta WHERE key='migration:0004'"));
         Assert.Equal(ticket, Scalar("SELECT ticket_id || ':' || status || ':' || title FROM tickets"));
         Assert.Equal(events, Scalar("SELECT group_concat(payload_json) FROM events"));

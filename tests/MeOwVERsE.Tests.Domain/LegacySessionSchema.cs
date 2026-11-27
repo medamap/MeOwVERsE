@@ -3,9 +3,15 @@ namespace MeOwVERsE.Tests.Domain;
 // Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
+    // Undo the verdict prompt migration so a replay from an older schema can run again.
+    // The new table is dropped and the migration marker is removed.
+    internal const string RestoreV25 = """
+        DROP TABLE IF EXISTS verdict_prompts;
+        DELETE FROM meta WHERE key='migration:0026';
+        """;
     // Undo the worker PID migration so a replay from an older schema can run again.
     // The sessions view is rebuilt without the new column and the attempt table loses it.
-    internal const string RestoreV24 = """
+    internal const string RestoreV24 = RestoreV25 + """
         DROP VIEW sessions;
         CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,
             a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,

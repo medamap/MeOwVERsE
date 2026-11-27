@@ -6,7 +6,8 @@ using MeOwVERsE.KittenKitten.Judgment.Domain;
 namespace MeOwVERsE.KittenKitten.Judgment.Application;
 
 public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tickets,
-    ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing, IExecutionRegistry? actorRegistry = null)
+    ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing,
+    IExecutionRegistry? actorRegistry = null, IVerdictPromptStore? promptStore = null)
 {
     // FinalAudit records an audit opinion. This operation never accepts or transitions a ticket.
     public RecordedVerdict RecordVerdict(Verdict verdict)
@@ -16,6 +17,45 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
         var result = Append(verdict);
         transaction.Commit();
         return result;
+    }
+
+    /// <summary>Records a verdict that carries the correction instruction written with it.
+    /// The instruction waits in the prompt store for the next execution of the ticket.</summary>
+    /// <param name="prompt">The correction instruction. Only a rejection carries one.</param>
+    public RecordedVerdict SubmitWithPrompt(Verdict verdict, string? prompt)
+    {
+        if (prompt is not null && verdict.Decision != VerdictDecision.Reject)
+            throw new ArgumentException("Only a reject verdict carries a correction instruction.");
+        var recorded = Submit(verdict);
+        ApplyPromptRules(verdict, prompt);
+        return recorded;
+    }
+
+    /// <summary>Records a verdict with its correction instruction without changing the ticket state.
+    /// The prompt rules are the same as for a submitted verdict.</summary>
+    public RecordedVerdict RecordVerdictWithPrompt(Verdict verdict, string? prompt = null)
+    {
+        if (prompt is not null && verdict.Decision != VerdictDecision.Reject)
+            throw new ArgumentException("Only a reject verdict carries a correction instruction.");
+        RecordedVerdict recorded;
+        using (var transaction = transactions.Begin())
+        {
+            recorded = Append(verdict);
+            ApplyPromptRules(verdict, prompt);
+            transaction.Commit();
+        }
+        return recorded;
+    }
+
+    /// <summary>A new verdict defines the ground to work from again, so the instruction waiting
+    /// for the ticket is superseded before the new one is stored. The session stays null: no run
+    /// consumed the superseded instruction.</summary>
+    private void ApplyPromptRules(Verdict verdict, string? prompt)
+    {
+        if (promptStore is null) return;
+        promptStore.SupersedePending(verdict.TicketId, verdict.DecidedAt);
+        if (prompt is not null)
+            promptStore.InsertPending(verdict.VerdictId, verdict.TicketId, prompt, verdict.DecidedAt);
     }
 
     private RecordedVerdict Append(Verdict verdict, string? authorization = null)

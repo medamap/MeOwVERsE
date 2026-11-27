@@ -36,7 +36,7 @@ public sealed class AntigravityMigrationTests : IDisposable
     {
         var migrations = (string[])typeof(SqliteTicketingDatabase)
             .GetField("Migrations", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-        Assert.Equal(25, migrations.Length);
+        Assert.Equal(26, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(21)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','21')");
@@ -49,7 +49,7 @@ public sealed class AntigravityMigrationTests : IDisposable
         var actor = registry.RegisterActor(new(new("agy-worker"), "Antigravity", ActorKind.Cli,
             DateTimeOffset.UtcNow, CliKind.Antigravity, "agy", "probe"));
         Assert.Equal(CliKind.Antigravity, registry.GetActor(actor.ActorId)!.CliKind);
-        Assert.Equal("[[\"25\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[\"antigravity\"]]", Rows("SELECT cli_kind FROM actors WHERE actor_id='agy-worker'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
     }
