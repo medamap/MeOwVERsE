@@ -73,6 +73,10 @@ for line in sys.stdin:
         if scenario == 'interruptible':
             # Keep reading so cancellation notifications are captured.
             continue
+        if scenario == 'auth-stderr':
+            # The server dies with an authentication signature on stderr and never answers.
+            print('Authentication required', file=sys.stderr, flush=True)
+            sys.exit(1)
         if scenario == 'gated':
             while not os.path.exists(log_path + '.release'):
                 time.sleep(0.01)

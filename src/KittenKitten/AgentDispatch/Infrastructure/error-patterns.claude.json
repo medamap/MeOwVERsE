@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "rules": [
+    { "kind": "auth", "patterns": ["authentication failed", "not logged in", "unauthorized"] },
+    { "kind": "quota", "patterns": ["quota exceeded", "rate limit exceeded"] },
+    { "kind": "context", "patterns": ["context window exceeded", "context length exceeded"] },
+    { "kind": "model_unavailable", "patterns": ["model unavailable", "model not found"] },
+    { "kind": "network", "patterns": ["network error", "connection refused", "connection timed out"] },
+    { "kind": "sandbox", "patterns": ["sandbox denied", "sandbox violation"] }
+  ],
+  "evidence": {
+    "note": "Seeded with the generic definition's measured patterns so the classifier intake for CliKind.ClaudeCode is a current target (boss decision 2026-11-27: Claude stays a user-selectable option). No Claude-Code-specific signature has been measured yet; specific patterns are added only from measured samples, via the ERR-2 unknown-signature path."
+  }
+}

@@ -65,3 +65,6 @@ else:
             print('stderr ' + str(i), file=sys.stderr)
     if scenario == 'late-failure':
         fail('stream disconnected before completion')
+    if scenario == 'quota-after-start':
+        # The run fails with a usage-limit signature after the session ID was captured.
+        fail("You've hit your usage limit")
