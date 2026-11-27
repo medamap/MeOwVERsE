@@ -42,7 +42,7 @@ for line in sys.stdin:
                 send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
                 log({'permissionReply':json.loads(next(sys.stdin))})
         # Terminal-shape scenarios: the session ends right after a failure, or recovers from it.
-        if scenario in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many'):
+        if scenario in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many','rejection-quota'):
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','rawInput':{'path':'/outside/file'}}
             send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
         if scenario == 'rejection-many':
@@ -72,9 +72,18 @@ for line in sys.stdin:
                 except Exception: continue
                 if msg.get('method') in ('session/cancel','session/close'): result(msg.get('id'), {})
             break
-        if scenario not in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many','tool-failed','tool-failed-recovered'):
+        if scenario == 'quota':
+            # The turn ends normally, but the server leaves a quota signature on stderr and
+            # exits non-zero. The ACP layer saw no error, so the adapter classifies the death.
+            result(i, {'stopReason':'end_turn','usage':{'inputTokens':3,'outputTokens':4,'totalTokens':7}})
+            print('RateLimitError: quota exceeded', file=sys.stderr, flush=True)
+            sys.exit(1)
+        if scenario == 'rejection-quota':
+            # An unrecovered refusal, and a quota signature on stderr beside it.
+            print('RateLimitError: quota exceeded', file=sys.stderr, flush=True)
+        if scenario not in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many','tool-failed','tool-failed-recovered','quota','rejection-quota'):
             send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'hello'}}}})
-        if scenario != 'rejection-hang':
+        if scenario not in ('rejection-hang','quota'):
             result(i, {'stopReason':'end_turn','usage':{'inputTokens':3,'outputTokens':4,'totalTokens':7,'cachedReadTokens':1,'thoughtTokens':2}})
     elif method in ('session/cancel','session/close'): result(i, {})
     else: error(i,-32601,'Method not found')

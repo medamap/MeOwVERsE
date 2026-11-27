@@ -23,7 +23,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         public int? ProcessId { get; } = TryId(process);
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow; public volatile bool Interrupted;
         public string? SessionId; public int NextId; public readonly SemaphoreSlim Writer = new(1, 1);
-        public readonly List<string> Output = []; public readonly List<string> Error = [];
+        public readonly List<string> Output = []; public readonly BoundedLineBuffer Error = new();
         // Permission rejections the adapter issued, and whether a failure is still unrecovered at the session's end.
         public int PermissionRejections; public bool FailureOpen;
         // Every permission request the policy judged, and whether a permission rejection is still unrecovered.
@@ -110,13 +110,35 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         finally
         {
             await Close(run); await stderr; if (registered is not null) active.TryRemove(new KeyValuePair<string, Run>(registered, run));
-            if (!run.Interrupted && error is null && run.Process.HasExited && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error);
+            if (!run.Interrupted && error is null && run.Process.HasExited && run.Process.ExitCode != 0)
+            {
+                var classified = errors.Classify(run.Process.ExitCode, run.Output, run.Error.Lines);
+                // A quota exhaustion and an authentication failure each get their own completion code.
+                error = classified is null ? null : classified with { Code = DedicatedCode(classified.Kind) };
+            }
             run.Process.Dispose(); run.Writer.Dispose(); if (token.IsCancellationRequested) run.Ready.TrySetCanceled(token); else run.Ready.TrySetResult(SpawnResult.Failed(error ?? Failure("missing_session_id", "No confirmed session ID was received.")));
         }
         token.ThrowIfCancellationRequested();
+        // The classification evidence is recorded for every failed run, whichever completion code won.
+        if (error is not null || exitCode != 0) EmitErrorFacts(run, errors.Match(exitCode ?? 1, run.Output, run.Error.Lines, true));
         // Every completed run states the facts a downstream audit needs to tell a finished job from an abandoned one.
         OutputLine(run, JsonSerializer.Serialize(new { run_facts = new { permission_requests = run.PermissionRequests, permission_rejections = run.PermissionRejections, rejected_paths = run.RejectedPaths.ToArray(), ended_after_failure = run.FailureOpen, ended_after_permission_rejection = run.PermissionFailureOpen } }));
-        return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
+        return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.Lines);
+    }
+
+    /// <summary>The completion code a classified failure carries; every other kind stays generic.</summary>
+    internal static string DedicatedCode(ErrorKind kind) => kind switch
+    {
+        ErrorKind.quota => "worker_stopped_after_quota",
+        ErrorKind.auth => "auth_required",
+        _ => "cli_failed"
+    };
+
+    /// <summary>Records the matched signature, its surface and its kind as one line of session output.</summary>
+    private static void EmitErrorFacts(Run run, CliErrorClassifier.Evidence? evidence)
+    {
+        if (evidence is null) return;
+        OutputLine(run, JsonSerializer.Serialize(new { error_facts = new { kind = evidence.Kind.ToString(), pattern = evidence.Pattern, surface = evidence.Surface } }));
     }
     private static Task<JsonElement> Initialize(Run run) => Call(run, "initialize", new { protocolVersion = 1, clientInfo = new { name = "meowverse-kittenkitten", version = "1.0" }, clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false } });
     private static async Task Send(Run run, object message) { await run.Writer.WaitAsync(); try { await run.Process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(message)); await run.Process.StandardInput.FlushAsync(); } finally { run.Writer.Release(); } }
@@ -135,7 +157,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
             }
             return message.GetProperty("result").Clone();
         }
-        throw new FrameworkErrorException(Failure("acp_rpc_error", "ACP server exited before responding.", string.Join('\n', run.Error)));
+        throw new FrameworkErrorException(Failure("acp_rpc_error", "ACP server exited before responding.", string.Join('\n', run.Error.Lines)));
     }
     private static async Task Handle(Run run, JsonElement message, string? method)
     {
@@ -204,11 +226,11 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
                 var result = await Call(run, "session/new", new { cwd = directory, mcpServers = Array.Empty<object>() }); (models, _) = Catalog(result); summary.Add(result.ToString());
             }
             catch (Exception ex) when (ex is FrameworkErrorException or IOException or JsonException or InvalidOperationException) { error = ErrorMapper.FromException(ex); }
-            await Close(run); await stderr; if (error is null && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error);
+            await Close(run); await stderr; if (error is null && run.Process.ExitCode != 0) error = errors.Classify(run.Process.ExitCode, run.Output, run.Error.Lines);
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException) { error = ErrorMapper.FromException(ex); }
         finally { if (run is not null) run.Process.Dispose(); Directory.Delete(directory, true); }
-        return new ProbeResult(CliKind.OpenCode, version, error is null ? "valid" : "unknown", models, DateTimeOffset.UtcNow, string.Join('\n', summary.Concat(run?.Error ?? []))) { Error = error };
+        return new ProbeResult(CliKind.OpenCode, version, error is null ? "valid" : "unknown", models, DateTimeOffset.UtcNow, string.Join('\n', summary.Concat(run?.Error.Lines ?? []))) { Error = error };
     }
     public async ValueTask DisposeAsync() { Task[] tasks; lock (lifecycle) { disposed = true; foreach (var run in pending) { run.Interrupted = true; Kill(run); } tasks = pending.Select(r => r.Completion).ToArray(); } try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { } }
 }

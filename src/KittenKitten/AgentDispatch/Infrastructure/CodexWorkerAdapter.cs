@@ -114,7 +114,7 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var output = new List<string>();
-            var stderr = new List<string>();
+            var stderr = new BoundedLineBuffer();
             var capture = new CodexSessionIdCapture();
             var captured = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             Run run;
@@ -175,10 +175,20 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
                         await process.WaitForExitAsync();
                         cancellationToken.ThrowIfCancellationRequested();
                         var error = run.Interrupted ? null : protocolError is not null
-                            ? protocolError with { Details = CliErrorClassifier.EvidenceTail(output, stderr) }
-                            : errors.Classify(process.ExitCode, output, stderr, operation != "probe" && registered is null);
+                            ? protocolError with { Details = CliErrorClassifier.EvidenceTail(output, stderr.Lines) }
+                            : errors.Classify(process.ExitCode, output, stderr.Lines, operation != "probe" && registered is null);
+                        // A quota exhaustion and an authentication failure each get their own completion code.
+                        if (error is not null && protocolError is null)
+                            error = error with { Code = DedicatedCode(error.Kind) };
+                        // The classification evidence is recorded for every failed run, whichever completion code won.
+                        if (error is not null)
+                        {
+                            var evidence = errors.Match(process.ExitCode, output, stderr.Lines, operation != "probe" && registered is null);
+                            if (evidence is not null)
+                                output.Add(JsonSerializer.Serialize(new { error_facts = new { kind = evidence.Kind.ToString(), pattern = evidence.Pattern, surface = evidence.Surface } }));
+                        }
                         return new WorkerCompletion(process.ExitCode, run.Interrupted, error,
-                            output.AsReadOnly(), stderr.AsReadOnly());
+                            output.AsReadOnly(), stderr.Lines);
                     }
                     finally
                     {
@@ -233,6 +243,14 @@ public sealed class CodexWorkerAdapter(string executable = "codex",
     }
 
     private static AdapterError ProtocolError(string code, string message) => new(code, ErrorKind.unknown, message);
+
+    /// <summary>The completion code a classified failure carries; every other kind stays generic.</summary>
+    internal static string DedicatedCode(ErrorKind kind) => kind switch
+    {
+        ErrorKind.quota => "worker_stopped_after_quota",
+        ErrorKind.auth => "auth_required",
+        _ => "cli_failed"
+    };
 
     public async ValueTask DisposeAsync()
     {

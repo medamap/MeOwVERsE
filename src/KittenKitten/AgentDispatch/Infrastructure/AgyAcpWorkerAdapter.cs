@@ -9,8 +9,10 @@ using MeOwVERsE.KittenKitten.Common.Domain;
 namespace MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 
 /// <summary>Antigravity ACP transport. Identity and model selection precede prompt execution.</summary>
-public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdapter, IAsyncDisposable
+public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClassifier? classifier = null) : IWorkerAdapter, IAsyncDisposable
 {
+    private readonly CliErrorClassifier errors = classifier ?? new CliErrorClassifier(
+        Path.Combine(AppContext.BaseDirectory, "Infrastructure", "error-patterns.agy.json"));
     private readonly ConcurrentDictionary<string, Run> active = new(StringComparer.Ordinal);
     private readonly HashSet<Run> pending = [];
     private readonly object lifecycle = new();
@@ -31,7 +33,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
         public int NextId;
         public readonly SemaphoreSlim Writer = new(1, 1);
         public readonly List<string> Output = [];
-        public readonly List<string> Error = [];
+        public readonly BoundedLineBuffer Error = new();
         public readonly StringBuilder Fragment = new();
         public readonly TaskCompletionSource<SpawnResult> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WorkerCompletion> Completion { get; set; } = null!;
@@ -144,8 +146,26 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             else run.Ready.TrySetResult(SpawnResult.Failed(error ?? Failure("missing_session_id", "No confirmed session ID was received.")));
         }
         token.ThrowIfCancellationRequested();
-        return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.AsReadOnly());
+        // A server that died without an RPC error still left its reason on stderr: classify it.
+        var evidence = errors.Match(exitCode ?? 1, run.Output, run.Error.Lines, true);
+        if (error is not null && error.Code == "acp_rpc_error" && error.Kind == ErrorKind.unknown && evidence is not null)
+        {
+            // Authentication and quota exhaustion each get their own completion code.
+            error = evidence.Kind == ErrorKind.auth
+                ? new AdapterError("auth_required", ErrorKind.auth, "Sign in with agy acp --login.",
+                    CliErrorClassifier.EvidenceTail(run.Output, run.Error.Lines))
+                : new AdapterError(evidence.Kind == ErrorKind.quota ? "worker_stopped_after_quota" : "cli_failed",
+                    evidence.Kind, "CLI execution or protocol failed.",
+                    CliErrorClassifier.EvidenceTail(run.Output, run.Error.Lines));
+        }
+        // The classification evidence is recorded for every failed run, whichever completion code won.
+        if (error is not null && evidence is not null) EmitErrorFacts(run, evidence);
+        return new WorkerCompletion(exitCode, run.Interrupted, error, run.Output.AsReadOnly(), run.Error.Lines);
     }
+
+    /// <summary>Records the matched signature, its surface and its kind as one line of session output.</summary>
+    private static void EmitErrorFacts(Run run, CliErrorClassifier.Evidence evidence) =>
+        run.Output.Add(JsonSerializer.Serialize(new { error_facts = new { kind = evidence.Kind.ToString(), pattern = evidence.Pattern, surface = evidence.Surface } }));
 
     private static Task<JsonElement> Initialize(Run run) => Call(run, "initialize", new
     {
@@ -191,7 +211,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
             }
             return message.GetProperty("result").Clone();
         }
-        throw new FrameworkErrorException(Failure("acp_rpc_error", "ACP server exited before responding.", string.Join('\n', run.Error)));
+        throw new FrameworkErrorException(Failure("acp_rpc_error", "ACP server exited before responding.", string.Join('\n', run.Error.Lines)));
     }
 
     private static async Task Handle(Run run, JsonElement message, string? method)
@@ -364,7 +384,7 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy") : IWorkerAdap
                     lock (lifecycle) pending.Remove(run);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                return new(null, run.Interrupted, failure, run.Output, run.Error);
+                return new(null, run.Interrupted, failure, run.Output, run.Error.Lines);
             }
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException)
