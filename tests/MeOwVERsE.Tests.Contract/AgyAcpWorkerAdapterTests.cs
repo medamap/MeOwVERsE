@@ -151,6 +151,35 @@ public sealed class AgyAcpWorkerAdapterTests : IDisposable
         Assert.Equal("session_load_failed", (await adapter.ResumeAsync(new("recorded", directory, "workspace-write", "", "")).WaitAsync(Timeout)).Error!.Code);
     }
 
+    [Fact]
+    public async Task AuthenticationOutranksOperationSpecificCodes()
+    {
+        // A load that fails on authentication is an auth failure, not a load failure.
+        await using (var adapter = Adapter("load-auth"))
+        {
+            var result = await adapter.ResumeAsync(new("recorded", directory, "workspace-write", "", "")).WaitAsync(Timeout);
+            Assert.False(result.Succeeded);
+            Assert.Equal("auth_required", result.Error!.Code);
+            Assert.Equal(ErrorKind.auth, result.Error.Kind);
+            Assert.Equal("Sign in with agy acp --login.", result.Error.Message);
+        }
+        // A new session that fails on authentication keeps the same classification.
+        await using (var adapter = Adapter("auth"))
+        {
+            var result = await adapter.SpawnAsync(Request()).WaitAsync(Timeout);
+            Assert.False(result.Succeeded);
+            Assert.Equal("auth_required", result.Error!.Code);
+            Assert.Equal(ErrorKind.auth, result.Error.Kind);
+        }
+        // A load that fails for another reason keeps its operation-specific code.
+        await using (var adapter = Adapter("load-error"))
+        {
+            var result = await adapter.ResumeAsync(new("recorded", directory, "workspace-write", "", "")).WaitAsync(Timeout);
+            Assert.Equal("session_load_failed", result.Error!.Code);
+            Assert.Equal(ErrorKind.unknown, result.Error.Kind);
+        }
+    }
+
     [Theory]
     [InlineData("stop-max_tokens", "acp_stop_max_tokens")]
     [InlineData("stop-cancelled", "acp_stop_cancelled")]
