@@ -13,11 +13,13 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
     private readonly CliErrorClassifier errors = classifier ?? new(Path.Combine(AppContext.BaseDirectory, "Infrastructure", "error-patterns.opencode.json"));
     private readonly ConcurrentDictionary<string, Run> active = new(StringComparer.Ordinal);
     private readonly HashSet<Run> pending = []; private readonly object lifecycle = new(); private bool disposed;
-    private sealed class Run(Process process, string directory, string scratchDirectory)
+    private sealed class Run(Process process, string directory, string scratchDirectory, string? stagingDirectory)
     {
         public Process Process { get; } = process; public string Directory { get; } = directory;
         // The second permitted root for permission grants, and the place the worker puts temporary files.
         public string ScratchDirectory { get; } = scratchDirectory;
+        // The third permitted root for permission grants: this run's staging area, and nothing else.
+        public string? StagingDirectory { get; } = stagingDirectory;
         // The process id is read once at launch: the raw process is disposed when the
         // run completes, so a later read would race with that disposal.
         public int? ProcessId { get; } = TryId(process);
@@ -39,30 +41,35 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
         }
     }
 
-    public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) => Start(request.WorkingDirectory, request.Model, request.PromptReference, null, cancellationToken);
+    public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) => Start(request.WorkingDirectory, request.Model, request.PromptReference, null, request.StagingDirectory, cancellationToken);
     public Task<SpawnResult> ResumeAsync(ResumeRequest request, CancellationToken cancellationToken = default) =>
-        string.IsNullOrWhiteSpace(request.RecordedSessionId) ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID."))) : Start(request.WorkingDirectory, request.Model, request.Prompt, request.RecordedSessionId, cancellationToken);
+        string.IsNullOrWhiteSpace(request.RecordedSessionId) ? Task.FromResult(SpawnResult.Failed(Failure("invalid_session_id", "Invalid recorded session ID."))) : Start(request.WorkingDirectory, request.Model, request.Prompt, request.RecordedSessionId, request.StagingDirectory, cancellationToken);
 
-    private Task<SpawnResult> Start(string directory, string? model, string prompt, string? recordedId, CancellationToken token)
+    private Task<SpawnResult> Start(string directory, string? model, string prompt, string? recordedId, string? stagingDirectory, CancellationToken token)
     {
         token.ThrowIfCancellationRequested(); lock (lifecycle)
         {
             ObjectDisposedException.ThrowIf(disposed, this); Run run;
-            try { run = Launch(directory); } catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException) { return Task.FromResult(SpawnResult.Failed(ErrorMapper.FromException(ex))); }
+            try { run = Launch(directory, stagingDirectory); } catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException) { return Task.FromResult(SpawnResult.Failed(ErrorMapper.FromException(ex))); }
             pending.Add(run); run.Completion = Task.Run(() => Execute(run, model, prompt, recordedId, token));
             _ = run.Completion.ContinueWith(_ => { lock (lifecycle) pending.Remove(run); }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default); return run.Ready.Task;
         }
     }
-    private Run Launch(string directory, bool withScratch = true)
+    private Run Launch(string directory, string? stagingDirectory = null, bool withScratch = true)
     {
         // The scratch area is created per run and never deleted: the OS temp area owns its cleanup.
         var scratch = WorkerScratchDirectory.For(directory);
         if (withScratch) Directory.CreateDirectory(scratch);
+        // The staging area is created per run as well: it is the place the worker writes its deliverables.
+        if (!string.IsNullOrWhiteSpace(stagingDirectory)) Directory.CreateDirectory(stagingDirectory);
         var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         // The worker shell inherits the scratch location, so temporary files go to a permitted root.
         info.Environment[WorkerScratchDirectory.EnvironmentVariable] = Path.GetFullPath(scratch);
+        // The worker shell inherits the staging location too, so its deliverables go to a permitted root.
+        if (!string.IsNullOrWhiteSpace(stagingDirectory))
+            info.Environment[WorkerStagingDirectory.EnvironmentVariable] = Path.GetFullPath(stagingDirectory);
         // OpenCode has no sandbox switch; host isolation is authoritative.
-        info.ArgumentList.Add("acp"); var process = new Process { StartInfo = info }; try { process.Start(); return new Run(process, directory, scratch); } catch { process.Dispose(); throw; }
+        info.ArgumentList.Add("acp"); var process = new Process { StartInfo = info }; try { process.Start(); return new Run(process, directory, scratch, stagingDirectory); } catch { process.Dispose(); throw; }
     }
 
     private async Task<WorkerCompletion> Execute(Run run, string? model, string prompt, string? recordedId, CancellationToken token)
@@ -167,7 +174,7 @@ public sealed class OpenCodeWorkerAdapter(string executable = "opencode", CliErr
     {
         if (message.TryGetProperty("id", out var id) && method == "session/request_permission")
         {
-            var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory, run.ScratchDirectory); OutputLine(run, decision.LogLine);
+            var p = message.GetProperty("params"); var decision = OpenCodePermissionPolicy.Decide(p.GetProperty("toolCall"), p.GetProperty("options"), run.Directory, run.ScratchDirectory, run.StagingDirectory); OutputLine(run, decision.LogLine);
             // Every request the policy judged is counted, granted or refused.
             run.PermissionRequests++;
             // A decision that grants nothing is a rejection: the policy picked a reject option, or no option was selected.

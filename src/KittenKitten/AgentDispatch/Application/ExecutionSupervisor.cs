@@ -29,6 +29,14 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     /// <summary>External session id of a manual session: unique and self-describing.</summary>
     internal static string ManualExternalSessionId(Guid sessionId) => "manual:" + sessionId.ToString("D");
 
+    /// <summary>Prepares the run's staging area. The directory is never removed: it holds the
+    /// worker's deliverables, and the project owns its cleanup.</summary>
+    private static void PrepareStaging(string? stagingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(stagingDirectory)) return;
+        Directory.CreateDirectory(stagingDirectory);
+    }
+
     public async Task<ExecutionResult> StartExecution(TicketId ticketId, ActorId actorId, SpawnRequest request,
         CancellationToken cancellationToken = default, string? intentId = null)
     {
@@ -49,6 +57,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             var rejected = CheckAdmission(ticketId, actorId, TicketStatus.Ready, out var actor, out var adapter);
             if (rejected is not null) return rejected;
             if (request.TicketId != ticketId.Value) return Failure("ticket_mismatch", "Request ticket ID differs.");
+            // The staging area is prepared for every dispatch, the manual one included: the worker
+            // writes its deliverables there, so the place must exist before the run starts.
+            PrepareStaging(request.StagingDirectory);
             intent = Reserve(intentId, ticketId, actorId, actor!, "spawn", request, null);
             if (observer is not null) await observer.Observe("reserved", intent);
             // A manual actor opens a session without starting a process: no adapter, no git baseline.
@@ -83,7 +94,7 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
 
     public async Task<ExecutionResult> ResumeExecution(TicketId ticketId, ActorId actorId,
         CancellationToken cancellationToken = default, string? promptReference = null, string? intentId = null,
-        string? modelOverride = null)
+        string? modelOverride = null, string? stagingDirectory = null)
     {
         await gate.WaitAsync(cancellationToken);
         IDisposable? owner = null; ExecutionIntent? intent = null;
@@ -127,6 +138,11 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             effectiveModel ??= previous.Model;
             request = request with { Model = effectiveModel };
             request = request with { WorkingDirectory = intents.ResolveWorkspace(request.WorkingDirectory) };
+            // The staging area of this run is the one the caller named, or the one the spawn recorded.
+            if (stagingDirectory is not null) request = request with { StagingDirectory = stagingDirectory };
+            // The staging area is prepared for every dispatch, the manual one included: the worker
+            // writes its deliverables there, so the place must exist before the run starts.
+            PrepareStaging(request.StagingDirectory);
             // Auditor-approved §8.5: durable execution control history precedes existence verification.
             intent = Reserve(intentId, ticketId, actorId, actor!, "resume", request, previous);
             if (manual)
@@ -143,7 +159,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             intent = intents.Change(intent, "launching", clock.UtcNow, "launch_authorized");
             if (observer is not null) await observer.Observe("launching", intent);
             var resumed = await adapter!.ResumeAsync(new(previous.ExternalSessionId, request.WorkingDirectory,
-                request.Sandbox, effectiveModel, request.PromptReference, ResumePrompt(request.PromptReference)),
+                request.Sandbox, effectiveModel, request.PromptReference, ResumePrompt(request.PromptReference),
+                request.StagingDirectory),
                 cancellationToken);
             var result = await AcceptSpawn(ticketId, actorId, previous.CliKind, request, resumed, "resume", intent, owner,
                 expectedId: previous.ExternalSessionId, bodyId: previous.ExternalSessionPk);
