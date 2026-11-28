@@ -2,6 +2,10 @@
 
 導入と最小の使い方は [ルート README](../README.md)、日常の判断と復旧は [運用手順](operations.md)、配布担当の作業は [ミラー開設・初回リリース](releasing.md) を参照する。運用手順は実装で確定した事実を記載し、設計の意味を変更しない。
 
+## ガイド（使う側の案内）
+
+- [MeOwVERsE ガイド](guide/README.md): 概要と本質、構成、KittenKitten／MotherCat／MewMew／Meow、マイルストン管理、チケット管理、進捗ビューワー、役割、クイックインストール、ハウトゥユーズ
+
 ## 運用・導入
 
 - [スキルパック v1](../distribution/skill-pack-v1/README.md): 空環境の bootstrap、JSON アダプター、CLI の呼び方

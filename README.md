@@ -14,7 +14,7 @@ boss（人間）→ auditor（最終監査）→ operator（実行管理）→ w
 
 ### Releases のバイナリ
 
-GitHub public ミラーと初回 Releases は準備段階です。現時点の配布 URL／公開済みバイナリはありません。公開後はミラーの Releases から OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。
+配布は GitHub public ミラーの [Releases](https://github.com/medamap/MeOwVERsE/releases) で行います。OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。最短の導入手順は [クイックインストール](docs/guide/quick-install.md) にあります。
 
 配布 zip は `cli/`、`host/`、`skill-pack/` と文書、`install.sh` / `install.ps1` を含みます。macOS/Linux では checksum を照合して展開したディレクトリで実行します（例は Apple Silicon）:
 
@@ -122,6 +122,15 @@ kk --actor operator --json doctor
 
 復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe <actor>` は `actor probe` と同じ boss 専用のプローブ・登録簿更新を行います。`prompt <ticket>` は Active Actor が指示書・requires_info 成果物・関連文脈を単一コードブロックで取得し、`--json` では同じ本文を `text` に返します。両コマンドはチケットの状態・イベントを変更しません。
 
+## ガイド
+
+使う側のための案内は [MeOwVERsE ガイド](docs/guide/README.md) にあります。
+
+- [概要と本質](docs/guide/overview.md): AI エージェントにそれぞれロールプレイさせながら、ひとつのプロダクトを完成させる。人間が面倒を見なければいけないところを AI エージェントが補ってくれる。しかし、人間側から必要な情報を全て提示しなければいけない。
+- [構成](docs/guide/architecture.md) / [KittenKitten](docs/guide/kittenkitten.md) / [MotherCat](docs/guide/mothercat.md) / [MewMew](docs/guide/mewmew.md) / [Meow（鳴き声）](docs/guide/meow.md)
+- [マイルストン管理](docs/guide/milestones.md) / [チケット管理](docs/guide/tickets.md) / [進捗ビューワー](docs/guide/progress-viewer.md) / [役割（ロール）](docs/guide/roles.md)
+- [クイックインストール](docs/guide/quick-install.md) / [ハウトゥユーズ](docs/guide/how-to-use.md)
+
 ## ドキュメントと開発
 
 - [ドキュメント索引](docs/README.md): 設計 MV1〜MV9 と運用資料
@@ -129,4 +138,4 @@ kk --actor operator --json doctor
 - [スキルパック v1](distribution/skill-pack-v1/README.md): 導入用 JSON アダプターと役割別の開始手順
 - [ミラー開設・初回リリース](docs/releasing.md): boss 認証後に実施する手動作業
 
-GitLab（poppo-farm/MeOwVERsE、private）が正本、GitHub は public の一方向ミラーとする方針です。既定ブランチ戦略は `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。設計 MV1〜MV9 はフィックス済み、実装は DM1〜DM6 を進行中です。ライセンスは [MIT](LICENSE)。
+GitLab（poppo-farm/MeOwVERsE、private）が正本、GitHub は public の一方向ミラーとする方針です。既定ブランチ戦略は `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。設計 MV1〜MV9 はフィックス済み、実装は DM1〜DM6 を完了し、実プロジェクトで運用中です。ライセンスは [MIT](LICENSE)。
