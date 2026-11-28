@@ -387,7 +387,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
                 throw new InvalidOperationException("Attempt changed during resolution.");
             if (registry.GetExecutionActor(actor.Value) is not { IsSystem: false })
                 throw new InvalidOperationException("Resolution actor changed.");
-            if (session is not null && tickets.Get(session.TicketId)?.Status != TicketStatus.InProgress)
+            // A ticket that already reached a terminal state cannot be transitioned any more:
+            // its ledger closure is the only legitimate way to close the stale intent.
+            if (session is not null && tickets.Get(session.TicketId)?.Status is not (TicketStatus.InProgress or TicketStatus.Accepted or TicketStatus.Cancelled))
                 throw new InvalidOperationException("Ticket state changed; reconcile explicitly before resolving.");
             if (session is not null)
                 sessions.End(session.SessionId, clock.UtcNow,
@@ -397,7 +399,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
                 resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : resolution.Kind,
                 actor: actor.Value, evidence: evidence, exitObservedAt: resolution.ProcessExitObservedAt);
         }
-        if (session is not null && !(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
+        // A terminal ticket is closed already: it must not be touched, so the ledger closure runs alone.
+        var terminal = session is not null && tickets.Get(session.TicketId)?.Status is (TicketStatus.Accepted or TicketStatus.Cancelled);
+        if (session is not null && !terminal && !(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
         {
             var result = ticketing.TransitionWithPersistence(session.TicketId, TicketStatus.Interrupted, actor, Persist,
                 reason: (resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : "completed_with_evidence") + ": " + resolution.Reason);
@@ -423,7 +427,8 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         {
             if (sessions.Get(attempt) != session || session.EndedAt is not null || intents.ForAttempt(attempt) is not null)
                 throw new InvalidOperationException("Legacy attempt changed or has intent ownership.");
-            if (tickets.Get(session.TicketId)?.Status != TicketStatus.InProgress)
+            // A terminal ticket cannot be transitioned any more: only its ledger closure remains.
+            if (tickets.Get(session.TicketId)?.Status is not (TicketStatus.InProgress or TicketStatus.Accepted or TicketStatus.Cancelled))
                 throw new InvalidOperationException("Legacy ticket state changed; reconcile explicitly before resolving.");
             if (registry.GetExecutionActor(actor.Value) is not { IsSystem: false })
                 throw new InvalidOperationException("Resolution actor changed.");
@@ -432,7 +437,9 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             intents.RecordLegacyResolution(attempt, clock.UtcNow, actor.Value,
                 resolution.Kind == "result_unknown" ? "recovery_execution_absent_result_unknown" : "completed_with_evidence", JsonSerializer.Serialize(resolution));
         }
-        if (!(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
+        // A terminal ticket is closed already: it must not be touched, so the ledger closure runs alone.
+        var terminal = tickets.Get(session.TicketId)?.Status is (TicketStatus.Accepted or TicketStatus.Cancelled);
+        if (!terminal && !(resolution.Kind == "completed_with_evidence" && resolution.ExitCode == 0))
         {
             var result = ticketing.TransitionWithPersistence(session.TicketId, TicketStatus.Interrupted, actor, Persist,
                 reason: "legacy_recovery: " + resolution.Reason);

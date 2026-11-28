@@ -689,6 +689,133 @@ public sealed class ExecutionSupervisorTests
         finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
     }
 
+    [Theory(DisplayName = "RESOLVE-1: an uncertain intent on a terminal ticket closes without touching the ticket")]
+    [InlineData(TicketStatus.Accepted)]
+    [InlineData(TicketStatus.Cancelled)]
+    public async Task TerminalTicketClosesUncertainIntentWithoutTouchingTheTicket(TicketStatus terminal)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            env.DriveTerminal(id, terminal);
+            var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "the worker is gone; the ticket was closed elsewhere",
+                    "the ticket reached a terminal state through a separate path", true));
+            Assert.Equal("finished", resolved.State);
+            Assert.Equal("recovery_execution_absent_result_unknown", env.ResolutionKind(resolved.IntentId));
+            var attempt = env.Sessions.Get(resolved.AttemptId!.Value)!;
+            Assert.NotNull(attempt.EndedAt); Assert.Equal("unknown", attempt.Outcome); Assert.Null(attempt.ExitCode);
+            // The ticket is closed already: its ledger is untouched, down to the version and the events.
+            Assert.Equal(before, env.TicketSnapshot(id));
+            Assert.Equal(events, env.Events.GetAll().Count);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Theory(DisplayName = "RESOLVE-1: completed evidence closes an uncertain intent on an accepted ticket")]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task TerminalTicketClosesUncertainIntentWithCompletedEvidence(int exitCode)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            env.DriveTerminal(id, TicketStatus.Accepted);
+            var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("completed_with_evidence", "the worker finished before it was lost",
+                    "the exit status was observed by the caller", true, exitCode, DateTimeOffset.UtcNow));
+            Assert.Equal("finished", resolved.State);
+            Assert.Equal("completed_with_evidence", env.ResolutionKind(resolved.IntentId));
+            var attempt = env.Sessions.Get(resolved.AttemptId!.Value)!;
+            Assert.NotNull(attempt.EndedAt); Assert.Equal(exitCode, attempt.ExitCode);
+            Assert.Equal(exitCode == 0 ? "succeeded" : "failed", attempt.Outcome);
+            Assert.Equal(before, env.TicketSnapshot(id));
+            Assert.Equal(events, env.Events.GetAll().Count);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a non-terminal, non-InProgress ticket still refuses the resolution")]
+    public async Task NonTerminalNonInProgressTicketRefusesTheResolution()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            Assert.True(env.Ticketing.Transition(id, TicketStatus.OnHold, Worker, "the worker hit its quota").Success);
+            Assert.Equal(TicketStatus.OnHold, env.Ticket(id).Status);
+            Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "unknown", "the worker is gone", true)));
+            // The refusal changes nothing: the intent stays uncertain and the ticket stays on hold.
+            Assert.Equal("uncertain", env.Supervisor.GetIntent(pending.IntentId)!.State);
+            Assert.Equal(TicketStatus.OnHold, env.Ticket(id).Status);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a legacy attempt on an accepted ticket closes without touching the ticket")]
+    public async Task TerminalTicketClosesLegacyAttemptWithoutTouchingTheTicket()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var started = await env.Start(id);
+        Assert.True(started.Succeeded);
+        await started.Completion!.WaitAsync(Timeout);
+        // The legacy attempt owns no intent: the intent row releases its claim on the attempt.
+        env.Execute("UPDATE execution_intents SET attempt_id=NULL");
+        env.Execute("UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        Assert.Null(env.Supervisor.GetIntent(env.Intent().IntentId)!.AttemptId);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Processed, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.InReview, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Accepted, Worker).Success);
+        var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+        var resolved = env.Supervisor.ResolveLegacyExecution(started.Session!.SessionId, Worker,
+            new("result_unknown", "the legacy worker is gone", "the ticket was closed through another path", true));
+        Assert.Equal("unknown", resolved.Outcome); Assert.NotNull(resolved.EndedAt); Assert.Null(resolved.ExitCode);
+        Assert.Equal(before, env.TicketSnapshot(id));
+        Assert.Equal(events, env.Events.GetAll().Count);
+        // The legacy attempt is recorded without inventing a durable intent for it.
+        using var connection = env.Open(); using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM execution_intent_events WHERE attempt_id=$id AND reason='recovery_execution_absent_result_unknown'";
+        command.Parameters.AddWithValue("$id", started.Session!.SessionId.ToString());
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a terminal-ticket resolve clears the project spawn gate")]
+    public async Task TerminalTicketResolveClearsTheSpawnGate()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(
+                env.DatabaseConnectionString, env.Directory, env.Directory);
+            // The stale intent fences the whole project: no new spawn may start.
+            Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-recovery-required");
+            var blocked = await env.Start(env.Ready());
+            Assert.Equal("recovery_required", blocked.Error!.Code); Assert.Equal(0, env.Adapter.SpawnCalls);
+            env.DriveTerminal(id, TicketStatus.Accepted);
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "the worker is gone; the ticket was closed elsewhere",
+                    "the ticket reached a terminal state through a separate path", true));
+            Assert.Equal("finished", resolved.State);
+            // Recovery no longer reports uncertainty for this intent, so the project admits a new spawn.
+            Assert.False(env.Supervisor.ReconcileExecution());
+            Assert.DoesNotContain(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-recovery-required");
+            var admitted = await env.Start(env.Ready());
+            Assert.NotEqual("recovery_required", admitted.Error?.Code);
+            Assert.Equal(1, env.Adapter.SpawnCalls);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
     [Fact]
     public async Task Schema18MigrationPreservesBusinessRowsAndBlocksLegacyWithoutInventingIntent()
     {
@@ -912,6 +1039,66 @@ public sealed class ExecutionSupervisorTests
             Assert.True(process.ExitCode == 0, await stderr);
             return await stdout;
         }
+
+        /// <summary>The ledger row of the single execution intent of this project.</summary>
+        public ExecutionIntent Intent()
+        {
+            using var connection = Open(); using var command = connection.CreateCommand();
+            command.CommandText = "SELECT intent_id FROM execution_intents";
+            var id = (string?)command.ExecuteScalar();
+            Assert.NotNull(id);
+            return Supervisor.GetIntent(id!)!;
+        }
+
+        /// <summary>The recorded resolution kind of an intent.</summary>
+        public string ResolutionKind(string intentId)
+        {
+            using var connection = Open(); using var command = connection.CreateCommand();
+            command.CommandText = "SELECT resolution_kind FROM execution_intents WHERE intent_id=$id";
+            command.Parameters.AddWithValue("$id", intentId);
+            return (string)command.ExecuteScalar()!;
+        }
+
+        /// <summary>The business columns of a ticket, so an untouched ticket compares equal.</summary>
+        public string TicketSnapshot(TicketId id) => DumpColumns("tickets",
+            "ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,baseline_json," +
+            "reject_count,last_reject_reason_code,created_at,updated_at,milestone_id," +
+            "implementer_participant_id,auditor_participant_id");
+
+        /// <summary>Kills the owning fixture process and leaves an uncertain intent with an open session.</summary>
+        public async Task<ExecutionIntent> UncertainIntent(TicketId id, string marker, Process owner)
+        {
+            Assert.Equal("barrier:accepted", await owner.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+            owner.Kill(); await owner.WaitForExitAsync().WaitAsync(Timeout); StopFixtureChild(marker);
+            Assert.True(Supervisor.ReconcileExecution());
+            var pending = Intent();
+            Assert.Equal("uncertain", pending.State);
+            Assert.NotNull(pending.AttemptId);
+            // The stalled attempt is still open: the ticket completed through another path.
+            var attempt = Sessions.Get(pending.AttemptId!.Value)!;
+            Assert.Null(attempt.EndedAt);
+            Assert.Equal(TicketStatus.InProgress, Ticket(id).Status);
+            return pending;
+        }
+
+        /// <summary>Drives a ticket to a terminal state while its earlier attempt stays open.</summary>
+        public void DriveTerminal(TicketId id, TicketStatus terminal)
+        {
+            if (terminal == TicketStatus.Accepted)
+            {
+                Assert.True(Ticketing.Transition(id, TicketStatus.Processed, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.InReview, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.Accepted, Worker).Success);
+            }
+            else if (terminal == TicketStatus.Cancelled)
+            {
+                Assert.True(Ticketing.Transition(id, TicketStatus.Interrupted, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.Cancelled, Worker, "the operator cancelled the ticket").Success);
+            }
+            else throw new ArgumentOutOfRangeException(nameof(terminal));
+            Assert.Equal(terminal, Ticket(id).Status);
+        }
+
         public async ValueTask DisposeAsync()
         {
             await provider.DisposeAsync();
