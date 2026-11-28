@@ -379,6 +379,77 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         ALTER TABLE dev_milestones ADD COLUMN progress_note TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_at TEXT;
         ALTER TABLE dev_milestones ADD COLUMN progress_note_by TEXT;
+        """, "INSERT INTO meta(key,value) VALUES('selection_model','root-identity-v21') ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+        """
+        CREATE TABLE actors_v22 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual','system')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible','antigravity')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v22 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v22 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        CREATE TABLE actors_v23 (
+            actor_id TEXT PRIMARY KEY NOT NULL, display_name TEXT, actor_kind TEXT NOT NULL
+                CHECK(actor_kind IN ('human','cli','api','manual','system')),
+            cli_kind TEXT CHECK(cli_kind IN ('codex','open_code','claude_code','gemini','other','fake','open_ai_compatible','antigravity','opencode')),
+            executable_path TEXT, probe_method TEXT, allowed_models_json TEXT NOT NULL DEFAULT '[]',
+            skill_tags_json TEXT NOT NULL DEFAULT '[]', cost_tier TEXT,
+            max_concurrency INTEGER NOT NULL DEFAULT 1 CHECK(max_concurrency > 0),
+            state TEXT NOT NULL CHECK(state IN ('active','disabled','excluded')),
+            is_boss INTEGER NOT NULL DEFAULT 0 CHECK(is_boss IN (0,1)),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, probe_snapshot_json TEXT,
+            CHECK(is_boss = 0 OR actor_kind = 'human'));
+        INSERT INTO actors_v23 SELECT * FROM actors;
+        DROP TABLE actors;
+        ALTER TABLE actors_v23 RENAME TO actors;
+        CREATE UNIQUE INDEX actors_single_boss ON actors(is_boss) WHERE is_boss = 1;
+        """,
+        """
+        -- Participant registry (design D1/D3/D8). Additive only: no table rebuilds and no
+        -- CHECK constraints, so the participant tokens are validated by the domain layer.
+        CREATE TABLE participants (
+            participant_id TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL, affiliation TEXT,
+            kind TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE participant_actors (
+            participant_id TEXT NOT NULL, actor_id TEXT NOT NULL, PRIMARY KEY(participant_id,actor_id));
+        ALTER TABLE tickets ADD COLUMN implementer_participant_id TEXT;
+        ALTER TABLE tickets ADD COLUMN auditor_participant_id TEXT;
+        ALTER TABLE archives ADD COLUMN summary TEXT;
+        ALTER TABLE archives ADD COLUMN implementer_participant_id TEXT;
+        ALTER TABLE archives ADD COLUMN auditor_participant_id TEXT;
+        """,
+        """
+        -- Worker process PID (design D2). Additive only: one column on session_attempts and
+        -- the sessions view is rebuilt with the new column appended at the end, so every
+        -- existing column keeps its name and position.
+        ALTER TABLE session_attempts ADD COLUMN worker_pid INTEGER;
+        DROP VIEW sessions;
+        CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,
+            a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,
+            a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome,a.worker_pid
+            FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk;
+        """,
+        """
+        -- Verdict prompts (design D1). Additive only: a new table, no existing table is touched,
+        -- so the verdicts ledger and its hash chain stay byte-for-byte what they were.
+        CREATE TABLE verdict_prompts (
+            verdict_id TEXT PRIMARY KEY NOT NULL REFERENCES verdicts(verdict_id),
+            ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            prompt TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','delivered','superseded')),
+            delivered_session_id TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE INDEX verdict_prompts_ticket_state ON verdict_prompts(ticket_id,state);
         """];
 
 
@@ -389,10 +460,18 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             throw new InvalidOperationException("System actors cannot perform authority operations.");
     }
 
+    /// <summary>A participant slot may only reference a registered participant.</summary>
+    internal void RequireRegisteredParticipant(ParticipantId participant)
+    {
+        using var command = Command("SELECT COUNT(*) FROM participants WHERE participant_id=$id", ("$id", participant.Value));
+        if ((long)command.ExecuteScalar()! == 0)
+            throw new InvalidOperationException($"Participant '{participant.Value}' is not registered.");
+    }
+
     internal static string Utc(DateTimeOffset value) => value.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     internal static string Name<T>(T value) where T : struct, Enum =>
-        System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
+        value is MeOwVERsE.KittenKitten.Common.Domain.CliKind.OpenCode ? "opencode" : System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
     internal static T EnumValue<T>(string value) where T : struct, Enum => Enum.Parse<T>(value.Replace("_", ""), true);
     internal static string? Optional(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 

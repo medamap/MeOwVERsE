@@ -13,25 +13,28 @@ esac
     echo "This machine requires the $expected package." >&2; exit 1;
 }
 bin="$HOME/.local/bin"
-mkdir -p "$bin"
-stage=$(mktemp -d "$bin/.meowverse-install.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+lib="$HOME/.local/lib"
+mkdir -p "$bin" "$lib"
+stage=$(mktemp -d "$lib/.meowverse-install.XXXXXX")
+trap 'rm -rf "$stage"' 0
 trap 'exit 1' HUP INT TERM
+mkdir "$stage/meowverse"
 for entry in cli host skill-pack docs distribution README.md LICENSE RID; do
-    cp -R "$package/$entry" "$stage/"
+    cp -R "$package/$entry" "$stage/meowverse/"
 done
-chmod +x "$stage/cli/MeOwVERsE.Cli" "$stage/host/MeOwVERsE.Host" "$stage/skill-pack/MeOwVERsE.SkillPack"
+chmod +x "$stage/meowverse/cli/MeOwVERsE.Cli" "$stage/meowverse/host/MeOwVERsE.Host" "$stage/meowverse/skill-pack/MeOwVERsE.SkillPack"
 cat > "$stage/kk" <<'LAUNCHER'
 #!/bin/sh
 bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-exec "$bin/meowverse/cli/MeOwVERsE.Cli" "$@"
+exec "$bin/../lib/meowverse/cli/MeOwVERsE.Cli" "$@"
 LAUNCHER
 chmod +x "$stage/kk"
 # Fully stage the copy before replacing an earlier installation.
-rm -rf "$bin/meowverse"
-mkdir -p "$bin/meowverse"
-for entry in cli host skill-pack docs distribution README.md LICENSE RID; do
-    mv "$stage/$entry" "$bin/meowverse/"
-done
+rm -rf "$lib/meowverse"
+mv "$stage/meowverse" "$lib/meowverse"
 mv "$stage/kk" "$bin/kk"
-printf 'Installed: %s/kk\nAdd %s to PATH, then run: kk version\n' "$bin" "$bin"
+if [ -e "$bin/meowverse" ] || [ -L "$bin/meowverse" ]; then
+    rm -rf "$bin/meowverse"
+    printf 'Removed superseded payload: %s/meowverse\n' "$bin"
+fi
+printf 'Installed: %s/kk\nPayload: %s/meowverse\nAdd %s to PATH, then run: kk version\n' "$bin" "$lib" "$bin"

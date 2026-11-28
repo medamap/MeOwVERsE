@@ -95,7 +95,7 @@ public sealed class SnapshotCliTests : IDisposable
         var project = snapshot.GetProperty("project"); Assert.Equal(JsonValueKind.Null, project.GetProperty("id").ValueKind);
         Assert.Equal(new DirectoryInfo(root).Name, project.GetProperty("name").GetString());
         Assert.Equal("SBX-", project.GetProperty("ticket_prefix").GetString()); Assert.Equal("Project prompt", project.GetProperty("summary").GetString());
-        Assert.Equal(20, project.GetProperty("db_schema_version").GetInt32());
+        Assert.Equal(26, project.GetProperty("db_schema_version").GetInt32());
         var milestones = snapshot.GetProperty("milestones"); Assert.Equal(2, milestones.GetArrayLength());
         Assert.Equal("Seven done", milestones[0].GetProperty("progress_note").GetString());
         Assert.Equal(at, milestones[0].GetProperty("progress_note_at").GetDateTimeOffset()); Assert.Equal("boss", milestones[0].GetProperty("progress_note_by").GetString());
@@ -192,6 +192,31 @@ public sealed class SnapshotCliTests : IDisposable
     }
 
     [Fact]
+    public void TicketParticipantSlotsAreExportedAndAbsentSlotsStayNull()
+    {
+        var participants = provider.GetRequiredService<IParticipantRepository>();
+        participants.Register(new(new("alpha"), "Alpha", ParticipantKind.Human, at));
+        participants.Register(new(new("beta"), "Beta", ParticipantKind.Persona, at));
+        var assigned = Register("Assigned");
+        var plain = Register("Plain");
+        Sql($"UPDATE tickets SET implementer_participant_id='alpha',auditor_participant_id='beta' WHERE ticket_id='{assigned.Id}'");
+
+        Call();
+        var tickets = Read().GetProperty("tickets");
+        var exported = tickets.EnumerateArray().Single(t => t.GetProperty("id").GetString() == assigned.Id.Value);
+        Assert.Equal("alpha", exported.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal("beta", exported.GetProperty("auditor_participant_id").GetString());
+        var unassigned = tickets.EnumerateArray().Single(t => t.GetProperty("id").GetString() == plain.Id.Value);
+        Assert.Equal(JsonValueKind.Null, unassigned.GetProperty("implementer_participant_id").ValueKind);
+        Assert.Equal(JsonValueKind.Null, unassigned.GetProperty("auditor_participant_id").ValueKind);
+        // The pre-existing fields keep their names, types and meaning.
+        Assert.Equal("Assigned", exported.GetProperty("title").GetString());
+        Assert.Equal("boss", exported.GetProperty("assignee").GetString());
+        Assert.Equal("implement", exported.GetProperty("kind").GetString());
+        Assert.Equal(2, Read().GetProperty("format").GetInt32());
+    }
+
+    [Fact]
     public void DoctorExceptionsAreContainedAtExporterCompositionBoundary()
     {
         new SnapshotExporter(Connection, root, Mew, diagnose: () => throw new IOException("diagnostic failure")).Export(Out);
@@ -227,7 +252,7 @@ public sealed class SnapshotCliTests : IDisposable
         var registryBytes = File.ReadAllBytes(registryPath); var registryTime = File.GetLastWriteTimeUtc(registryPath);
         var dbBytes = File.ReadAllBytes(Db); var dbTime = File.GetLastWriteTimeUtc(Db);
         using var output = new StringWriter(); using var error = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "snapshot", "--out", Out], output, error));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "project-1", "snapshot", "--out", Out], output, error));
         Assert.Equal("", error.ToString());
         var project = Read().GetProperty("project");
         Assert.Equal("project-1", project.GetProperty("id").GetString()); Assert.Equal("Named project", project.GetProperty("name").GetString());
@@ -250,6 +275,7 @@ public sealed class SnapshotCliTests : IDisposable
         start.ArgumentList.Add(typeof(Program).Assembly.Location);
         foreach (var arg in new[] { "kk", "snapshot", "--out", Out }) start.ArgumentList.Add(arg);
         foreach (var name in new[] { "MEOWVERSE_DB", "MEOWVERSE_REGISTRY_DB", "MEOWVERSE_WORKSPACE", "MEOWVERSE_MEW_MEW" }) start.Environment.Remove(name);
+        start.Environment["HOME"] = Path.Combine(root, "home");
         var bytes = File.ReadAllBytes(discoveredDb); var mtime = File.GetLastWriteTimeUtc(discoveredDb);
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
@@ -524,7 +550,7 @@ public sealed class SnapshotCliTests : IDisposable
         var milestone = snapshot.GetProperty("milestones")[0];
         AssertFields(milestone, "id:String name:String state:String created_at:String closed_at:Null progress_note:Null progress_note_at:Null progress_note_by:Null ticket_counts:Object", "timeline");
         AssertFields(milestone.GetProperty("ticket_counts"), "total:Number completed:Number cancelled:Number failed:Number");
-        AssertFields(snapshot.GetProperty("tickets")[0], "id:String title:String kind:String status:String is_completed:False is_cancelled:False is_failed:False cancel_reason:Null latest_progress:Null assignee:String milestone:String summary:String created_at:String updated_at:String reject_count:Number blocks:Array requires_info:Array relates:Array blocked_by_open:Array last_operator:Null last_verdict:Null", "timeline", "instruction", "instruction_truncated");
+        AssertFields(snapshot.GetProperty("tickets")[0], "id:String title:String kind:String status:String is_completed:False is_cancelled:False is_failed:False cancel_reason:Null latest_progress:Null assignee:String milestone:String summary:String created_at:String updated_at:String reject_count:Number blocks:Array requires_info:Array relates:Array blocked_by_open:Array last_operator:Null last_verdict:Null", "timeline", "instruction", "instruction_truncated", "implementer_participant_id", "auditor_participant_id");
         AssertFields(snapshot.GetProperty("recent_events")[0], "sequence:Number at:String kind:String actor:String ticket:String milestone:String");
         static void AssertFields(JsonElement value, string contract, params string[] added)
         {

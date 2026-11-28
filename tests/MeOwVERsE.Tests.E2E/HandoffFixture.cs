@@ -17,7 +17,8 @@ internal static class HandoffFixture
         using var command = db.CreateCommand();
         command.CommandText = """
             UPDATE tickets SET instruction_ref=COALESCE(instruction_ref,'audit-instruction.md') WHERE ticket_id=$ticket;
-            INSERT INTO archives SELECT $id,$ticket,1,'handoff_fixture','audit-archive.zip','hash','manifest.json','2026-11-20T00:00:00Z' WHERE NOT EXISTS(SELECT 1 FROM archives);
+            INSERT INTO archives(archive_id,ticket_id,seq,action_kind,zip_path,zip_hash,manifest_ref,created_at)
+                SELECT $id,$ticket,1,'handoff_fixture','audit-archive.zip','hash','manifest.json','2026-11-20T00:00:00Z' WHERE NOT EXISTS(SELECT 1 FROM archives);
             """;
         command.Parameters.AddWithValue("$ticket", ticket.Value);
         command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));

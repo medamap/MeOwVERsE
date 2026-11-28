@@ -76,14 +76,14 @@ public sealed class ProjectInitializationTests : IDisposable
         Assert.Equal("develop", Git(Path.Combine(root, "first"), "branch", "--show-current"));
         Assert.Contains("main", Git(Path.Combine(root, "first"), "branch", "--list"));
         Cli("project", "switch", first);
-        var ticket = Cli("register", "--title", "First ticket");
+        var ticket = Cli("--project", first, "register", "--title", "First ticket");
         Assert.Equal("KKT-0001", ticket.GetProperty("id").GetString());
         Assert.Equal(0L, Scalar(Path.Combine(root, "first/datastore/project.db"), "SELECT COUNT(*) FROM sqlite_master WHERE name='projects'"));
         var second = InitializeCli(Plan("second"));
         Cli("project", "switch", second);
-        Assert.Equal("APP-0001", Cli("register", "--title", "Second project ticket").GetProperty("id").GetString());
+        Assert.Equal("APP-0001", Cli("--project", second, "register", "--title", "Second project ticket").GetProperty("id").GetString());
         Cli("project", "switch", first);
-        Assert.Single(Cli("list").EnumerateArray());
+        Assert.Single(Cli("--project", first, "list").EnumerateArray());
         Assert.Equal(2, Cli("project", "list").GetProperty("projects").GetArrayLength());
         Assert.Equal(0L, Scalar(Database, "SELECT COUNT(*) FROM tickets"));
         Assert.Equal(12L, Scalar(Database, "SELECT COUNT(*) FROM events WHERE event_kind='project_step_completed'"));
@@ -220,7 +220,7 @@ public sealed class ProjectInitializationTests : IDisposable
             Assert.True(Directory.Exists(Path.Combine(plan.LocalPath, "MewMew", name)));
         Assert.Single(Cli("project", "list").GetProperty("projects").EnumerateArray());
         Cli("project", "switch", id);
-        Assert.Equal("KKT-0001", Cli("register", "--title", "Imported project ticket").GetProperty("id").GetString());
+        Assert.Equal("KKT-0001", Cli("--project", id, "register", "--title", "Imported project ticket").GetProperty("id").GetString());
     }
 
     [Theory]
@@ -371,6 +371,11 @@ public sealed class ProjectInitializationTests : IDisposable
             current = Cli("project", "init", "--resume", id);
         }
         Assert.Equal("complete", current.GetProperty("initialization").GetProperty("step").GetString());
+        var marker = Path.Combine(plan.LocalPath, ".meowverse/project.json");
+        Assert.Equal(id, JsonDocument.Parse(File.ReadAllText(marker)).RootElement.GetProperty("project_id").GetString());
+        var timestamp = File.GetLastWriteTimeUtc(marker);
+        Cli("project", "init", "--resume", id);
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(marker));
         return id;
     }
     [Theory]

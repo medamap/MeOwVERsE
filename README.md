@@ -14,7 +14,7 @@ boss（人間）→ auditor（最終監査）→ operator（実行管理）→ w
 
 ### Releases のバイナリ
 
-GitHub public ミラーと初回 Releases は準備段階です。現時点の配布 URL／公開済みバイナリはありません。公開後はミラーの Releases から OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。
+配布は GitHub public ミラーの [Releases](https://github.com/medamap/MeOwVERsE/releases) で行います。OS・CPU に合うアーカイブと `SHA256SUMS` を取得し、照合して専用ディレクトリへ展開します。DLL・native library を含むフォルダ全体を保持してください。self-contained 版は .NET runtime の別途導入が不要です。Git と、利用する worker CLI／API の認証は別途必要です。最短の導入手順は [クイックインストール](docs/guide/quick-install.md) にあります。
 
 配布 zip は `cli/`、`host/`、`skill-pack/` と文書、`install.sh` / `install.ps1` を含みます。macOS/Linux では checksum を照合して展開したディレクトリで実行します（例は Apple Silicon）:
 
@@ -29,7 +29,9 @@ kk --help
 
 Windows x64 では `Get-FileHash -Algorithm SHA256` の結果を `.zip.sha256` と照合し、`Expand-Archive` で展開後、同梱の `install.ps1` を PowerShell で実行します。`$HOME\.local\bin` を PATH に追加すると `kk`（`kk.cmd`）を使えます。
 
-導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/bin/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `meowverse/host/MeOwVERsE.Host`、JSON アダプターは `meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。
+導入先は `~/.local/bin/kk`（Windows は `kk.cmd`）と `~/.local/lib/meowverse/` です。再導入時にはこのアプリ専用フォルダを置き換えます。Host は `~/.local/lib/meowverse/host/MeOwVERsE.Host`、JSON アダプターは `~/.local/lib/meowverse/skill-pack/MeOwVERsE.SkillPack` を呼びます（Windows は `.exe`）。DLL・native library を含む各フォルダ全体を保持してください。インストーラは PATH を自動変更しません。旧 bin 配下の payload は再導入時に除去します。開発ツリーを本番用コピーとして使わず、承認した配布物を導入します。
+
+登録簿の既定は `~/.local/share/meowverse/installation.db` です（`--registry-db`、次いで `MEOWVERSE_REGISTRY_DB` が優先）。各 project root の `.meowverse/project.json` が案件の identity です。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの root marker → `--project <id>` と登録簿の順で解決し、対象が決まらなければ案内エラーになります。登録簿なしでは旧 `.mewmew/project.db` 探索の互換経路も残ります。初期化完了時に marker が自動作成され、既存登録案件は `kk --actor boss project mark --project-id PROJECT-ID --root /absolute/project-root` で作成できます。`project switch` は最後に切り替えた ID を記録する legacy・情報用操作で、操作対象を変更しません。
 
 ### ソースから（build.sh）
 
@@ -111,7 +113,7 @@ kk --actor operator --json doctor
 | 文書版 | `document capture`, `document versions`, `document restore` |
 | 文脈・交代 | `context`, `context gc`, `handoff`, `handoff-confirm`, `handoff-status` |
 | 信頼アンカー・診断 | `anchor init`, `anchor checkpoint`, `doctor` |
-| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project switch` |
+| プロジェクト | `project init`, `project resume`, `project show`, `project present`, `project approve`, `project list`, `project mark`, `project switch`（legacy・情報用） |
 | 開発マイルストン | `milestone strategy`, `milestone create`, `milestone list`, `milestone close`, `milestone note <id> <note>`, `milestone assign`, `milestone tickets` |
 | 節目 | `wizard list`, `wizard show`, `wizard complete`, `wizard prepare-delivery`, `wizard template`, `wizard set-template` |
 | 委任・補償 | `delegation grant`, `delegation list`, `delegation revoke`, `rollback` |
@@ -120,6 +122,15 @@ kk --actor operator --json doctor
 
 復元・復旧・GC・アンカーの前提と例は [運用手順](docs/operations.md) を参照してください。アーカイブ構築は明示操作です。アンカー第1段はローカルの確定履歴との照合で、独立保管や復旧用バックアップを提供しません。API worker は契約と unsupported スタブまでです。`probe <actor>` は `actor probe` と同じ boss 専用のプローブ・登録簿更新を行います。`prompt <ticket>` は Active Actor が指示書・requires_info 成果物・関連文脈を単一コードブロックで取得し、`--json` では同じ本文を `text` に返します。両コマンドはチケットの状態・イベントを変更しません。
 
+## ガイド
+
+使う側のための案内は [MeOwVERsE ガイド](docs/guide/README.md) にあります。
+
+- [概要と本質](docs/guide/overview.md): AI エージェントにそれぞれロールプレイさせながら、ひとつのプロダクトを完成させる。人間が面倒を見なければいけないところを AI エージェントが補ってくれる。しかし、人間側から必要な情報を全て提示しなければいけない。
+- [構成](docs/guide/architecture.md) / [KittenKitten](docs/guide/kittenkitten.md) / [MotherCat](docs/guide/mothercat.md) / [MewMew](docs/guide/mewmew.md) / [Meow（鳴き声）](docs/guide/meow.md)
+- [マイルストン管理](docs/guide/milestones.md) / [チケット管理](docs/guide/tickets.md) / [進捗ビューワー](docs/guide/progress-viewer.md) / [役割（ロール）](docs/guide/roles.md)
+- [クイックインストール](docs/guide/quick-install.md) / [ハウトゥユーズ](docs/guide/how-to-use.md)
+
 ## ドキュメントと開発
 
 - [ドキュメント索引](docs/README.md): 設計 MV1〜MV9 と運用資料
@@ -127,4 +138,4 @@ kk --actor operator --json doctor
 - [スキルパック v1](distribution/skill-pack-v1/README.md): 導入用 JSON アダプターと役割別の開始手順
 - [ミラー開設・初回リリース](docs/releasing.md): boss 認証後に実施する手動作業
 
-GitLab（poppo-farm/MeOwVERsE、private）が正本、GitHub は public の一方向ミラーとする方針です。既定ブランチ戦略は `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。設計 MV1〜MV9 はフィックス済み、実装は DM1〜DM6 を進行中です。ライセンスは [MIT](LICENSE)。
+GitLab（poppo-farm/MeOwVERsE、private）が正本、GitHub は public の一方向ミラーとする方針です。既定ブランチ戦略は `main` → `develop` → `milestone/<id>` → `ticket/<ticket-id>`。設計 MV1〜MV9 はフィックス済み、実装は DM1〜DM6 を完了し、実プロジェクトで運用中です。ライセンスは [MIT](LICENSE)。

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "rules": [
+    { "kind": "auth", "patterns": ["Authentication required", "authentication failed", "Please visit the URL to log in", "not logged in", "unauthorized"] },
+    { "kind": "quota", "patterns": ["quota exceeded", "rate limit exceeded"] },
+    { "kind": "context", "patterns": ["context window exceeded", "context length exceeded"] },
+    { "kind": "model_unavailable", "patterns": ["model unavailable", "model not found"] },
+    { "kind": "network", "patterns": ["network error", "connection refused", "connection timed out"] },
+    { "kind": "sandbox", "patterns": ["sandbox denied", "sandbox violation"] }
+  ],
+  "evidence": {
+    "auth": "Measured 2026-11-27 on this machine: ACP session/prompt returned -32000 'Authentication required' after the 2026-11-23 sign-in expired; the print mode printed 'Authentication required. Please visit the URL to log in:' and 'error: authentication failed or timed out'. Remaining auth patterns and all other kinds are the generic definition's already-measured set; no AGY-specific quota wording has been measured yet, so none is included."
+  }
+}

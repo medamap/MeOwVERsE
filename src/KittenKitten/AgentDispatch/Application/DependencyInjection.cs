@@ -2,6 +2,7 @@ using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 using MeOwVERsE.KittenKitten.Common.Domain;
 using MeOwVERsE.KittenKitten.Core.Application;
+using MeOwVERsE.KittenKitten.Core.Domain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -25,9 +26,11 @@ public static class DependencyInjection
         services.AddAgentDispatch();
         services.TryAddSingleton<ISessionRepository, SqliteSessionRepository>();
         services.TryAddSingleton<IExecutionIntentStore, SqliteExecutionIntentStore>();
+        services.TryAddSingleton<IManualSessionCompletion, ManualSessionCompletion>();
         services.TryAddSingleton(fake);
         services.TryAddSingleton<FakeWorkerAdapter>();
         services.TryAddSingleton<CodexWorkerAdapter>();
+        services.TryAddSingleton<AgyAcpWorkerAdapter>();
         services.TryAddSingleton<OpenCodeWorkerAdapter>();
         services.TryAddSingleton<OpenAiCompatibleWorkerAdapter>();
         services.TryAddSingleton<IApiErrorClassifier, ApiErrorClassifier>();
@@ -37,6 +40,7 @@ public static class DependencyInjection
         services.TryAddSingleton<IWorkerAdapterResolver>(p => new WorkerAdapterResolver(
             new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = p.GetRequiredService<FakeWorkerAdapter>(),
                 [CliKind.Codex] = p.GetRequiredService<CodexWorkerAdapter>(),
+                [CliKind.Antigravity] = p.GetRequiredService<AgyAcpWorkerAdapter>(),
                 [CliKind.OpenCode] = p.GetRequiredService<OpenCodeWorkerAdapter>(),
                 [CliKind.OpenAiCompatible] = p.GetRequiredService<OpenAiCompatibleWorkerAdapter>() },
             p.GetRequiredService<IApiConversationStore>(), dataDirectory, p.GetRequiredService<IApiErrorClassifier>()));

@@ -13,6 +13,7 @@ using MeOwVERsE.KittenKitten.Core.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Application;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
 using MeOwVERsE.KittenKitten.Registry.Application;
+using MeOwVERsE.KittenKitten.Registry.Domain;
 using MeOwVERsE.KittenKitten.Verification.Application;
 using MeOwVERsE.KittenKitten.Verification.Domain;
 
@@ -27,14 +28,31 @@ public sealed record WorkflowPaths(string Workspace, string MewMew, string Execu
 /// <summary>Composition-level use cases. State rules, verification and ledgers belong to their services.</summary>
 public sealed class WorkflowCommands(ExecutionSupervisor execution, VerificationService verification,
     JudgmentService judgment, ZipDeKure archives, RegistryService registry, ITicketRepository tickets,
-    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff, DelegationService? delegations = null, ContextService? contextFiles = null, IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null)
+    IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff,
+    IArchiveRepository archiveIndex, DelegationService? delegations = null, ContextService? contextFiles = null,
+    IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null,
+    IVerdictPromptStore? verdictPrompts = null)
 {
+    /// <summary>Model recorded for a manual session when the caller omits one.</summary>
+    private const string ManualModel = "manual";
+
     public async Task<ExecutionSession> Spawn(TicketId id, ActorId actor, string? model, string sandbox, string? prompt, string? progressWind = null)
     {
         var wind = ProgressService.ValidateWind(progressWind ?? progressWindStore?.Get() ?? "calm");
         var ticket = Required(id);
-        model ??= registry.GetActor(actor)?.AllowedModels.FirstOrDefault()
-            ?? throw new ArgumentException("Actor has no probed model; specify --model.");
+        // A manual actor has no probed model; its session records the manual dispatch model.
+        // A non-worker actor is refused by the supervisor with an explicit code, so it needs no model.
+        model ??= registry.GetActor(actor) is { } registered ? registered.ActorKind switch
+        {
+            ActorKind.Manual => ManualModel,
+            ActorKind.Cli or ActorKind.Api => registered.AllowedModels.FirstOrDefault()
+                ?? throw new ArgumentException("Actor has no probed model; specify --model."),
+            _ => string.Empty
+        } : throw new ArgumentException("Actor has no probed model; specify --model.");
+        // The instruction written at rejection time waits for the next execution. An explicit
+        // prompt wins, so the stored one is only delivered when the caller gave none.
+        var stored = verdictPrompts?.GetPending(id);
+        var explicitPrompt = prompt;
         if (contextFiles is not null)
         {
             var generated = await contextFiles.RegenerateAsync();
@@ -46,11 +64,26 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             prompt = (prompt ?? ticket.InstructionRef) + ProgressSection(id, actor, wind);
         var language = languages?.Refresh();
         if (language?.Language is not null) prompt = (prompt ?? ticket.InstructionRef) + language.WorkerSection;
+        // The stored instruction rides in its own section, so it lands in the recorded request.
+        if (stored is not null && explicitPrompt is null)
+            prompt = (prompt ?? ticket.InstructionRef) + VerdictSection(stored);
         var result = await execution.StartExecution(id, actor, new(id.Value,
             ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
             paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));
-        return await Complete(id, result);
+        // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
+        var session = await Complete(id, result);
+        if (stored is not null)
+            verdictPrompts!.MarkConsumed(stored.VerdictId,
+                explicitPrompt is null ? VerdictPromptState.Delivered : VerdictPromptState.Superseded,
+                session.SessionId.ToString("D"), clock.UtcNow);
+        return session;
     }
+
+    /// <summary>The section that carries the instruction written at rejection time into the prompt.</summary>
+    private static string VerdictSection(VerdictPrompt stored) =>
+        "\n\n# Verdict instruction\n" + stored.Prompt +
+        "\nThis instruction was written with the rejection of verdict " + stored.VerdictId.ToString("D") +
+        " and is delivered to this run.";
 
     private static string ProgressSection(TicketId id, ActorId actor, string wind)
     {
@@ -76,9 +109,27 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             "\nProgress is self-reported: recorded and displayed, never verified or gated. Report while the ticket is InProgress; keep notes within 1–500 characters.";
     }
 
-    public async Task<ExecutionSession> Resume(TicketId id, ActorId actor)
+    public async Task<ExecutionSession> Resume(TicketId id, ActorId actor, string? prompt = null,
+        string? promptFile = null, string? model = null)
     {
         Required(id);
+        // The prompt and the prompt file are mutually exclusive: an operator gives one instruction.
+        if (prompt is not null && promptFile is not null)
+            throw new ArgumentException("Supply exactly one of --prompt or --prompt-file.");
+        // A prompt file is read before anything is written: an unreadable file changes no state.
+        string? instruction = prompt;
+        if (promptFile is not null)
+        {
+            try { instruction = await File.ReadAllTextAsync(promptFile); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new ArgumentException($"Prompt file could not be read: {promptFile} ({ex.Message})", ex); }
+        }
+        // A whitespace-only instruction is an operator mistake, not a silent no-op.
+        if (instruction is not null && string.IsNullOrWhiteSpace(instruction))
+            throw new ArgumentException("The operator instruction must not be blank.");
+        // The instruction written at rejection time waits for the next execution. An explicit
+        // prompt wins, so the stored one is only delivered when the caller gave none.
+        var stored = verdictPrompts?.GetPending(id);
         // Persist the exact rejection and report references passed to the recorded session.
         var context = new
         {
@@ -87,16 +138,42 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             reports = reports.GetByTicket(id).Select(r => new { r.ReportId, r.BodyRef }),
             failure_context = contextFiles is null ? null : (await contextFiles.RegenerateAsync()).Files["30_open_items.md"],
             rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
-                .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation })
+                .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation }),
+            operator_instruction = instruction,
+            verdict_instruction = stored is null || instruction is not null ? null : new
+            {
+                verdict_id = stored.VerdictId.ToString("D"),
+                prompt = stored.Prompt
+            }
         };
         var directory = Path.Combine(paths.MewMew, "Context", id.Value);
         Directory.CreateDirectory(directory);
         var reference = Path.Combine(directory, $"resume-{Guid.NewGuid():N}.json");
         File.WriteAllText(reference, JsonSerializer.Serialize(context));
-        return await Complete(id, await execution.ResumeExecution(id, actor, promptReference: reference));
+        var result = await execution.ResumeExecution(id, actor, promptReference: reference, modelOverride: model);
+        // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
+        var session = await Complete(id, result);
+        if (stored is not null)
+            verdictPrompts!.MarkConsumed(stored.VerdictId,
+                instruction is null ? VerdictPromptState.Delivered : VerdictPromptState.Superseded,
+                session.SessionId.ToString("D"), clock.UtcNow);
+        return session;
     }
 
-    public Task<ExecutionSession> Interrupt(TicketId id) => ExecutionCommandChannel.Interrupt(paths.ExecutionScope, id);
+    public async Task<ExecutionSession> Interrupt(TicketId id)
+    {
+        // A manual session has no supervising process: the interruption is recorded directly.
+        // Process sessions keep the named-pipe path to the foreground execution owner.
+        if (execution.GetOpenSession(id) is { CliKind: CliKind.Manual })
+        {
+            var recorded = await execution.InterruptExecution(id);
+            if (!recorded.Succeeded)
+                throw new FrameworkErrorException(recorded.Error ?? ErrorMapper.UnexpectedError,
+                    $"{recorded.Error?.Code}: {recorded.Error?.Message}");
+            return recorded.Session!;
+        }
+        return await ExecutionCommandChannel.Interrupt(paths.ExecutionScope, id);
+    }
 
     private async Task<ExecutionSession> Complete(TicketId id, ExecutionResult result)
     {
@@ -144,12 +221,39 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     }
 
     public WorkflowVerdictResult Verdict(TicketId id, ActorId actor, VerdictDecision result, string reason,
-        string model, string session, string? code, string? location, Guid? reverses)
+        string model, string session, string? code, string? location, Guid? reverses,
+        string? prompt = null, string? promptFile = null)
     {
+        // The prompt is validated before anything is written: a wrong usage changes no state.
+        var instruction = ReadPrompt(result, prompt, promptFile);
         handoff.RequireAuditReady(id, actor, session);
-        var recorded = judgment.Submit(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, result, code, reason,
-            actor, model, session, clock.UtcNow, reverses, location));
+        // A newer verdict defines the ground to work from again, so the previous instruction is
+        // superseded and the new one waits for the next execution of the ticket.
+        var recorded = judgment.SubmitWithPrompt(new(Guid.NewGuid(), id, VerdictStage.FinalAudit, result, code, reason,
+            actor, model, session, clock.UtcNow, reverses, location), instruction);
         return ArchiveVerdict(id, "verdict", recorded, reports.GetByTicket(id).LastOrDefault());
+    }
+
+    /// <summary>Reads the instruction written with a verdict. Only a rejection carries one, and the
+    /// two forms are mutually exclusive. A wrong usage is an argument error, never a silent no-op.</summary>
+    private static string? ReadPrompt(VerdictDecision result, string? prompt, string? promptFile)
+    {
+        if (prompt is null && promptFile is null) return null;
+        if (result != VerdictDecision.Reject)
+            throw new ArgumentException("Only a reject verdict accepts --prompt or --prompt-file.");
+        if (prompt is not null && promptFile is not null)
+            throw new ArgumentException("Supply exactly one of --prompt or --prompt-file.");
+        string? instruction = prompt;
+        if (promptFile is not null)
+        {
+            try { instruction = File.ReadAllText(promptFile); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new ArgumentException($"Prompt file could not be read: {promptFile} ({ex.Message})", ex); }
+        }
+        // A whitespace-only instruction is an operator mistake, not a silent no-op.
+        if (string.IsNullOrWhiteSpace(instruction))
+            throw new ArgumentException("The verdict prompt must not be blank.");
+        return instruction;
     }
 
     public WorkflowVerdictResult Accept(TicketId id, ActorId actor, string reason, string session, string? authorization = null)
@@ -188,7 +292,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     public ArchiveRecord RestoreArchive(Guid id, ActorId actor) => archives.RestoreArchive(id, actor);
     public ArchiveRecord PreserveArchive(Guid id, ActorId actor) => archives.PreserveArchive(id, actor);
 
-    public ArchiveRecord Archive(TicketId id, string action, string[] files)
+    public ArchiveRecord Archive(TicketId id, string action, string[] files, string? summary = null)
     {
         if (files.Length == 0) throw new ArgumentException("Archive requires files.");
         var sources = files.SelectMany(input =>
@@ -200,7 +304,19 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         var separator = action.LastIndexOf('_');
         var workflowToken = separator > 0 && action[..separator] is "report" or "review" or "verdict" or "accept"
             && Guid.TryParseExact(action[(separator + 1)..], "N", out _);
-        return workflowToken ? archives.BuildActionArchive(id, action, sources) : archives.BuildArchive(id, action, sources);
+        return workflowToken
+            ? archives.BuildActionArchive(id, action, sources, summary)
+            : archives.BuildArchive(id, action, sources, summary);
+    }
+
+    /// <summary>Searches the archive index. A null filter means "no filter on this field".</summary>
+    public IReadOnlyList<ArchiveRecord> ListArchives(string? ticket = null, string? participant = null, string? summary = null)
+    {
+        var query = new ArchiveQuery(
+            ticket is null ? null : new TicketId(ticket),
+            participant is null ? null : new ParticipantId(participant),
+            summary);
+        return archiveIndex.Query(query);
     }
 
     private Ticket Required(TicketId id) => tickets.Get(id) ?? throw new ArgumentException("Ticket not found.");

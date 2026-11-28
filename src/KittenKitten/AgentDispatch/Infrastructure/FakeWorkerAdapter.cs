@@ -23,9 +23,18 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
     private sealed class Run(Process process)
     {
         public Process Process { get; } = process;
+        // The process id is read once at launch: the raw process is disposed when the
+        // run completes, so a later read would race with that disposal. A launch that
+        // never produced a process has no id.
+        public int? ProcessId { get; } = TryId(process);
         public volatile bool Interrupted;
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
         public Task<WorkerCompletion> Completion { get; set; } = null!;
+        private static int? TryId(Process process)
+        {
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
     }
 
     public Task<SpawnResult> SpawnAsync(SpawnRequest request, CancellationToken cancellationToken = default) =>
@@ -45,9 +54,11 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
     {
         if (!CodexSessionIdCapture.IsValid(request.RecordedSessionId))
             return Task.FromResult(SpawnResult.Failed(ProtocolError("invalid_session_id", "Invalid recorded session ID.")));
+        // The recorded model and the delivered prompt reach the scenario output, so a test can
+        // assert which model the resumed session ran on and what the worker actually read.
         return StartAsync(invocation, "resume", request.WorkingDirectory,
             ["--session-id", request.RecordedSessionId, "--sandbox", request.Sandbox,
-             "--model", request.Model, "--prompt", request.PromptReference], request.RecordedSessionId, cancellationToken);
+             "--model", request.Model, "--prompt", request.Prompt], request.RecordedSessionId, cancellationToken);
     }
 
     public Task<ProbeResult> ProbeAsync(CancellationToken cancellationToken = default) =>
@@ -86,7 +97,7 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
         var id = await captured.Task;
         if (id is not null)
             return new SpawnResult(id, run.StartedAt, null, run.Completion)
-            { InterruptOwnedRun = token => InterruptRun(run, token) };
+            { InterruptOwnedRun = token => InterruptRun(run, token), ProcessId = run.ProcessId };
         var completion = await run.Completion;
         return SpawnResult.Failed(completion.Error ?? ProtocolError("missing_session_id", "No confirmed session ID was received."));
     }
@@ -100,7 +111,7 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             var output = new List<string>();
-            var stderr = new List<string>();
+            var stderr = new BoundedLineBuffer();
             var capture = new CodexSessionIdCapture();
             var captured = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             Run run;
@@ -161,10 +172,20 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
                         await process.WaitForExitAsync();
                         cancellationToken.ThrowIfCancellationRequested();
                         var error = run.Interrupted ? null : protocolError is not null
-                            ? protocolError with { Details = CliErrorClassifier.EvidenceTail(output, stderr) }
-                            : errors.Classify(process.ExitCode, output, stderr, operation != "probe" && registered is null);
+                            ? protocolError with { Details = CliErrorClassifier.EvidenceTail(output, stderr.Lines) }
+                            : errors.Classify(process.ExitCode, output, stderr.Lines, operation != "probe" && registered is null);
+                        // A quota exhaustion and an authentication failure each get their own completion code.
+                        if (error is not null && protocolError is null)
+                            error = error with { Code = DedicatedCode(error.Kind) };
+                        // The classification evidence is recorded for every failed run, whichever completion code won.
+                        if (error is not null)
+                        {
+                            var evidence = errors.Match(process.ExitCode, output, stderr.Lines, operation != "probe" && registered is null);
+                            if (evidence is not null)
+                                output.Add(JsonSerializer.Serialize(new { error_facts = new { kind = evidence.Kind.ToString(), pattern = evidence.Pattern, surface = evidence.Surface } }));
+                        }
                         return new WorkerCompletion(process.ExitCode, run.Interrupted, error,
-                            output.AsReadOnly(), stderr.AsReadOnly());
+                            output.AsReadOnly(), stderr.Lines);
                     }
                     finally
                     {
@@ -219,6 +240,14 @@ public sealed class FakeWorkerAdapter(FakeCliInvocation defaultInvocation,
     }
 
     private static AdapterError ProtocolError(string code, string message) => new(code, ErrorKind.unknown, message);
+
+    /// <summary>The completion code a classified failure carries; every other kind stays generic.</summary>
+    internal static string DedicatedCode(ErrorKind kind) => kind switch
+    {
+        ErrorKind.quota => "worker_stopped_after_quota",
+        ErrorKind.auth => "auth_required",
+        _ => "cli_failed"
+    };
 
     public async ValueTask DisposeAsync()
     {

@@ -10,7 +10,8 @@ namespace MeOwVERsE.KittenKitten.Core.Application;
 // Keys allow relations to refer to tickets in the same batch before IDs are issued.
 // An endpoint may also be an existing ticket's full ID. Keys must not shadow existing IDs.
 public sealed record TicketRegistration(string Key, string Title, TicketKind Kind = TicketKind.Implement,
-    ActorId? Assignee = null, string? InstructionRef = null, string? Milestone = null);
+    ActorId? Assignee = null, string? InstructionRef = null, string? Milestone = null,
+    ParticipantId? ImplementerParticipant = null, ParticipantId? AuditorParticipant = null);
 public sealed record TicketRelationRequest(string From, string To, RelationKind Kind);
 public sealed record TicketingResult<T>(bool Success, T? Value, string? Error)
 {
@@ -70,7 +71,8 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
                     }
                 }
                 var now = clock.UtcNow;
-                added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee, r.InstructionRef, r.Milestone)).ToList();
+                added = requests.Select(r => new Ticket(numbers.Next(options.Prefix), r.Title, r.Kind, now, r.Assignee,
+                    r.InstructionRef, r.Milestone, r.ImplementerParticipant, r.AuditorParticipant)).ToList();
                 for (var i = 0; i < requests.Count; i++) keys.Add(requests[i].Key, added[i].Id);
                 all = existing.Concat(added).ToDictionary(t => t.Id);
                 foreach (var ticket in added)
@@ -140,6 +142,31 @@ public sealed class TicketingService(ITicketRepository repository, ITicketEventS
             // Both endpoints are affected planning data; keep the edit visible in either ticket's history.
             foreach (var id in new[] { from, to }.Distinct())
                 events.Append(new(Guid.NewGuid(), now, actor, id, eventKind, Relation: relation));
+            transaction?.Commit();
+            return TicketingResult<Ticket>.Ok(ticket.Snapshot());
+        }
+    }
+
+    /// <summary>
+    /// Updates the participant slots of a ticket. A null slot clears it. The
+    /// repository validates that every named participant is registered.
+    /// </summary>
+    public TicketingResult<Ticket> AssignParticipants(TicketId id, ParticipantId? implementer, ParticipantId? auditor)
+    {
+        lock (gate)
+        {
+            using var transaction = transactions?.Begin();
+            Ticket ticket;
+            DateTimeOffset now;
+            try
+            {
+                ticket = repository.Get(id) ?? throw new ArgumentException("Ticket not found.");
+                now = clock.UtcNow;
+                ticket.AssignParticipants(implementer, auditor, now);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { return TicketingResult<Ticket>.Fail(ex.Message); }
+            repository.Save(ticket);
             transaction?.Commit();
             return TicketingResult<Ticket>.Ok(ticket.Snapshot());
         }

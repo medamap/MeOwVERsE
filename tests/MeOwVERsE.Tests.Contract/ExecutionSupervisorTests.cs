@@ -21,6 +21,24 @@ public sealed class ExecutionSupervisorTests
     private static readonly ActorId Worker = new("fake-worker");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
 
+    [Theory]
+    [InlineData(CliKind.OpenCode, "opencode/anything", "adapter.confirmed_session_event+unmetered")]
+    [InlineData(CliKind.OpenCode, "anthropic/anything", "adapter.confirmed_session_event")]
+    [InlineData(CliKind.Antigravity, "any-provider/model", "adapter.confirmed_session_event+unmetered")]
+    [InlineData(CliKind.Codex, "any-provider/model", "adapter.confirmed_session_event")]
+    public async Task CaptureProvenanceMarksOnlyUnmeteredSessions(CliKind cliKind, string model, string capture)
+    {
+        await using var env = await Environment.Create(cliKind: cliKind);
+        var id = env.Ready();
+        var result = await env.Start(id, model);
+        Assert.True(result.Succeeded);
+        await result.Completion!.WaitAsync(Timeout);
+        var session = Assert.Single(env.Sessions.GetByTicket(id));
+        Assert.Equal(cliKind, session.CliKind);
+        using var provenance = JsonDocument.Parse(session.CaptureProvenance);
+        Assert.Equal(capture, provenance.RootElement.GetProperty("Capture").GetString());
+    }
+
     [Fact]
     public async Task SystemActorCannotSpawnAndAdmissionDoesNotWrite()
     {
@@ -164,12 +182,18 @@ public sealed class ExecutionSupervisorTests
         if (mode == "excluded") env.Registry.SetState(actor, ActorState.Excluded);
         if (mode == "unprobed")
         {
-            actor = new("unprobed");
-            env.Registry.RegisterActor(new(actor, "Manual", ActorKind.Manual, DateTimeOffset.UtcNow,
-                cliKind: CliKind.Fake, state: ActorState.Active));
+            // The registry keeps an active CLI actor authenticated; the projection carries the probe state.
+            env.ProbeOverride = (actor, probe) => probe is null ? null :
+                new ProbeResult(probe.CliKind, probe.Version, "expired", probe.Models, probe.ProbedAt, probe.RawSummary);
         }
         var before = env.Dump();
-        Assert.False((await env.Supervisor.StartExecution(id, actor, env.Request(id))).Succeeded);
+        var result = await env.Supervisor.StartExecution(id, actor, env.Request(id));
+        Assert.False(result.Succeeded);
+        if (mode == "unprobed")
+        {
+            Assert.Equal("probe_required", result.Error!.Code);
+            Assert.Contains(actor.Value, result.Error.Message);
+        }
         Assert.Equal(before, env.Dump());
         Assert.Equal(0, env.Adapter.SpawnCalls);
     }
@@ -665,15 +689,151 @@ public sealed class ExecutionSupervisorTests
         finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
     }
 
+    [Theory(DisplayName = "RESOLVE-1: an uncertain intent on a terminal ticket closes without touching the ticket")]
+    [InlineData(TicketStatus.Accepted)]
+    [InlineData(TicketStatus.Cancelled)]
+    public async Task TerminalTicketClosesUncertainIntentWithoutTouchingTheTicket(TicketStatus terminal)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            env.DriveTerminal(id, terminal);
+            var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "the worker is gone; the ticket was closed elsewhere",
+                    "the ticket reached a terminal state through a separate path", true));
+            Assert.Equal("finished", resolved.State);
+            Assert.Equal("recovery_execution_absent_result_unknown", env.ResolutionKind(resolved.IntentId));
+            var attempt = env.Sessions.Get(resolved.AttemptId!.Value)!;
+            Assert.NotNull(attempt.EndedAt); Assert.Equal("unknown", attempt.Outcome); Assert.Null(attempt.ExitCode);
+            // The ticket is closed already: its ledger is untouched, down to the version and the events.
+            Assert.Equal(before, env.TicketSnapshot(id));
+            Assert.Equal(events, env.Events.GetAll().Count);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Theory(DisplayName = "RESOLVE-1: completed evidence closes an uncertain intent on an accepted ticket")]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task TerminalTicketClosesUncertainIntentWithCompletedEvidence(int exitCode)
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            env.DriveTerminal(id, TicketStatus.Accepted);
+            var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("completed_with_evidence", "the worker finished before it was lost",
+                    "the exit status was observed by the caller", true, exitCode, DateTimeOffset.UtcNow));
+            Assert.Equal("finished", resolved.State);
+            Assert.Equal("completed_with_evidence", env.ResolutionKind(resolved.IntentId));
+            var attempt = env.Sessions.Get(resolved.AttemptId!.Value)!;
+            Assert.NotNull(attempt.EndedAt); Assert.Equal(exitCode, attempt.ExitCode);
+            Assert.Equal(exitCode == 0 ? "succeeded" : "failed", attempt.Outcome);
+            Assert.Equal(before, env.TicketSnapshot(id));
+            Assert.Equal(events, env.Events.GetAll().Count);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a non-terminal, non-InProgress ticket still refuses the resolution")]
+    public async Task NonTerminalNonInProgressTicketRefusesTheResolution()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            Assert.True(env.Ticketing.Transition(id, TicketStatus.OnHold, Worker, "the worker hit its quota").Success);
+            Assert.Equal(TicketStatus.OnHold, env.Ticket(id).Status);
+            Assert.Throws<InvalidOperationException>(() => env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "unknown", "the worker is gone", true)));
+            // The refusal changes nothing: the intent stays uncertain and the ticket stays on hold.
+            Assert.Equal("uncertain", env.Supervisor.GetIntent(pending.IntentId)!.State);
+            Assert.Equal(TicketStatus.OnHold, env.Ticket(id).Status);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a legacy attempt on an accepted ticket closes without touching the ticket")]
+    public async Task TerminalTicketClosesLegacyAttemptWithoutTouchingTheTicket()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var started = await env.Start(id);
+        Assert.True(started.Succeeded);
+        await started.Completion!.WaitAsync(Timeout);
+        // The legacy attempt owns no intent: the intent row releases its claim on the attempt.
+        env.Execute("UPDATE execution_intents SET attempt_id=NULL");
+        env.Execute("UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        Assert.Null(env.Supervisor.GetIntent(env.Intent().IntentId)!.AttemptId);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Processed, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.InReview, Worker).Success);
+        Assert.True(env.Ticketing.Transition(id, TicketStatus.Accepted, Worker).Success);
+        var before = env.TicketSnapshot(id); var events = env.Events.GetAll().Count;
+        var resolved = env.Supervisor.ResolveLegacyExecution(started.Session!.SessionId, Worker,
+            new("result_unknown", "the legacy worker is gone", "the ticket was closed through another path", true));
+        Assert.Equal("unknown", resolved.Outcome); Assert.NotNull(resolved.EndedAt); Assert.Null(resolved.ExitCode);
+        Assert.Equal(before, env.TicketSnapshot(id));
+        Assert.Equal(events, env.Events.GetAll().Count);
+        // The legacy attempt is recorded without inventing a durable intent for it.
+        using var connection = env.Open(); using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM execution_intent_events WHERE attempt_id=$id AND reason='recovery_execution_absent_result_unknown'";
+        command.Parameters.AddWithValue("$id", started.Session!.SessionId.ToString());
+        Assert.Equal(1L, command.ExecuteScalar());
+    }
+
+    [Fact(DisplayName = "RESOLVE-1: a terminal-ticket resolve clears the project spawn gate")]
+    public async Task TerminalTicketResolveClearsTheSpawnGate()
+    {
+        await using var env = await Environment.Create(); var id = env.Ready();
+        var marker = Path.Combine(env.Directory, "fixture-child"); using var owner = LaunchFixture(env, id, "accepted", marker);
+        try
+        {
+            var pending = await env.UncertainIntent(id, marker, owner);
+            var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(
+                env.DatabaseConnectionString, env.Directory, env.Directory);
+            // The stale intent fences the whole project: no new spawn may start.
+            Assert.Contains(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-recovery-required");
+            var blocked = await env.Start(env.Ready());
+            Assert.Equal("recovery_required", blocked.Error!.Code); Assert.Equal(0, env.Adapter.SpawnCalls);
+            env.DriveTerminal(id, TicketStatus.Accepted);
+            var resolved = env.Supervisor.ResolveExecution(pending.IntentId, pending.Version, Worker,
+                new("result_unknown", "the worker is gone; the ticket was closed elsewhere",
+                    "the ticket reached a terminal state through a separate path", true));
+            Assert.Equal("finished", resolved.State);
+            // Recovery no longer reports uncertainty for this intent, so the project admits a new spawn.
+            Assert.False(env.Supervisor.ReconcileExecution());
+            Assert.DoesNotContain(source.Diagnose(DateTimeOffset.UtcNow), d => d.Code == "execution-recovery-required");
+            var admitted = await env.Start(env.Ready());
+            Assert.NotEqual("recovery_required", admitted.Error?.Code);
+            Assert.Equal(1, env.Adapter.SpawnCalls);
+        }
+        finally { if (!owner.HasExited) { owner.Kill(); await owner.WaitForExitAsync(); } StopFixtureChild(marker); }
+    }
+
     [Fact]
     public async Task Schema18MigrationPreservesBusinessRowsAndBlocksLegacyWithoutInventingIntent()
     {
         await using var env = await Environment.Create(); var id = env.Ready(); var started = await env.Start(id);
         await started.Completion!.WaitAsync(Timeout);
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key='migration:0020'; DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
-        var business = env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP VIEW sessions; CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk; ALTER TABLE session_attempts DROP COLUMN worker_pid; DELETE FROM meta WHERE key='migration:0026'; DROP TABLE IF EXISTS verdict_prompts; DELETE FROM meta WHERE key='migration:0025'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; UPDATE session_attempts SET ended_at=NULL,exit_code=NULL,outcome='unknown'");
+        var business = env.Dump("actors", "external_sessions", "events");
+        // tickets gains two nullable participant columns in schema 24; compare the business columns.
+        const string ticketColumns = "ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,baseline_json,reject_count,last_reject_reason_code,created_at,updated_at,milestone_id";
+        var tickets = env.DumpColumns("tickets", ticketColumns);
+        // session_attempts gains the nullable worker PID column in schema 25; compare the business columns.
+        const string attemptColumns = "attempt_id,external_session_pk,attempt_no,ticket_id,worker_actor_id,cli_kind,model," +
+            "started_at,ended_at,exit_code,error_kind,capture_provenance,operation,outcome,legacy_order,recorded_order";
+        var attempts = env.DumpColumns("session_attempts", attemptColumns);
         using (var db = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString)) { }
-        Assert.Equal(business, env.Dump("actors", "tickets", "external_sessions", "session_attempts", "events"));
+        Assert.Equal(business, env.Dump("actors", "external_sessions", "events"));
+        Assert.Equal(tickets, env.DumpColumns("tickets", ticketColumns));
+        Assert.Equal(attempts, env.DumpColumns("session_attempts", attemptColumns));
         Assert.True(env.Supervisor.ReconcileExecution()); Assert.True(env.Supervisor.ReconcileExecution());
         var source = new MeOwVERsE.KittenKitten.Doctor.Infrastructure.SqliteDoctorSource(env.DatabaseConnectionString, env.Directory, env.Directory);
         var controlBefore = env.Dump("execution_intents", "execution_intent_events");
@@ -737,7 +897,7 @@ public sealed class ExecutionSupervisorTests
     public async Task Migration19FailureRollsBackDdlAndMetadata()
     {
         await using var env = await Environment.Create(); env.Ready();
-        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key='migration:0020'; DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
+        env.Execute("ALTER TABLE dev_milestones DROP COLUMN progress_note; ALTER TABLE dev_milestones DROP COLUMN progress_note_at; ALTER TABLE dev_milestones DROP COLUMN progress_note_by; DELETE FROM meta WHERE key IN ('migration:0020','migration:0021','migration:0022','migration:0023','selection_model'); DROP TABLE execution_intent_events; DROP TABLE execution_intents; DELETE FROM meta WHERE key='migration:0019'; DROP VIEW sessions; CREATE VIEW sessions AS SELECT a.attempt_id AS session_id,e.external_session_id,a.ticket_id,a.worker_actor_id,a.cli_kind,a.model,a.started_at,a.ended_at,a.exit_code,a.error_kind,a.capture_provenance,a.external_session_pk,a.attempt_no,a.recorded_order,a.legacy_order,a.operation,a.outcome FROM session_attempts a JOIN external_sessions e ON e.external_session_pk=a.external_session_pk; ALTER TABLE session_attempts DROP COLUMN worker_pid; DELETE FROM meta WHERE key='migration:0026'; DROP TABLE IF EXISTS verdict_prompts; DELETE FROM meta WHERE key='migration:0025'; DROP TABLE IF EXISTS participant_actors; DROP TABLE IF EXISTS participants; ALTER TABLE tickets DROP COLUMN implementer_participant_id; ALTER TABLE tickets DROP COLUMN auditor_participant_id; ALTER TABLE archives DROP COLUMN summary; ALTER TABLE archives DROP COLUMN implementer_participant_id; ALTER TABLE archives DROP COLUMN auditor_participant_id; DELETE FROM meta WHERE key='migration:0024'; UPDATE meta SET value='18' WHERE key='schema_version'; CREATE TABLE execution_intent_events(conflict TEXT)");
         var before = env.Dump();
         Assert.Throws<SqliteException>(() => new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString));
         Assert.Equal(before, env.Dump());
@@ -745,7 +905,20 @@ public sealed class ExecutionSupervisorTests
         Assert.Equal(0L, cmd.ExecuteScalar());
         env.Execute("DROP TABLE execution_intent_events");
         using var migrated = new MeOwVERsE.KittenKitten.Core.Infrastructure.SqliteTicketingDatabase(env.DatabaseConnectionString);
-        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("20", cmd.ExecuteScalar());
+        cmd.CommandText = "SELECT value FROM meta WHERE key='schema_version'"; Assert.Equal("26", cmd.ExecuteScalar());
+    }
+
+    /// <summary>Delegates to the registry projection and may rewrite the probe snapshot it carries.</summary>
+    private sealed class ProbeRewritingRegistry(IExecutionRegistry inner, Environment env) : IExecutionRegistry
+    {
+        public ExecutionActor? GetExecutionActor(string actorId)
+        {
+            var actor = inner.GetExecutionActor(actorId);
+            if (actor is null || env.ProbeOverride is null) return actor;
+            return actor with { ProbeSnapshot = env.ProbeOverride(actor, actor.ProbeSnapshot) };
+        }
+
+        public void UpdateProbe(string actorId, ProbeResult probe) => inner.UpdateProbe(actorId, probe);
     }
 
     private sealed class CountingAdapter(FakeWorkerAdapter inner) : IWorkerAdapter
@@ -779,9 +952,11 @@ public sealed class ExecutionSupervisorTests
         public TicketingService Ticketing => provider.GetRequiredService<TicketingService>();
         public ISessionRepository Sessions => provider.GetRequiredService<ISessionRepository>();
         public ITicketEventStore Events => provider.GetRequiredService<ITicketEventStore>();
+        /// <summary>Rewrites the probe snapshot carried by the execution projection.</summary>
+        public Func<ExecutionActor, ProbeResult?, ProbeResult?>? ProbeOverride { get; set; }
         public string DatabaseConnectionString => ConnectionString;
         private string ConnectionString => new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString();
-        public static async Task<Environment> Create(string scenario = "success")
+        public static async Task<Environment> Create(string scenario = "success", CliKind cliKind = CliKind.Fake)
         {
             var env = new Environment();
             System.IO.Directory.CreateDirectory(env.Directory);
@@ -797,14 +972,19 @@ public sealed class ExecutionSupervisorTests
             services.AddSingleton<IWorkerAdapterResolver>(p =>
             {
                 env.Adapter = new(p.GetRequiredService<FakeWorkerAdapter>());
-                return new WorkerAdapterResolver(new Dictionary<CliKind, IWorkerAdapter> { [CliKind.Fake] = env.Adapter });
+                return new WorkerAdapterResolver(new Dictionary<CliKind, IWorkerAdapter> { [cliKind] = env.Adapter });
             });
+            // The projection is the dispatch boundary: a test may rewrite the probe it carries.
+            services.AddSingleton<MeOwVERsE.KittenKitten.Registry.Application.ExecutionRegistry>();
+            services.AddSingleton<IExecutionRegistry>(p => new ProbeRewritingRegistry(
+                p.GetRequiredService<MeOwVERsE.KittenKitten.Registry.Application.ExecutionRegistry>(), env));
             env.provider = services.BuildServiceProvider();
             env.Registry.RegisterActor(new(Worker, "Fake", ActorKind.Cli, DateTimeOffset.UtcNow,
-                CliKind.Fake, "fake-cli.sh", "probe"));
+                cliKind, "fake-cli.sh", "probe"));
             // Admission scenarios can fail their probe too; obtain a genuine success probe separately.
             await using var probeAdapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh")));
-            env.Registry.UpdateProbe(Worker, await probeAdapter.ProbeAsync());
+            var probe = await probeAdapter.ProbeAsync();
+            env.Registry.UpdateProbe(Worker, new ProbeResult(cliKind, probe.Version, probe.AuthStatus, probe.Models, probe.ProbedAt, probe.RawSummary));
             env.Registry.SetState(Worker, ActorState.Active);
             _ = env.Supervisor;
             return env;
@@ -816,8 +996,8 @@ public sealed class ExecutionSupervisorTests
             return id;
         }
         public Ticket Ticket(TicketId id) => provider.GetRequiredService<ITicketRepository>().Get(id)!;
-        public SpawnRequest Request(TicketId id) => new(id.Value, "instruction.md", Directory, "workspace-write", "fake-model", "prompt.md");
-        public Task<ExecutionResult> Start(TicketId id) => Supervisor.StartExecution(id, Worker, Request(id)).WaitAsync(Timeout);
+        public SpawnRequest Request(TicketId id, string model = "fake-model") => new(id.Value, "instruction.md", Directory, "workspace-write", model, "prompt.md");
+        public Task<ExecutionResult> Start(TicketId id, string model = "fake-model") => Supervisor.StartExecution(id, Worker, Request(id, model)).WaitAsync(Timeout);
         public SqliteConnection Open()
         { var connection = new SqliteConnection(ConnectionString); connection.Open(); return connection; }
         public void Execute(string sql)
@@ -835,6 +1015,18 @@ public sealed class ExecutionSupervisorTests
             }
             return string.Join('\n', result);
         }
+        // Dumps the business columns of a table, so a migration that appends nullable
+        // columns does not change the evidence a preservation check compares.
+        public string DumpColumns(string table, string columns)
+        {
+            using var connection = Open();
+            List<string> result = [];
+            using var command = connection.CreateCommand(); command.CommandText = $"SELECT {columns} FROM {table} ORDER BY rowid";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            { var row = new object[reader.FieldCount]; reader.GetValues(row); result.Add(JsonSerializer.Serialize(row)); }
+            return string.Join('\n', result);
+        }
         public async Task<string> Git(params string[] args)
         {
             var info = new ProcessStartInfo("git") { WorkingDirectory = Directory, UseShellExecute = false,
@@ -847,6 +1039,66 @@ public sealed class ExecutionSupervisorTests
             Assert.True(process.ExitCode == 0, await stderr);
             return await stdout;
         }
+
+        /// <summary>The ledger row of the single execution intent of this project.</summary>
+        public ExecutionIntent Intent()
+        {
+            using var connection = Open(); using var command = connection.CreateCommand();
+            command.CommandText = "SELECT intent_id FROM execution_intents";
+            var id = (string?)command.ExecuteScalar();
+            Assert.NotNull(id);
+            return Supervisor.GetIntent(id!)!;
+        }
+
+        /// <summary>The recorded resolution kind of an intent.</summary>
+        public string ResolutionKind(string intentId)
+        {
+            using var connection = Open(); using var command = connection.CreateCommand();
+            command.CommandText = "SELECT resolution_kind FROM execution_intents WHERE intent_id=$id";
+            command.Parameters.AddWithValue("$id", intentId);
+            return (string)command.ExecuteScalar()!;
+        }
+
+        /// <summary>The business columns of a ticket, so an untouched ticket compares equal.</summary>
+        public string TicketSnapshot(TicketId id) => DumpColumns("tickets",
+            "ticket_id,title,kind,status,previous_status,assignee_actor_id,instruction_ref,baseline_json," +
+            "reject_count,last_reject_reason_code,created_at,updated_at,milestone_id," +
+            "implementer_participant_id,auditor_participant_id");
+
+        /// <summary>Kills the owning fixture process and leaves an uncertain intent with an open session.</summary>
+        public async Task<ExecutionIntent> UncertainIntent(TicketId id, string marker, Process owner)
+        {
+            Assert.Equal("barrier:accepted", await owner.StandardOutput.ReadLineAsync().WaitAsync(Timeout));
+            owner.Kill(); await owner.WaitForExitAsync().WaitAsync(Timeout); StopFixtureChild(marker);
+            Assert.True(Supervisor.ReconcileExecution());
+            var pending = Intent();
+            Assert.Equal("uncertain", pending.State);
+            Assert.NotNull(pending.AttemptId);
+            // The stalled attempt is still open: the ticket completed through another path.
+            var attempt = Sessions.Get(pending.AttemptId!.Value)!;
+            Assert.Null(attempt.EndedAt);
+            Assert.Equal(TicketStatus.InProgress, Ticket(id).Status);
+            return pending;
+        }
+
+        /// <summary>Drives a ticket to a terminal state while its earlier attempt stays open.</summary>
+        public void DriveTerminal(TicketId id, TicketStatus terminal)
+        {
+            if (terminal == TicketStatus.Accepted)
+            {
+                Assert.True(Ticketing.Transition(id, TicketStatus.Processed, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.InReview, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.Accepted, Worker).Success);
+            }
+            else if (terminal == TicketStatus.Cancelled)
+            {
+                Assert.True(Ticketing.Transition(id, TicketStatus.Interrupted, Worker).Success);
+                Assert.True(Ticketing.Transition(id, TicketStatus.Cancelled, Worker, "the operator cancelled the ticket").Success);
+            }
+            else throw new ArgumentOutOfRangeException(nameof(terminal));
+            Assert.Equal(terminal, Ticket(id).Status);
+        }
+
         public async ValueTask DisposeAsync()
         {
             await provider.DisposeAsync();

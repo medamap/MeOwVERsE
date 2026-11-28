@@ -21,7 +21,8 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
     }
 
     public IZipDeKureStaging Stage(TicketId ticketId, int seq, string actionKind, DateTimeOffset createdAt,
-        IReadOnlyList<ArchiveSourceFile> files)
+        IReadOnlyList<ArchiveSourceFile> files, string? summary = null,
+        ParticipantId? implementerParticipant = null, ParticipantId? auditorParticipant = null)
     {
         // Validate before creating or copying anything; zip entry names are portable relative paths.
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ManifestName, PendingName };
@@ -49,7 +50,9 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
                 entries.Add(new(file.Path, Hash(stream), stream.Length));
             }
             var generator = "ZipDeKure/" + typeof(ZipDeKureFileStorage).Assembly.GetName().Version;
-            var manifest = new ArchiveManifest(ticketId.Value, seq, actionKind, createdAt.ToUniversalTime(), entries, generator);
+            var participants = new ArchiveManifestParticipants(implementerParticipant?.Value, auditorParticipant?.Value);
+            var manifest = new ArchiveManifest(ticketId.Value, seq, actionKind, createdAt.ToUniversalTime(), entries, generator,
+                summary, participants);
             File.WriteAllText(Path.Combine(stage, ManifestName), JsonSerializer.Serialize(manifest, JsonOptions));
             var persisted = JsonSerializer.Deserialize<ArchiveManifest>(File.ReadAllText(Path.Combine(stage, ManifestName)))
                 ?? throw new InvalidDataException("Missing staged manifest.");
@@ -60,7 +63,8 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
             List<ArchiveMismatch> mismatches = [];
             CheckContent(persisted, content, mismatches);
             if (persisted.Ticket != manifest.Ticket || persisted.Seq != seq || persisted.Action != actionKind ||
-                persisted.Created != createdAt || mismatches.Count != 0)
+                persisted.Created != createdAt || persisted.Summary != manifest.Summary ||
+                persisted.Participants != manifest.Participants || mismatches.Count != 0)
                 throw new InvalidDataException("Staged manifest verification failed.");
             var pending = Path.Combine(stage, PendingName);
             using (var zip = ZipFile.Open(pending, ZipArchiveMode.Create))
@@ -71,7 +75,7 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
             using (var stream = File.OpenRead(pending)) operation.ZipHash = Hash(stream);
             // Check the actual zip as well as the staging files before making it visible.
             var candidate = new ArchiveRecord(Guid.Empty, ticketId, seq, actionKind, zipPath,
-                operation.ZipHash, operation.ManifestRef, createdAt);
+                operation.ZipHash, operation.ManifestRef, createdAt, summary, implementerParticipant, auditorParticipant);
             using (var stream = File.OpenRead(pending))
                 if (!VerifyStream(stream, candidate).IsMatch) throw new InvalidDataException("Constructed zip verification failed.");
             return operation;
@@ -161,6 +165,7 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
                     mismatches.Add(new("ManifestMetadata", ManifestName, "Ticket, sequence, action or creation time differs from the database."));
                 if (string.IsNullOrWhiteSpace(manifest.Generator))
                     mismatches.Add(new("ManifestMetadata", ManifestName, "Generator version is missing."));
+                CheckDescription(manifest, record, mismatches);
                 CheckContent(manifest, entries, mismatches);
             }
         }
@@ -169,6 +174,22 @@ public sealed class ZipDeKureFileStorage : IZipDeKureStorage
             mismatches.Add(new("ZipOrManifestInvalid", ManifestName, ex.Message));
         }
         return new(mismatches.AsReadOnly());
+    }
+
+    // Archives built before PART-3 have no summary or participants in their manifest.
+    // Those archives verify on the fields they have; a record that carries a summary or
+    // participant slots must find them in the manifest.
+    private static void CheckDescription(ArchiveManifest manifest, ArchiveRecord record, List<ArchiveMismatch> mismatches)
+    {
+        if (record.Summary is { } summary && !string.Equals(manifest.Summary, summary, StringComparison.Ordinal))
+            mismatches.Add(new("ManifestSummary", ManifestName, "Manifest summary differs from the database."));
+        var participants = manifest.Participants;
+        if (record.ImplementerParticipant is { } implementer &&
+            !string.Equals(participants?.Implementer, implementer.Value, StringComparison.Ordinal))
+            mismatches.Add(new("ManifestParticipants", ManifestName, "Manifest implementer participant differs from the database."));
+        if (record.AuditorParticipant is { } auditor &&
+            !string.Equals(participants?.Auditor, auditor.Value, StringComparison.Ordinal))
+            mismatches.Add(new("ManifestParticipants", ManifestName, "Manifest auditor participant differs from the database."));
     }
 
     private static void CheckContent(ArchiveManifest manifest, Dictionary<string, Func<Stream>> content,

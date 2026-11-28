@@ -10,7 +10,7 @@
 kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew --actor <actual-actor> --json <command>
 ```
 
-初期化は installation DB の `--registry-db` を使い、6段の承認・実行が完了したプロジェクトだけを `project switch` で選択できる。実際の保存先は plan の datastore 配下。`.mewmew` 自動探索による既定 DB は `.mewmew/project.db` なので、カスタム配置では上記の明示指定を使う。
+初期化は installation DB（既定 `~/.local/share/meowverse/installation.db`、`--registry-db`、次いで `MEOWVERSE_REGISTRY_DB` が優先）を使う。6段の承認・実行が完了すると project root に `.meowverse/project.json` が自動作成される。既存登録案件は `kk --actor <actual-boss> project mark --project-id <id> --root <project-root>` で marker を作る。通常操作の対象は明示 `--db` / `MEOWVERSE_DB` → 最寄りの root marker → `--project <id>` と登録簿の順で解決し、未解決なら案内エラーとなる。登録簿は directory・台帳であり、`project switch` と list の `selected` は最後の switch を示す legacy・情報用で、対象解決には使わない。実際の DB は plan の datastore 配下。登録簿なしでは旧 `.mewmew/project.db` 探索の互換経路も残る。
 
 - boss は人間。発行承認、委任、最終受理を判断する。Actor 名の指定は OS 認証ではなく、AI による boss の名乗りを許可する仕組みではない。
 - auditor は Active + `top-level` タグの Actor で相談口を使う。worker の起動は operator に渡す。
@@ -25,6 +25,10 @@ kk --db <project-db> --workspace <project-root> --mew-mew <project-root>/MewMew 
 という統一 DTO に変更した。これは意図的な wire の破壊的変更。
 外部スクリプトで `.error` を読んでいた場合は `.message` に移行し、分岐には `.code` と `.kind` を使う。
 DTO の外側に `error` キーはない。通常モードは stderr へエラーを出し、終了コードは従来どおり。
+必須オプション・位置引数の不足、未知のオプション、型変換失敗は `cli_failed / unknown` とし、
+`message` に対象の引数名と必要条件を含める。通常モードの stderr にも同じメッセージを出し、終了コードは1。
+引数のバインド失敗では DB の作成・マイグレーション・委任の照合を行わない。
+サービス内の `ArgumentException`（派生型を含む）も既存どおり `cli_failed / unknown` に対応する。
 予期しない失敗は両モードで `An unexpected error occurred.` とし、内部情報やスタックトレースを公開しない。
 
 `kind` は adapter と共通の `auth / quota / context / model_unavailable / network / sandbox / unknown`。
@@ -88,6 +92,21 @@ Branches 段は `git status --porcelain` を検査し、ウィザード由来の
 ### 差し戻し・中断・例外
 
 `resume <ticket>` は rejected / interrupted から、DB に保存した external_session_id を再利用する。差し戻しと報告の参照を再開文脈に含む。推測 ID や `--last` を使わない。`interrupt <ticket>` は別 CLI から待機中の実行へ中断要求を送る。モデル変更や force でエラーを隠さない。
+
+#### 差し戻しに直した指示を付ける（PROMPT-2）
+
+差し戻し（reject）の时候に、次の実行へ届ける直した指示を `--prompt` か `--prompt-file` で付けられる。両方を同時に指定、accept／fail への指定、空白だけ、読めないファイルはいずれも引数エラーで、判定も保存もされない。
+
+```
+kk verdict <ticket> --result reject --reason "<理由>" --reason-code <code> --reason-location <path> \
+  --model <model> --session <session> --prompt "<直した指示文>"
+```
+
+指示は `verdict_prompts` に pending として保存され、そのチケットの次の `spawn` か `resume` で配送される。`resume` では文脈 JSON の `verdict_instruction`（verdict_id と原文）に入り、ワーカーの読む本文にも原文が含まれる。`spawn` では合成プロンプトの専用節として原文が含まれ、実行意図の記録に残る。配送が確定するのは実行が受理された時点なので、受理前に失敗した実行では指示は pending のまま残る。
+
+明示プロンプトを渡した実行では保存済み指示はその実行で superseded になり、消費したセッション ID が記録される。新しい判定が記録された時点で、そのチケットの pending 指示は superseded になる。
+
+`show <ticket>` の `verdict_prompts` が、指示の state（pending／delivered／superseded）と消費したセッション ID を示す。届け待ちの指示があるかどうかは DB を直接見ずにこれで確認する。
 
 worker が正常終了して ticket が in_progress のままでも、その ticket に外部セッション本体の記録が一つ以上あれば、登録済みの非 system actor（operator 等）は `transition <ticket> --to interrupted --reason '中断理由'` で再開待ちにできる。セッションの状態は問わず、操作 actor と理由を従来どおり記録する。これは supervisor 管理の実行中にも同じ条件で適用され、プロセス停止が必要なら `interrupt` を使う。他の手動 transition は引き続き boss 専用で、cancel の boss 制限と accept の最終受理経路は変わらない。
 
@@ -398,6 +417,60 @@ and `--full` behavior are retained. An existing format-1 file with the same
 watermark is left unchanged; use `--full` to force its upgrade. Editing only a
 live instruction file also requires `--full` when no new event was recorded.
 
+### Automatic snapshot outbox (CLI only)
+
+Configure one destination file per project:
+
+```sh
+kk project outbox --actor operator                  # show path, or "not set"
+kk project outbox ../viewer/project.json --actor boss
+kk project outbox off --actor boss                  # remove setting
+```
+
+The `snapshot_outbox` project `meta` key stores the path without a schema
+migration. Absolute paths are accepted; relative paths resolve against the
+project workspace, not the invoking shell's directory. Setting stores an
+absolute path and reading also normalizes it against the workspace. With an
+installation registry, this command uses the root-resolved project's datastore,
+like `project wind` and `project language`. Showing requires an active registered
+non-system actor; setting and clearing require an active human boss through
+the existing `RegistryService.RequireBoss` authorization. Setting the destination
+writes an initial format-2 snapshot immediately at the end of the command,
+without recording an event or requiring the watermark to advance. Setting the
+same path again also attempts publication, restoring a deleted snapshot while
+preserving an existing file when its watermark is unchanged. Showing and clearing
+the setting do not request an initial export.
+
+For CLI commands, the events watermark (`MAX(events.rowid)`, zero for an empty
+log) is captured before dispatch, including before ordinary startup work.
+After successful completion, an advanced watermark triggers the existing
+format-2 `SnapshotExporter` at the configured destination. This includes
+registration, transitions, progress, verdict and acceptance events. Commands
+that append no events leave the file's content and modification time unchanged,
+except for the initial publication requested by setting the destination;
+argument binding failures happen before startup, record nothing and do not
+export. Failed commands do not publish. `snapshot` itself is excluded and
+writes only to its explicit `--out` destination. With no outbox configured,
+the hook returns after the meta read and performs no watermark query or export.
+Clearing stops publication and retains the last exported file.
+
+Publication is read-only with respect to project state, records no events,
+uses the exporter's existing atomic replacement, and preserves an existing file
+when its watermark is unchanged. The destination's parent directory must already
+exist and be writable. Existing exporter protection applies: choose a destination
+outside the datastore's directory and the MewMew directory. If publication fails,
+the original command output and exit status stand; one warning line on stderr
+names the outbox path and failure. In `--json` mode stdout remains the normal
+command payload. The next successful CLI command that advances the watermark
+will retry publication; setting the destination again also retries it, while a
+read-only command does not. A failed initial publication retains the setting.
+
+A file watcher on the outbox file (or its parent directory to observe atomic
+replacement) is the intended transport trigger for a progress viewer. Changes
+made through the Nyajesty Host/panels do **not** trigger auto-export in this
+implementation; a future Host hook can add that boundary. A later CLI export
+includes those persisted changes along with its own events.
+
 Progress is self-reported: the framework records and displays it, never verifies
 or gates it. Percentages may decrease; there is no monotonicity or truthfulness
 check, and progress reports do not change the ticket status.
@@ -442,8 +515,8 @@ kk project language ja --actor operator                 # manual override
 kk project language --clear-override --actor operator   # remove override and recompute
 ```
 
-These commands use the selected project's DB with `--registry-db`, or the usual
-explicit/discovered `--db`, like `project wind`. Any active registered non-system
+These commands use the root marker or `--project <id>` with the registry, or
+an explicit `--db` (which takes precedence), like `project wind`. Any active registered non-system
 actor may read, detect, set or clear the value. Code and options are mutually
 exclusive; a manual code must be a recognized language/culture code (e.g. `ja`,
 `en`, `pt-BR`). The override has source `override`, confidence 1, and is never
@@ -484,7 +557,7 @@ actor ID matching the MCP connection. They do not require boss authority.
 The service API `MemoryService.RollupMemory` accepts an active registered
 non-system actor. There is no automatic rollup or new CLI command.
 
-Omitting `ticket` selects project-common memory in the selected project DB;
+Omitting `ticket` selects project-common memory in the resolved project DB;
 specifying it selects only that existing ticket's memory. Membership comes from
 the original `MemoryAppended` event's ticket, not editable/free-form SourceRef.
 Legacy rows with no append event belong to project-common memory. Scopes never

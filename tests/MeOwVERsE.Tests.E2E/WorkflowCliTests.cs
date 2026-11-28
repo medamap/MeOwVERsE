@@ -20,7 +20,7 @@ using Xunit;
 
 namespace MeOwVERsE.Tests.E2E;
 
-public sealed class WorkflowCliTests : IDisposable
+public sealed partial class WorkflowCliTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "kkt0208-" + Guid.NewGuid().ToString("N"));
     private string Db => Path.Combine(root, "project.db");
@@ -200,6 +200,95 @@ public sealed class WorkflowCliTests : IDisposable
         Assert.Single(registry.ListActors(), a => a.IsBoss);
         Assert.Null(registry.GetActor(new("denied")));
         Assert.Null(registry.GetActor(new("new-system")));
+    }
+
+    [Fact]
+    public void ParticipantCommandsRegisterListShowAndBindThroughCli()
+    {
+        var registered = Ok("operator", "participant", "register", "entry-one", "--name", "Entry One", "--kind", "persona",
+            "--affiliation", "Muse", "--notes", "first");
+        Assert.Equal("entry-one", registered.GetProperty("id").GetString());
+        Assert.Equal("Entry One", registered.GetProperty("display_name").GetString());
+        Assert.Equal("Muse", registered.GetProperty("affiliation").GetString());
+        Assert.Equal("persona", registered.GetProperty("kind").GetString());
+        Assert.Equal("first", registered.GetProperty("notes").GetString());
+
+        var repeated = Ok("operator", "participant", "register", "entry-one", "--name", "Changed", "--kind", "human");
+        Assert.Equal("Entry One", repeated.GetProperty("display_name").GetString());
+        Assert.Equal("persona", repeated.GetProperty("kind").GetString());
+
+        var listed = Ok("operator", "participant", "list").EnumerateArray()
+            .Single(p => p.GetProperty("id").GetString() == "entry-one");
+        Assert.Equal("Entry One", listed.GetProperty("display_name").GetString());
+        Assert.Equal("persona", listed.GetProperty("kind").GetString());
+
+        var shown = Ok("operator", "participant", "show", "entry-one");
+        Assert.Empty(shown.GetProperty("actors").EnumerateArray());
+
+        var bound = Ok("operator", "participant", "bind", "entry-one", "--actor-id", "worker");
+        Assert.Equal(new[] { "worker" }, bound.GetProperty("actors").EnumerateArray().Select(a => a.GetString()).ToArray());
+
+        var shownAgain = Ok("operator", "participant", "show", "entry-one");
+        Assert.Equal(new[] { "worker" }, shownAgain.GetProperty("actors").EnumerateArray().Select(a => a.GetString()).ToArray());
+        Assert.Equal("Entry One", shownAgain.GetProperty("participant").GetProperty("display_name").GetString());
+    }
+
+    [Fact]
+    public void ParticipantSlotsAreAssignedAtCreationAndChangedByAssign()
+    {
+        Ok("operator", "participant", "register", "entry-one", "--name", "Entry One", "--kind", "persona");
+        Ok("operator", "participant", "register", "entry-two", "--name", "Entry Two", "--kind", "human");
+
+        var created = Ok("operator", "register", "--title", "slotted", "--implementer", "entry-one");
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal("entry-one", created.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("auditor_participant_id").ValueKind);
+        // The actor assignee keeps its own meaning and is untouched by the participant slots.
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("assignee").ValueKind);
+
+        var shown = Ok("operator", "show", id).GetProperty("ticket");
+        Assert.Equal("entry-one", shown.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, shown.GetProperty("auditor_participant_id").ValueKind);
+
+        var listed = Ok("operator", "list").EnumerateArray().Single(t => t.GetProperty("id").GetString() == id);
+        Assert.Equal("entry-one", listed.GetProperty("implementer_participant_id").GetString());
+
+        // assign changes only the named slot and leaves the other one alone.
+        var assigned = Ok("operator", "assign", id, "--auditor", "entry-two");
+        Assert.Equal("entry-one", assigned.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal("entry-two", assigned.GetProperty("auditor_participant_id").GetString());
+
+        var cleared = Ok("operator", "assign", id, "--clear-auditor");
+        Assert.Equal("entry-one", cleared.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, cleared.GetProperty("auditor_participant_id").ValueKind);
+
+        var failure = Fails("operator", "assign", id, "--implementer", "not-registered");
+        Assert.Contains("not-registered", failure.GetProperty("message").GetString());
+        Fails("operator", "assign", "KKT-9999", "--implementer", "entry-one");
+        Assert.Contains("not-registered",
+            Fails("operator", "register", "--title", "unregistered", "--implementer", "not-registered")
+                .GetProperty("message").GetString());
+        Assert.Contains("not-registered",
+            Fails("operator", "register", "--title", "unregistered", "--auditor", "not-registered")
+                .GetProperty("message").GetString());
+
+        // The failed assignments left the stored slots untouched.
+        var unchanged = Ok("operator", "show", id).GetProperty("ticket");
+        Assert.Equal("entry-one", unchanged.GetProperty("implementer_participant_id").GetString());
+        Assert.Equal(JsonValueKind.Null, unchanged.GetProperty("auditor_participant_id").ValueKind);
+        // A failed registration consumes no ticket number.
+        var next = Ok("operator", "register", "--title", "next");
+        Assert.Equal("KKT-0002", next.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public void ParticipantSlotsAreDocumentedInTheHelpText()
+    {
+        var help = Ok("operator", "--help").GetProperty("help").GetString()!;
+        Assert.Contains("--implementer", help);
+        Assert.Contains("--auditor", help);
+        Assert.Contains("--clear-implementer", help);
+        Assert.Contains("--clear-auditor", help);
     }
 
     private ServiceProvider Provider()
@@ -792,6 +881,51 @@ public sealed class WorkflowCliTests : IDisposable
     }
 
     [Fact]
+    public void OpenCodeActorSpawnPersistsAcpIdentityUnmeteredProvenanceAndUsage()
+    {
+        var bin = Path.Combine(root, "opencode-bin");
+        Directory.CreateDirectory(bin);
+        var executable = Path.Combine(bin, "opencode");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "opencode-cli.py");
+        File.WriteAllText(executable, $"#!/bin/sh\nexport KKT_OPENCODE_EXTRA_MODELS='opencode/model'\nexec python3 '{fixture}' \"$@\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(executable,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var previousPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", bin + Path.PathSeparator + previousPath);
+            var registered = Ok("boss", "actor", "register", "opencode-worker", "--kind", "cli", "--cli", "opencode");
+            Assert.Equal("disabled", registered.GetProperty("state").GetString());
+            var probe = Ok("boss", "actor", "probe", "opencode-worker");
+            Assert.True(probe.GetProperty("is_authenticated").GetBoolean());
+            Assert.Contains("opencode/model", probe.GetProperty("snapshot").GetProperty("models").EnumerateArray().Select(m => m.GetString()));
+
+            var id = Ok("operator", "register", "--title", "OpenCode dispatch", "--instruction", "instruction.md",
+                "--assignee", "opencode-worker").GetProperty("id").GetString()!;
+            Ok("operator", "ready", id);
+            var spawned = Ok("opencode-worker", "spawn", id, "--model", "opencode/model", "--prompt", "verbatim ACP prompt");
+            Assert.Equal("ses_12345678901234567890123456", spawned.GetProperty("external_session_id").GetString());
+
+            var session = Show(id).GetProperty("sessions")[0];
+            Assert.Equal("ses_12345678901234567890123456", session.GetProperty("external_session_id").GetString());
+            using var provenance = JsonDocument.Parse(session.GetProperty("capture_provenance").GetString()!);
+            Assert.Equal("adapter.confirmed_session_event+unmetered", provenance.RootElement.GetProperty("Capture").GetString());
+
+            using var connection = new SqliteConnection(Connection);
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT completion_evidence FROM execution_intents WHERE ticket_id=$ticket AND state='finished'";
+            command.Parameters.AddWithValue("$ticket", id);
+            using var evidence = JsonDocument.Parse((string)command.ExecuteScalar()!);
+            var output = evidence.RootElement.GetProperty("StandardOutput").EnumerateArray().Select(line => line.GetString() ?? "");
+            using var usage = JsonDocument.Parse(output.Single(line => line.Contains("stopReason", StringComparison.Ordinal)));
+            Assert.Equal("end_turn", usage.RootElement.GetProperty("stopReason").GetString());
+            Assert.Equal(7, usage.RootElement.GetProperty("usage").GetProperty("totalTokens").GetInt32());
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+    }
+
+    [Fact]
     public async Task InterruptFromAnotherCliStopsRunningSessionWithoutInventingAnErrorAndCanResume()
     {
         var id = New();
@@ -986,7 +1120,7 @@ public sealed class WorkflowCliTests : IDisposable
     }
 
     [Fact]
-    public void WindWithInstallationRegistryUsesSelectedProjectDatastore()
+    public void WindWithInstallationRegistryUsesExplicitProjectDatastore()
     {
         var registryPath = Path.Combine(root, "registry.db");
         var registryConnection = new SqliteConnectionStringBuilder { DataSource = registryPath, Pooling = false }.ToString();
@@ -1000,7 +1134,7 @@ public sealed class WorkflowCliTests : IDisposable
             store.Select("selected");
         }
         using var output = new StringWriter(); using var error = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "wind", "gout"], output, error));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "selected", "--actor", "operator", "--json", "project", "wind", "gout"], output, error));
         Assert.Equal("", error.ToString());
         Assert.Equal("gout", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
         using var connection = new SqliteConnection(registryConnection); connection.Open();
@@ -1008,7 +1142,7 @@ public sealed class WorkflowCliTests : IDisposable
         command.CommandText = "SELECT value FROM meta WHERE key='progress_wind'";
         Assert.Null(command.ExecuteScalar());
         using var languageOutput = new StringWriter(); using var languageError = new StringWriter();
-        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--actor", "operator", "--json", "project", "language", "fr"], languageOutput, languageError));
+        Assert.Equal(0, Program.Run(["--registry-db", registryPath, "--project", "selected", "--actor", "operator", "--json", "project", "language", "fr"], languageOutput, languageError));
         Assert.Equal("fr", Ok("operator", "project", "language").GetProperty("language").GetString());
         command.CommandText = "SELECT value FROM meta WHERE key='user_language'";
         Assert.Null(command.ExecuteScalar());
@@ -1097,5 +1231,10 @@ public sealed class WorkflowCliTests : IDisposable
         }
     }
 
-    public void Dispose() => Directory.Delete(root, true);
+    public void Dispose()
+    {
+        Directory.Delete(root, true);
+        File.Delete(OutboxPath);
+        File.Delete(ManualSnapshotPath);
+    }
 }

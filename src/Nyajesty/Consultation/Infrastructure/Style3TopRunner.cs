@@ -86,8 +86,22 @@ public sealed class Style3TopRunner : IStyle3TopRunner
 
         async Task SendInput()
         {
-            await process.StandardInput.WriteAsync(package.AsMemory(), deadline.Token);
-            process.StandardInput.Close();
+            try
+            {
+                await process.StandardInput.WriteAsync(package.AsMemory(), deadline.Token);
+                process.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+                // A child may close stdin before its nonzero exit is observable.
+                // Resolve that outcome within the same deadline before classifying
+                // the broken pipe, retaining timeout/output-limit cancellation.
+                await process.WaitForExitAsync(deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                if (process.ExitCode != 0)
+                    throw Failure("exit_failed", $"CLI top exited with code {process.ExitCode}.");
+                throw;
+            }
         }
         async Task<string> Capture(Stream stream)
         {
