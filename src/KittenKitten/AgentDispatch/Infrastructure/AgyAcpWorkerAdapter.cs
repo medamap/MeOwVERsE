@@ -128,8 +128,11 @@ public sealed class AgyAcpWorkerAdapter(string executable = "agy", CliErrorClass
                 {
                     // A loaded session must end up on the requested model. When the transport offers
                     // no model setting, the resume fails explicitly instead of running on the old model.
-                    var switched = await Call(run, "session/set_model", new { sessionId = run.SessionId, modelId = model }, "model_selection_failed");
-                    var applied = Catalog(switched);
+                    // The transport returns no catalog from set_model, so the applied state is read
+                    // back with session/load.
+                    await Call(run, "session/set_model", new { sessionId = run.SessionId, modelId = model }, "model_selection_failed");
+                    var verified = await Call(run, "session/load", new { sessionId = run.SessionId, cwd = run.Directory, mcpServers = Array.Empty<object>() }, "model_selection_failed");
+                    var applied = Catalog(verified);
                     if (applied.CurrentModelId != model)
                         throw new FrameworkErrorException(Failure("model_selection_failed", "Antigravity did not apply the requested model."));
                 }
