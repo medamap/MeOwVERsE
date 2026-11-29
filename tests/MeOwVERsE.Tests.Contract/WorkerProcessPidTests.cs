@@ -57,7 +57,7 @@ public sealed class WorkerProcessPidTests : IDisposable
     private void CreateV24()
     {
         var migrations = Migrations();
-        Assert.Equal(26, migrations.Length);
+        Assert.Equal(27, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(24)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','24')");
@@ -80,7 +80,7 @@ public sealed class WorkerProcessPidTests : IDisposable
         CreateV24();
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"27\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0025'"));
         // The new column exists on the attempt table.
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM pragma_table_info('session_attempts') WHERE name='worker_pid'"));
@@ -116,7 +116,7 @@ public sealed class WorkerProcessPidTests : IDisposable
     {
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"27\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM pragma_table_info('session_attempts') WHERE name='worker_pid'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0025'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));

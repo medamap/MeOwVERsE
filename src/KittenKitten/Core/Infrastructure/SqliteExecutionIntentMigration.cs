@@ -17,7 +17,7 @@ public sealed partial class SqliteTicketingDatabase
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL, launching_at TEXT, id_observed_at TEXT,
             accepted_at TEXT, resolved_at TEXT, process_exit_observed_at TEXT, resolution_kind TEXT, completion_evidence TEXT);
         CREATE UNIQUE INDEX execution_project_active ON execution_intents(project_key)
-            WHERE state IN ('reserved','launching','accepted','stopping','uncertain');
+            WHERE state IN ('reserved','launching','accepted','stopping','uncertain') AND cli_kind<>'manual';
         CREATE TABLE execution_intent_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT, intent_id TEXT REFERENCES execution_intents(intent_id),
             attempt_id TEXT REFERENCES session_attempts(attempt_id), occurred_at TEXT NOT NULL,
