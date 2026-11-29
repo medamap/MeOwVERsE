@@ -77,8 +77,9 @@ for line in sys.stdin:
             # The transport implements no model setting at all.
             send(dict(id=req['id'], error=dict(code=-32601, message='Method not found')))
         else:
-            current_model = req.get('params', {}).get('modelId', current_model)
-            reply(req, dict(models=catalog(current_model)))
+            if scenario != 'set-model-noop':
+                current_model = req.get('params', {}).get('modelId', current_model)
+            reply(req, dict())
     elif method == 'session/prompt':
         if scenario == 'interruptible':
             # Keep reading so cancellation notifications are captured.
