@@ -283,8 +283,13 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             if (!workers.TryGetValue(session.SessionId, out var worker) || worker.InterruptOwnedRun is null)
                 return Failure("run_not_owned", "This supervisor does not own the recorded attempt's Run.");
             var intent = intents.ForAttempt(session.SessionId)!;
-            intent = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
-            if (observer is not null) await observer.Observe("stopping", intent);
+            // An intent already in "stopping" (a wedge left by an older build) is not changed
+            // again: the retry drives the rest of the interruption to completion instead.
+            if (intent.State != "stopping")
+            {
+                intent = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
+                if (observer is not null) await observer.Observe("stopping", intent);
+            }
             var result = await worker.InterruptOwnedRun(cancellationToken);
             if (!result.Succeeded) return new(false, null, result.Error);
             var completion = await worker.Completion!;
@@ -312,11 +317,6 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
     private async Task<ExecutionResult> InterruptManual(TicketId ticketId, ExecutionSession session)
     {
         var intent = intents.ForAttempt(session.SessionId);
-        if (intent is not null)
-        {
-            intent = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
-            if (observer is not null) await observer.Observe("stopping", intent);
-        }
         var evidence = JsonSerializer.Serialize(new
         {
             Kind = "manual.interrupt",
@@ -325,14 +325,25 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             ExitCode = (int?)null,
             InterruptedAt = clock.UtcNow
         });
+        // The intent reaches "stopping" inside the persistence callback: a failed ticket
+        // transition must leave the intent exactly as it was, never stranded in "stopping".
+        ExecutionIntent? stopping = null;
         var transition = ticketing.TransitionWithPersistence(ticketId, TicketStatus.Interrupted,
             session.WorkerActorId, () =>
             {
+                if (intent is null) { sessions.End(session.SessionId, clock.UtcNow, exitCode: null, errorKind: null, outcome: "interrupted"); return; }
+                // An intent already in "stopping" (a wedge left by an older build) skips the
+                // change: "stopping" to "stopping" is no legal transition.
+                if (intent.State != "stopping")
+                    stopping = intents.Change(intent, "stopping", clock.UtcNow, "interrupt_requested");
                 sessions.End(session.SessionId, clock.UtcNow, exitCode: null, errorKind: null, outcome: "interrupted");
-                if (intent is not null)
-                    intents.Change(intent, "finished", clock.UtcNow, "manual_interrupt_observed", evidence: evidence, exitObservedAt: clock.UtcNow);
+                intents.Change(stopping ?? intent, "finished", clock.UtcNow, "manual_interrupt_observed", evidence: evidence, exitObservedAt: clock.UtcNow);
             },
             reason: "manual_interrupt_requested");
+        // The observer contract holds: exactly one "stopping" observation for a successful
+        // interrupt, carrying the intent in the stopping state.
+        if (transition.Success && stopping is not null && observer is not null)
+            await observer.Observe("stopping", stopping);
         return transition.Success ? new(true, sessions.Get(session.SessionId), null)
             : Failure("transition_failed", transition.Error!);
     }
@@ -383,12 +394,20 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
             throw new ArgumentException("Unknown execution resolution kind.");
         using var owner = intents.TryAcquire() ?? throw new InvalidOperationException("supervisor_busy");
         var intent = intents.Get(id) ?? throw new ArgumentException("Intent not found.");
-        if (intent.Version != version || intent.State != "uncertain") throw new InvalidOperationException("execution_intent_conflict: reconcile and inspect current version first.");
         var session = intent.AttemptId is { } attempt ? sessions.Get(attempt) : null;
+        // A manual intent stranded in "stopping" (a wedge left by an older build) has no
+        // other exit: it is admitted here so the disposal path can close it.
+        var stoppingManual = intent.State == "stopping" && intent.AttemptId is not null &&
+            session is not null && session.CliKind == CliKind.Manual;
+        if (intent.Version != version || (intent.State != "uncertain" && !stoppingManual))
+            throw new InvalidOperationException("execution_intent_conflict: reconcile and inspect current version first.");
         if (intent.AttemptId is not null && (session is null || session.EndedAt is not null || session.TicketId.Value != intent.TicketId || session.WorkerActorId.Value != intent.ActorId))
             throw new InvalidOperationException("Execution intent/attempt is inconsistent.");
         if ((session is null && resolution.Kind is "result_unknown" or "completed_with_evidence") ||
             (session is not null && resolution.Kind is "not_started" or "stopped_before_accept"))
+            throw new InvalidOperationException("Resolution does not match acceptance state.");
+        // A manual session has no process exit to evidence: only the absent result qualifies.
+        if (stoppingManual && resolution.Kind != "result_unknown")
             throw new InvalidOperationException("Resolution does not match acceptance state.");
         if (resolution.Kind == "not_started" && intent.ObservedExternalId is not null)
             throw new InvalidOperationException("Observed external execution requires stopped_before_accept evidence.");
@@ -399,7 +418,12 @@ public sealed class ExecutionSupervisor(IWorkerAdapterResolver adapters, IExecut
         void Persist()
         {
             var current = intents.Get(id)!;
-            if (current.Version != version || current.State != "uncertain") throw new InvalidOperationException("execution_intent_conflict");
+            // The re-check mirrors the admission: an uncertain intent, or a manual intent
+            // stranded in "stopping", is the only thing this path may close.
+            var stoppingManualNow = current.State == "stopping" && current.AttemptId is not null &&
+                session is not null && session.CliKind == CliKind.Manual;
+            if (current.Version != version || (current.State != "uncertain" && !stoppingManualNow))
+                throw new InvalidOperationException("execution_intent_conflict");
             if (session is not null && sessions.Get(session.SessionId) != session)
                 throw new InvalidOperationException("Attempt changed during resolution.");
             if (registry.GetExecutionActor(actor.Value) is not { IsSystem: false })

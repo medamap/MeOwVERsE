@@ -7,7 +7,7 @@ internal static class LegacySessionSchema
     // The new table is dropped and the migration marker is removed.
     internal const string RestoreV25 = """
         DROP TABLE IF EXISTS verdict_prompts;
-        DELETE FROM meta WHERE key='migration:0026';
+        DELETE FROM meta WHERE key='migration:0027'; DELETE FROM meta WHERE key='migration:0026';
         """;
     // Undo the worker PID migration so a replay from an older schema can run again.
     // The sessions view is rebuilt without the new column and the attempt table loses it.

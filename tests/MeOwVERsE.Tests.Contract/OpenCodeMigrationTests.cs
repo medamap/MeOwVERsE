@@ -38,7 +38,7 @@ public sealed class OpenCodeMigrationTests : IDisposable
     {
         var migrations = (string[])typeof(SqliteTicketingDatabase)
             .GetField("Migrations", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-        Assert.Equal(26, migrations.Length);
+        Assert.Equal(27, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(22)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','22')");
@@ -59,7 +59,7 @@ public sealed class OpenCodeMigrationTests : IDisposable
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
         Assert.Equal(actors, Rows("SELECT * FROM actors ORDER BY actor_id"));
-        Assert.Equal("[[\"26\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"27\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0023'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='actors_single_boss'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
