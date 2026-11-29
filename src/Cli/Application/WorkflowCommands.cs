@@ -7,6 +7,7 @@ using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.Common.Domain;
 using MeOwVERsE.KittenKitten.AgentDispatch.Application;
 using MeOwVERsE.KittenKitten.AgentDispatch.Domain;
+using MeOwVERsE.KittenKitten.AgentDispatch.Infrastructure;
 using MeOwVERsE.KittenKitten.Archive.Application;
 using MeOwVERsE.KittenKitten.Archive.Domain;
 using MeOwVERsE.KittenKitten.Core.Domain;
@@ -67,9 +68,13 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         // The stored instruction rides in its own section, so it lands in the recorded request.
         if (stored is not null && explicitPrompt is null)
             prompt = (prompt ?? ticket.InstructionRef) + VerdictSection(stored);
+        // The staging area is the place the worker writes its deliverables. It rides in its own
+        // section, so the worker never has to guess where to put them.
+        var staging = WorkerStagingDirectory.For(paths.Workspace, id.Value);
+        prompt = (prompt ?? ticket.InstructionRef) + StagingSection(staging);
         var result = await execution.StartExecution(id, actor, new(id.Value,
             ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
-            paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef));
+            paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef, staging));
         // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
         var session = await Complete(id, result);
         if (stored is not null)
@@ -78,6 +83,11 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
                 session.SessionId.ToString("D"), clock.UtcNow);
         return session;
     }
+
+    /// <summary>The section that names the staging area the worker writes its deliverables into.</summary>
+    private static string StagingSection(string staging) =>
+        "\n\n# Staging directory\n" + staging +
+        "\nWrite your deliverables under this directory. It is prepared for this run and is the only place outside the working directory you may write to.";
 
     /// <summary>The section that carries the instruction written at rejection time into the prompt.</summary>
     private static string VerdictSection(VerdictPrompt stored) =>
@@ -127,14 +137,18 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         // A whitespace-only instruction is an operator mistake, not a silent no-op.
         if (instruction is not null && string.IsNullOrWhiteSpace(instruction))
             throw new ArgumentException("The operator instruction must not be blank.");
-        // The instruction written at rejection time waits for the next execution. An explicit
+        // The stored instruction waits for the next execution. An explicit
         // prompt wins, so the stored one is only delivered when the caller gave none.
         var stored = verdictPrompts?.GetPending(id);
+        // The staging area is the place the worker writes its deliverables. The context names it,
+        // so the worker never has to guess where to put them.
+        var staging = WorkerStagingDirectory.For(paths.Workspace, id.Value);
         // Persist the exact rejection and report references passed to the recorded session.
         var context = new
         {
             ticket = id.Value,
             instruction_ref = Required(id).InstructionRef,
+            staging_dir = staging,
             reports = reports.GetByTicket(id).Select(r => new { r.ReportId, r.BodyRef }),
             failure_context = contextFiles is null ? null : (await contextFiles.RegenerateAsync()).Files["30_open_items.md"],
             rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
@@ -150,7 +164,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         Directory.CreateDirectory(directory);
         var reference = Path.Combine(directory, $"resume-{Guid.NewGuid():N}.json");
         File.WriteAllText(reference, JsonSerializer.Serialize(context));
-        var result = await execution.ResumeExecution(id, actor, promptReference: reference, modelOverride: model);
+        var result = await execution.ResumeExecution(id, actor, promptReference: reference, modelOverride: model,
+            stagingDirectory: staging);
         // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
         var session = await Complete(id, result);
         if (stored is not null)

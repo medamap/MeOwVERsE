@@ -27,6 +27,13 @@ public sealed partial class WorkflowCliTests : IDisposable
     private string MewMew => Path.Combine(root, ".mewmew");
     private string Connection => new SqliteConnectionStringBuilder { DataSource = Db }.ToString();
 
+    /// <summary>The staging section the CLI appends to the spawn prompt: the place the worker
+    /// writes its deliverables. It rides at the end of the prompt, so the assertions read the
+    /// prompt as a prefix and the staging section as its suffix.</summary>
+    private string StagingTail(string id) =>
+        "\n\n# Staging directory\n" + Path.Combine(root, "MewMew", "Staging", id) +
+        "\nWrite your deliverables under this directory. It is prepared for this run and is the only place outside the working directory you may write to.";
+
     public WorkflowCliTests()
     {
         Directory.CreateDirectory(root);
@@ -349,9 +356,12 @@ public sealed partial class WorkflowCliTests : IDisposable
     public async Task FailedSpawnRetainsAdapterCodeKindMessageAndEvidence()
     {
         var id = New();
+        // The CLI composes the prompt with the staging section, so the reference spawn uses the
+        // same prompt: the two runs must fail with the same evidence.
+        var prompt = "instruction.md" + StagingTail(id);
         await using var adapter = new FakeWorkerAdapter(new(Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"),
             "auth-error"));
-        var original = await adapter.SpawnAsync(new(id, "instruction.md", root, "workspace-write", "fake-model", "instruction.md"));
+        var original = await adapter.SpawnAsync(new(id, "instruction.md", root, "workspace-write", "fake-model", prompt));
         Assert.NotNull(original.Error);
         var error = Fails("worker", "spawn", id, "--fake-scenario", "auth-error");
         Assert.Equal(new[] { "code", "kind", "message", "details" }, error.EnumerateObject().Select(p => p.Name));
@@ -1170,8 +1180,11 @@ public sealed partial class WorkflowCliTests : IDisposable
         Ok("worker", args.ToArray());
         var actual = File.ReadAllText(capture);
         var original = prompt ?? "instruction.md";
-        if (expected == "calm") Assert.Equal(original, actual);
-        else
+        // The staging area rides in its own section at the end of the prompt.
+        var tail = StagingTail(id);
+        Assert.StartsWith(original, actual);
+        Assert.EndsWith(tail, actual);
+        if (expected != "calm")
         {
             Assert.StartsWith(original + "\n\n# In-flight progress reporting (" + expected + ")", actual);
             Assert.Contains($"kk progress {id} --actor worker --percent <n> --note \"<one line>\"", actual);
@@ -1179,6 +1192,7 @@ public sealed partial class WorkflowCliTests : IDisposable
                 Assert.Contains(text, actual);
             Assert.Equal(expected == "gout", actual.Contains("problems encountered, impressions, and current state"));
         }
+        else Assert.Equal(original + tail, actual);
         Assert.Equal(projectWind ?? "calm", Ok("operator", "project", "wind").GetProperty("progress_wind").GetString());
     }
 
@@ -1222,7 +1236,11 @@ public sealed partial class WorkflowCliTests : IDisposable
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(wrapper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         Ok("worker", "spawn", id, "--fake-script", wrapper, "--prompt", "original prompt");
         var actual = File.ReadAllText(capture);
-        if (language is null) Assert.Equal("original prompt", actual);
+        // The staging area rides in its own section at the end of the prompt.
+        var tail = StagingTail(id);
+        Assert.StartsWith("original prompt", actual);
+        Assert.EndsWith(tail, actual);
+        if (language is null) Assert.Equal("original prompt" + tail, actual);
         else
         {
             Assert.StartsWith("original prompt\n\n# User-facing language\n", actual);
