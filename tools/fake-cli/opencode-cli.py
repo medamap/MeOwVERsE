@@ -46,6 +46,18 @@ for line in sys.stdin:
                 tool={'toolCallId':'tc-'+str(index),'title':'write','kind':'execute','status':'pending','rawInput':{'path':path}}
                 send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
                 log({'permissionReply':json.loads(next(sys.stdin))})
+        if scenario == 'staging':
+            # The staging area is this run's third permitted root: its own path and an outside path are both requested.
+            staging=os.environ.get('KK_STAGING_DIR','')
+            log({'stagingDir':staging})
+            # Without a staging area of its own the peer asks for a path outside every root.
+            base=staging if staging else '/outside-staging'
+            for index, path in enumerate((os.path.join(base,'reproduce.sh'), '/outside/file')):
+                tool={'toolCallId':'tc-'+str(index),'title':'write','kind':'write','status':'pending','rawInput':{'path':path,'content':'cc /opt/sdk/include -o out'}}
+                send({'jsonrpc':'2.0','id':77,'method':'session/request_permission','params':{'toolCall':tool,'options':[{'optionId':'once','kind':'allow_once','name':'Once'},{'optionId':'reject','kind':'reject_once','name':'Reject'}]}})
+                log({'permissionReply':json.loads(next(sys.stdin))})
+            # A completed tool call recovers the refusal, so the run ends as a finished job.
+            send({'jsonrpc':'2.0','method':'session/update','params':{'update':{'sessionUpdate':'tool_call_update','toolCallId':'tc-1','title':'write','status':'completed'}}})
         # Terminal-shape scenarios: the session ends right after a failure, or recovers from it.
         if scenario in ('rejection-stop','rejection-recovered','rejection-message','rejection-tool-failed','rejection-hang','rejection-many','rejection-quota'):
             tool={'toolCallId':'tc-1','title':'write','kind':'execute','status':'pending','rawInput':{'path':'/outside/file'}}

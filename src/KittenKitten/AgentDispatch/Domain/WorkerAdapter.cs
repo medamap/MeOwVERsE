@@ -4,14 +4,16 @@ using System.Text.Json.Serialization;
 namespace MeOwVERsE.KittenKitten.AgentDispatch.Domain;
 
 public sealed record SpawnRequest(string TicketId, string InstructionReference, string WorkingDirectory,
-    string Sandbox, string Model, string PromptReference);
+    string Sandbox, string Model, string PromptReference, string? StagingDirectory = null);
 
 /// <summary>A continuation of an ID already recorded by the caller; never selects a latest session.</summary>
 /// <param name="PromptReference">The context reference recorded for the attempt; kept for provenance.</param>
 /// <param name="PromptContent">The readable prompt delivered to the worker. When null the
 /// reference itself is delivered, so a bare path never stands in for the instruction.</param>
+/// <param name="StagingDirectory">The run's staging area: a third permitted root for the worker.</param>
 public sealed record ResumeRequest(string RecordedSessionId, string WorkingDirectory,
-    string Sandbox, string Model, string PromptReference, string? PromptContent = null)
+    string Sandbox, string Model, string PromptReference, string? PromptContent = null,
+    string? StagingDirectory = null)
 {
     /// <summary>The prompt the worker actually reads.</summary>
     public string Prompt => string.IsNullOrEmpty(PromptContent) ? PromptReference : PromptContent;

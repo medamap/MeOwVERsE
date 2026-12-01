@@ -27,6 +27,7 @@ public sealed class AgyAcpWorkerAdapterTests : IDisposable
     }
     private JsonElement[] Messages() => File.ReadAllLines(Log).Select(l => JsonDocument.Parse(l).RootElement.Clone()).ToArray();
     private JsonElement Method(string method) => Assert.Single(Messages(), m => m.TryGetProperty("method", out var name) && name.GetString() == method);
+    private JsonElement[] Methods(string method) => Messages().Where(m => m.TryGetProperty("method", out var name) && name.GetString() == method).ToArray();
 
     [Fact]
     public async Task ReturnsOpaqueIdentityBeforePromptCompletes()
@@ -92,9 +93,28 @@ public sealed class AgyAcpWorkerAdapterTests : IDisposable
         else
         {
             Assert.Null((await result.Completion!.WaitAsync(Timeout)).Error);
-            if (model == "model-b") Assert.Equal(model, Method("session/set_model").GetProperty("params").GetProperty("modelId").GetString());
+            if (model == "model-b")
+            {
+                Assert.Equal(model, Method("session/set_model").GetProperty("params").GetProperty("modelId").GetString());
+                // The applied model is verified by reading the catalog back with a load.
+                var calls = Messages().Where(m => m.TryGetProperty("method", out var name))
+                    .Select(m => m.GetProperty("method").GetString()).ToList();
+                var setModel = calls.IndexOf("session/set_model");
+                var load = calls.IndexOf("session/load");
+                Assert.True(setModel >= 0);
+                Assert.True(load > setModel);
+            }
             else Assert.DoesNotContain(Messages(), m => m.TryGetProperty("method", out var name) && name.GetString() == "session/set_model");
         }
+    }
+
+    [Fact]
+    public async Task TransportThatNeverAppliesTheModelFailsSpawn()
+    {
+        await using var adapter = Adapter("set-model-noop");
+        var result = await adapter.SpawnAsync(Request("model-b")).WaitAsync(Timeout);
+        Assert.False(result.Succeeded);
+        Assert.Equal("model_selection_failed", result.Error!.Code);
     }
 
     [Theory]
@@ -137,7 +157,9 @@ public sealed class AgyAcpWorkerAdapterTests : IDisposable
         var completion = await result.Completion!.WaitAsync(Timeout);
         Assert.Null(completion.Error);
         Assert.Contains("replay", completion.StandardOutput);
-        Assert.Equal("recorded/opaque-id", Method("session/load").GetProperty("params").GetProperty("sessionId").GetString());
+        // Every load carries exactly the recorded id, including the model read-back load.
+        Assert.NotEmpty(Methods("session/load"));
+        Assert.All(Methods("session/load"), m => Assert.Equal("recorded/opaque-id", m.GetProperty("params").GetProperty("sessionId").GetString()));
         Assert.Equal("recorded/opaque-id", Method("session/prompt").GetProperty("params").GetProperty("sessionId").GetString());
         Assert.Equal(new[] { "acp" }, Messages()[0].GetProperty("args").EnumerateArray().Select(x => x.GetString()));
     }

@@ -77,8 +77,9 @@ for line in sys.stdin:
             # The transport implements no model setting at all.
             send(dict(id=req['id'], error=dict(code=-32601, message='Method not found')))
         else:
-            current_model = req.get('params', {}).get('modelId', current_model)
-            reply(req, dict(models=catalog(current_model)))
+            if scenario != 'set-model-noop':
+                current_model = req.get('params', {}).get('modelId', current_model)
+            reply(req, dict())
     elif method == 'session/prompt':
         if scenario == 'interruptible':
             # Keep reading so cancellation notifications are captured.
@@ -93,7 +94,7 @@ for line in sys.stdin:
         if scenario == 'permissions':
             for i, path in enumerate((os.path.join(os.getcwd(), 'inside.txt'), '/outside-secret/file')):
                 send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
-                    toolCall=dict(title='write-' + str(i), rawInput=dict(path=path)),
+                    toolCall=dict(title='write-' + str(i), kind='write', rawInput=dict(path=path)),
                     options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
                 log(dict(permissionReply=json.loads(next(sys.stdin))))
             send(dict(id='unsupported', method='terminal/create', params={}))
@@ -104,7 +105,61 @@ for line in sys.stdin:
             log(dict(scratchDir=scratch))
             for i, path in enumerate((os.path.join(scratch, 'scratch.cpp'), '/outside-secret/file')):
                 send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
-                    toolCall=dict(title='write-' + str(i), rawInput=dict(path=path)),
+                    toolCall=dict(title='write-' + str(i), kind='write', rawInput=dict(path=path)),
+                    options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
+                log(dict(permissionReply=json.loads(next(sys.stdin))))
+        if scenario == 'staging':
+            # The staging area is this run's third permitted root. A script that mentions paths
+            # outside every root is allowed when it is written into the staging area.
+            staging = os.environ.get('KK_STAGING_DIR', '')
+            # A run without a staging area carries none: nothing is recorded.
+            if staging: log(dict(stagingDir=staging))
+            # Without a staging area of its own the peer asks for a path outside every root.
+            base = staging if staging else '/outside-staging'
+            content = '#!/bin/sh\ncc /usr/local/opt/llvm/bin/clang /opt/sdk/include -o build/out\n'
+            sibling = os.path.join(os.path.dirname(base), 'OTHER-TICKET')
+            calls = [
+                ('write-staging', dict(kind='write', rawInput=dict(path=os.path.join(base, 'reproduce.sh'), content=content))),
+                ('write-sibling-staging', dict(kind='write', rawInput=dict(path=os.path.join(sibling, 'other.sh'), content=content))),
+                ('write-outside', dict(kind='write', rawInput=dict(path='/outside-secret/file', content=content))),
+            ]
+            for i, (title, tool) in enumerate(calls):
+                send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
+                    toolCall=dict(title=title, **tool),
+                    options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
+                answer = json.loads(next(sys.stdin))
+                log(dict(permissionReply=answer))
+                # The write proceeds only when the request was granted: the reply names the
+                # selected option, and only an allow option grants the write.
+                outcome = answer.get('result', {}).get('outcome', {})
+                if outcome.get('outcome') == 'selected' and str(outcome.get('optionId', '')).startswith('allow'):
+                    target = tool['rawInput']['path']
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, 'w') as handle:
+                        handle.write(tool['rawInput']['content'])
+                    log(dict(writtenFile=target))
+        if scenario == 'execute':
+            # A command is the action: the paths it names are the paths it touches.
+            staging = os.environ.get('KK_STAGING_DIR', '')
+            base = staging if staging else '/outside-staging'
+            calls = [
+                ('execute-outside', dict(kind='execute', rawInput=dict(command='cc /opt/sdk/include/thing.c -o out'))),
+                ('execute-inside', dict(kind='execute', rawInput=dict(command='cc ' + os.path.join(os.getcwd(), 'thing.c') + ' -o out'))),
+                ('execute-staging', dict(kind='execute', rawInput=dict(command='cc ' + os.path.join(base, 'thing.c') + ' -o out'))),
+            ]
+            for i, (title, tool) in enumerate(calls):
+                send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
+                    toolCall=dict(title=title, **tool),
+                    options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
+                log(dict(permissionReply=json.loads(next(sys.stdin))))
+        if scenario == 'fallback':
+            # No kind and no structured path: the policy judges every string it finds.
+            for i, (title, tool) in enumerate([
+                ('fallback-outside', dict(note='see /outside-secret/file for the details')),
+                ('fallback-inside', dict(note='see ' + os.path.join(os.getcwd(), 'inside.txt') + ' for the details')),
+            ]):
+                send(dict(id='permission-' + str(i), method='session/request_permission', params=dict(
+                    toolCall=dict(title=title, **tool),
                     options=[dict(optionId='allow-id', kind='allow_once'), dict(optionId='reject-id', kind='reject_once')])))
                 log(dict(permissionReply=json.loads(next(sys.stdin))))
         update(dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='hello ')))

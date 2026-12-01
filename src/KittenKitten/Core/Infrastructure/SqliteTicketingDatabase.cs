@@ -450,6 +450,14 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             delivered_session_id TEXT,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE INDEX verdict_prompts_ticket_state ON verdict_prompts(ticket_id,state);
+        """,
+        """
+        -- A manual dispatch starts no worker process: it fences no new launch. The partial
+        -- unique index must exclude manual intents, or one open manual session blocks every
+        -- later spawn at the intent INSERT with a raw constraint violation.
+        DROP INDEX IF EXISTS execution_project_active;
+        CREATE UNIQUE INDEX execution_project_active ON execution_intents(project_key)
+            WHERE state IN ('reserved','launching','accepted','stopping','uncertain') AND cli_kind<>'manual';
         """];
 
 
