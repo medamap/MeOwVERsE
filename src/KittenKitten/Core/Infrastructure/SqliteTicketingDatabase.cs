@@ -480,7 +480,17 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
     internal static DateTimeOffset Time(string value) => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
     internal static string Name<T>(T value) where T : struct, Enum =>
         value is MeOwVERsE.KittenKitten.Common.Domain.CliKind.OpenCode ? "opencode" : System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
-    internal static T EnumValue<T>(string value) where T : struct, Enum => Enum.Parse<T>(value.Replace("_", ""), true);
+    internal static T EnumValue<T>(string value) where T : struct, Enum
+    {
+        // Stored values come from Name<T> (snake_case) or Enum.ToString(). Some enums
+        // (ErrorKind) declare their members in snake_case, so stripping underscores
+        // from the stored value alone cannot match them. Normalize both sides.
+        var normalized = value.Replace("_", "");
+        foreach (var name in Enum.GetNames<T>())
+            if (string.Equals(name.Replace("_", ""), normalized, StringComparison.OrdinalIgnoreCase))
+                return Enum.Parse<T>(name);
+        throw new ArgumentException($"Requested value '{value}' was not found.");
+    }
     internal static string? Optional(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
     private sealed class Scope(SqliteTicketingDatabase database) : ITicketingTransactionScope
