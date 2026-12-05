@@ -1,6 +1,6 @@
 # 運用手順（実装済みの操作）
 
-この文書は schema 0019（2026-11-15、DOCS-RECONCILE）時点の実装を辿る入口。設計上の操作名と実 CLI のサブコマンド名を混同しない。`kk` は [README](../README.md) のシェル関数を使う。以下の例は bash/zsh 用で、`<...>` は実値に置換する表記である。
+この文書は現行スキーマ 27（2026-12-05、v1.1.2）時点の実装を辿る入口。初版は schema 0019（2026-11-15、DOCS-RECONCILE）で、その後の追加機能（staging 領域、手動セッションの intent 処分、エラー分類の永続化ほか）を追記してある。設計上の操作名と実 CLI のサブコマンド名を混同しない。`kk` は [README](../README.md) のシェル関数を使う。以下の例は bash/zsh 用で、`<...>` は実値に置換する表記である。
 
 ## 対象と役割の確認
 
@@ -38,6 +38,14 @@ DTO の外側に `error` キーはない。通常モードは stderr へエラ�
 プローブ診断が返れば終了コード0という既存動作を維持する。
 MCP ツール失敗も `isError: true` の text content に同じ DTO の JSON を返す。
 
+### エラー分類とセッション記録
+
+失敗した CLI 実行の分類は `error-patterns.json`（Cli の出力先 Infrastructure 配下、版数つきアーティファクト）が正本である。CliErrorClassifier が失敗した実行の stdout＋stderr にパターンを照合して `ErrorKind`（`auth` / `quota` / `context` / `model_unavailable` / `network` / `sandbox` / `unknown`）を決め、分類の根拠となった出力は evidence として保持する。`error_kind` はセッション記録に保存され、`show` で読み戻せる。
+
+`model_unavailable` は特定アダプタ固有の分類ではない。指定したモデルが、その実行に使われたアダプタで使えないときに付く。たとえば Codex アダプタ経由で MiniMax のモデルを指定すると、モデルの不一致がこの分類になる。spawn が即時にこの分類で失敗したら、アダプタ自体の故障より先に actor とモデルの組み合わせを疑うこと。
+
+SESS-ERR-1（v1.1.2）で、保存値の読み取りは保存値と enum メンバー名の両方をアンダースコア除去＋大文字小文字無視で照合する形に直した。`model_unavailable` を含む全ての `ErrorKind` 値が保存・読み戻しを往復できる。
+
 
 ## プローブと指示パッケージ
 
@@ -53,6 +61,12 @@ kk --actor operator --json prompt <ticket>
 `prompt` は Active な非 system Actor が利用できる。対象チケットの MewMew 相対 `instruction_ref` が指す非空の指示書、requires_info 先の最新レポート、生成した全6文脈を、既存サービスの共通アセンブラーで単一コードブロックにする。未提出レポートは既存経路どおり「成果物未提出」と表示し、参照済みファイルが欠落していればエラーにする。通常出力はコードブロックのみ。`--json` は `{ticket_id: {value}, instruction_ref, context_stamp: {generated_at, last_event_id, last_event_sequence}, text}` で、`text` が同じパッケージ本文。入力不足・読取失敗時は部分本文を出さず、通常は stderr、`--json` は `{code, kind, message, details}` を返して終了コード1。
 
 両コマンドともチケットの状態を遷移させず、チケットイベントを追記しない。通常起動時の実行復旧・委任の失効記録も行わない。`prompt` は ContextFiles を再生成するが、提案作成・承認や生成プロンプト行の保存は行わない。JSON アダプターの `generate_prompt` は従来どおり承認済み proposal UUID を受け取り、その来歴と生成結果を保存する。
+
+AGY アダプタのモデル切替は、`session/set_model` の応答を解析せず、成功後にセッションを読み戻して現在のモデルを照合する（AGY-MODEL-1）。
+
+## Staging 領域（PERM-3）
+
+spawn／resume の受理時点で、チケット専用の staging 領域 `MewMew/Staging/<ticket>/` を kk が用意し、ワーカーの許可範囲（許可根）に含める。ワーカーへは、環境変数 `KK_STAGING_DIR`、spawn プロンプトの節、resume 文脈 JSON の `staging_dir` の3経路で提示する。ワーカーの一時成果物・中間ファイルはこの領域に置く。許可判定は「道具が作用するパス」に対して行われ、staging 配下はその対象になる。
 
 ## 失敗した初期化の放棄
 
@@ -311,6 +325,12 @@ kk <共通指定> execution resolve-legacy <attempt-id> --kind <種別> --reason
 result_unknown は exit_code / error_kind を NULL、outcome を unknown とし、ticket を interrupted にする。ended_at は解決時刻であり、実プロセス終了時刻の推測値ではない。completed_with_evidence の正常終了は in_progress を維持し、非0終了は interrupted とする。正常終了の証拠だけで processed・監査 accept・boss 受理へ進めない。予約前後の失敗でも業務データ不変と execution 制御履歴の追記は両立する。CLI の再開文脈生成まで含め全 DB／ファイルが不変という意味ではない。
 
 更新前には旧 writer と worker を止め整合バックアップを取る。新規書込み後の自動 downgrade や、クラッシュ後の worker 監視への自動再接続は提供しない。
+
+### 手動セッションの intent 処分（MANUAL-DISP-1、スキーマ 27）
+
+Manual クラスの actor で spawn すると、ワーカーは起動せず手動セッションの記録だけが作られる。その intent が `stopping` 状態で残った場合は、チケットを `force` で `in_progress` へ戻してから `execution resolve` で閉じる。受理できる種別は `result_unknown` のみ。non-manual な intent の `stopping` は従来どおり conflict になる。
+
+スキーマ 27 の移行で、プロジェクト内のアクティブな intent を一意にする部分ユニーク索引は manual を対象外にした。手動セッションの intent が残っていても、他の spawn が索引競合で塞がれることはない。
 
 
 ### Ticket relation direction and editing

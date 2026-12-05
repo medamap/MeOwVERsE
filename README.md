@@ -6,7 +6,8 @@ AI エージェントの開発作業を、指示→実行→証拠付きレポ�
 - **MewMew / ZipDeKure**: 指示・報告・イベントと、manifest／ハッシュ付き成果物アーカイブを保持します。
 - **Nyajesty**: localhost 専用の運用 Web UI（ボード、相談、handoff、Doctor）です。
 - 外部セッション本体と実行試行を分けて記録し、起動前 intent とプロジェクトロックで重複起動を防ぎます。不確定な実行は明示復旧で扱います。
-- 保全済み ZIP と採取済み参照文書は DB から原バイトで復元できます。ローカル信頼アンカーの発行・診断と ContextFiles 世代の明示 GC を提供します（schema 0019）。
+- 保全済み ZIP と採取済み参照文書は DB から原バイトで復元できます。ローカル信頼アンカーの発行・診断と ContextFiles 世代の明示 GC を提供します（schema 0019 で導入。現行スキーマは 27）。
+- spawn／resume の受理時点で、チケット専用の staging 領域 `MewMew/Staging/<ticket>/` を用意してワーカーの許可範囲に含め、環境変数 `KK_STAGING_DIR` などで提示します。
 
 boss（人間）→ auditor（最終監査）→ operator（実行管理）→ worker の役割で運用します。監査 accept と最終受理は別操作です。判定の署名は Actor・モデル・セッション・時刻への帰属とハッシュ連鎖であり、ログイン認証ではありません。
 
@@ -100,12 +101,13 @@ kk --actor operator --json doctor
 
 ## コマンド一覧
 
-現 CLI（2026-11-15、DOCS-RECONCILE）の一覧です。`kk <command> --help` で引数を確認します。全般に `--db` / `--actor` / `--workspace` / `--mew-mew` / `--json` を併用できます。登録と通常運用の DB、installation registry の `--registry-db` を区別してください。
+現 CLI（2026-12-05、v1.1.2）の一覧です。`kk <command> --help` で引数を確認します。全般に `--db` / `--actor` / `--workspace` / `--mew-mew` / `--json` を併用できます。登録と通常運用の DB、installation registry の `--registry-db` を区別してください。
 
 | 用途 | コマンド／サブコマンド |
 |---|---|
-| チケット | `register`, `register-batch`, `relation add`, `relation remove`, `list`, `show`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
-| 担当者 | `actor register`, `actor list`, `actor probe`, `probe <actor>` |
+| チケット | `register`, `register-batch`, `relation add`, `relation remove`, `list`, `show`, `assign`, `ready`, `hold`, `unhold`, `cancel`, `transition`, `force-grant`, `force` |
+| 担当者・参加者 | `actor register`, `actor list`, `actor probe`, `probe <actor>`, `participant` |
+| 進捗・スナップショット | `progress <ticket> <percent> <note>`, `snapshot`（ビューアー用 JSON の書き出し） |
 | 指示パッケージ | `prompt <ticket>` |
 | 実行・監査 | `spawn`, `resume`, `interrupt`, `report`, `review`, `verdict`, `accept` |
 | 実行復旧 | `execution show`, `execution reconcile`, `execution resolve`, `execution resolve-legacy` |
