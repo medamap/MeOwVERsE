@@ -13,7 +13,8 @@
 - [監査者の手順](../distribution/skill-pack-v1/skills/meowverse-auditor/SKILL.md): 文脈、判定、handoff、第二監査者への証拠の受け渡し
 - [オペレータの手順](../distribution/skill-pack-v1/skills/meowverse-operator/SKILL.md): 指示、実行、差し戻し、claims と報告
 - [開始プロンプト](../distribution/skill-pack-v1/prompts.md)
-- [現行 CLI 一覧](../README.md#コマンド一覧): schema 0019 の操作入口
+- [インストール](../INSTALL.md): Releases からの最短導入手順
+- [現行 CLI 一覧](../README.md#コマンド一覧): 現行スキーマ 27 の操作入口
 - [アーカイブと文書の復元](operations.md#アーカイブと文書の保全復元)、[信頼アンカー](operations.md#ローカル信頼アンカー第1段)、[実行復旧](operations.md#起動所有とクラッシュ後の明示復旧)、[ContextFiles GC](operations.md#contextfiles-世代の明示-gc)
 - [Mac 実地確認チェックリスト](MeOwVERsE_KKT-0102_Mac実地確認チェックリスト.md)
 
