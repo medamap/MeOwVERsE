@@ -18,7 +18,7 @@ gh auth status
 ## 2. 空の public ミラーを開設する
 
 ```sh
-gh repo create OWNER/MeOwVERsE --public --description 'MeOwVERsE / ミャーバース'
+gh repo create OWNER/MeOwVERsE --public --description 'MeOwVERsE / ミューバース'
 gh repo view OWNER/MeOwVERsE --json nameWithOwner,visibility,url
 ```
 

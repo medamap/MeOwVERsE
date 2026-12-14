@@ -7,7 +7,7 @@
 ## 1. 製品・部品の名前
 | 用語 | 定義 | 状態 |
 |---|---|---|
-| MeOwVERsE（ミャーバース） | パッケージ全体（Nyajesty＋KittenKitten＋MewMew）。表記は大文字小文字まで含めこの形が正式 | [確定] |
+| MeOwVERsE（ミューバース） | パッケージ全体（Nyajesty＋KittenKitten＋MewMew）。表記は大文字小文字まで含めこの形が正式 | [確定] |
 | Nyajesty（ニャジェスティ） | コンソール。ボード、ContextFiles、相談窓口を担う女王陛下 | [確定] |
 | KittenKitten | チケットシステム本体。正本の保持者 | [確定] |
 | MewMew | KittenKitten が管理するデータ群（指示書・レポート・レビュー・検証結果・アーカイブ）の総称 | [確定] |
