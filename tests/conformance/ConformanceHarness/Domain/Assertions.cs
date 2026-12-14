@@ -25,4 +25,5 @@ public sealed record SequenceState(
     long? HeadWatermark = null,
     string? LastItemId = null,
     long? LastClaimEpoch = null,
-    string? LastExpiresAt = null);
+    string? LastExpiresAt = null,
+    string? LastPreviousExpiresAt = null);

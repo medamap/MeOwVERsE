@@ -94,6 +94,12 @@ public sealed class AssertionEvaluator
             case "integer_le":
                 return IntegerAssertion(caseId, assertion, body, state);
 
+            case "timestamp_gt":
+            case "timestamp_lt":
+            case "timestamp_ge":
+            case "timestamp_le":
+                return TimestampAssertion(caseId, assertion, body, state);
+
             case "array_length":
                 return ArrayLengthAssertion(caseId, assertion, body, state);
 
@@ -227,8 +233,65 @@ public sealed class AssertionEvaluator
                 $"{assertion.Path}: {value} does not satisfy {assertion.Op} {bound}.");
     }
 
-    private ComparisonResult ArrayLengthAssertion(string caseId, FixtureAssertion assertion, JsonElement body, SequenceState state)
+    /// <summary>
+    /// Compares two ISO 8601 instants.
+    ///
+    /// The lease of the tower is judged by the tower clock (spec 4.3), so the instants the tower
+    /// reports are the only ones the suite may compare. The operator reads both instants and
+    /// compares them as instants, not as text, so that a different representation of the same
+    /// instant does not change the outcome.
+    /// </summary>
+    private ComparisonResult TimestampAssertion(string caseId, FixtureAssertion assertion, JsonElement body, SequenceState state)
     {
+        var observed = Resolve(assertion, body, state);
+        if (observed.ValueKind != JsonValueKind.String)
+            return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: a timestamp is required.");
+
+        var expected = Text(assertion.Value);
+        if (expected is null)
+            return ComparisonResult.Fail(caseId, "fixture_without_value", $"{assertion.Path}: the assertion has no bound.");
+
+        // The bound may be another instant of the same response, written as a path.
+        var bound = expected;
+        if (expected.StartsWith('$'))
+        {
+            var referenced = ResolvePath(body, expected);
+            if (referenced.ValueKind != JsonValueKind.String)
+                return ComparisonResult.Fail(caseId, "path_missing", $"{expected}: missing in the response.");
+            bound = referenced.GetString() ?? "";
+        }
+
+        var observedText = observed.GetString() ?? "";
+        if (!TryParseInstant(observedText, out var left))
+            return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: {observedText} is not an instant.");
+        if (!TryParseInstant(bound, out var right))
+            return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: the bound {bound} is not an instant.");
+
+        var satisfied = assertion.Op switch
+        {
+            "timestamp_gt" => left > right,
+            "timestamp_ge" => left >= right,
+            "timestamp_lt" => left < right,
+            "timestamp_le" => left <= right,
+            _ => false
+        };
+        return satisfied
+            ? ComparisonResult.Pass(caseId)
+            : ComparisonResult.Fail(caseId, "value_mismatch",
+                $"{assertion.Path}: {observed.GetString()} does not satisfy {assertion.Op} {expected}.");
+    }
+
+    /// <summary>Reads an ISO 8601 instant, with or without a fractional part and a zone.</summary>
+    private static bool TryParseInstant(string text, out DateTimeOffset instant)
+    {
+        return DateTimeOffset.TryParse(
+            text,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out instant);
+    }
+
+    private ComparisonResult ArrayLengthAssertion(string caseId, FixtureAssertion assertion, JsonElement body, SequenceState state)    {
         var observed = Resolve(assertion, body, state);
         if (observed.ValueKind != JsonValueKind.Array)
             return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: an array is required.");
@@ -299,7 +362,8 @@ public sealed class AssertionEvaluator
             return state.LastItemId is { } item ? JsonValueOf(item) : default;
         if (reference == "same_as_previous_epoch" && assertion.Path == "$.lease.claim_epoch")
             return state.LastClaimEpoch is { } epoch ? JsonValueOf(epoch) : default;
-        if (reference == "same_as_previous_expiry" && assertion.Path == "$.lease.expires_at")
+        if (reference == "same_as_previous_expiry" &&
+            (assertion.Path == "$.lease.expires_at" || assertion.Path == "$.previous_expires_at"))
             return state.LastExpiresAt is { } expiry ? JsonValueOf(expiry) : default;
         return default;
     }

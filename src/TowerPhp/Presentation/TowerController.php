@@ -7,6 +7,8 @@ namespace MeOwVERsE\TowerPhp\Presentation;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationException;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
+use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtensionRefusedException;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
 use MeOwVERsE\TowerPhp\Application\Push\PushService;
 use MeOwVERsE\TowerPhp\Application\Queue\InvalidQueueRequestException;
@@ -39,6 +41,7 @@ final class TowerController
         private readonly PushService $push,
         private readonly QueueService $queue,
         private readonly DequeueService $dequeue,
+        private readonly LeaseExtendService $leaseExtend,
         private readonly IClock $clock,
     ) {
     }
@@ -84,6 +87,7 @@ final class TowerController
             'push' => $this->handlePush($route, $request, $caller),
             'queue' => $this->handleQueue($route, $request, $caller),
             'dequeue' => $this->handleDequeue($route, $request, $caller),
+            'lease-extend' => $this->handleLeaseExtend($route, $request, $caller),
             'visibility' => $this->handleVisibility($route, $request, $caller),
             'test/expire-leases' => $this->handleExpireLeases($route, $caller),
             default => HttpResponse::error(404, 'not_found', 'The operation is not known.'),
@@ -239,6 +243,56 @@ final class TowerController
     }
 
     /**
+     * The extension of a lease (spec 3.5).
+     *
+     * The extension is a dedicated operation. It moves the deadline of the lease forward and
+     * keeps the claim epoch of the lease, so the reports of the holder keep the epoch they
+     * carried before the extension.
+     */
+    private function handleLeaseExtend(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The lease extension is a POST request.');
+        }
+        $body = $request->jsonBody() ?? [];
+
+        $queueItemId = self::text($body, 'queue_item_id');
+        if ($queueItemId === null || $queueItemId === '') {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The lease extension names the queue item it extends.'
+            );
+        }
+        $claimEpoch = self::integer($body, 'claim_epoch');
+
+        try {
+            $result = $this->leaseExtend->extend(
+                $this->repositories->open($route->repository),
+                $caller,
+                $queueItemId,
+                $claimEpoch,
+            );
+        } catch (LeaseExtensionRefusedException $failure) {
+            return HttpResponse::error(409, $failure->reason, $failure->getMessage());
+        }
+
+        $extension = $result->extension;
+        return HttpResponse::ok([
+            'lease' => [
+                'queue_item_id' => $extension->queueItemId,
+                'claimed_by' => $extension->claimedBy,
+                'claim_epoch' => $extension->claimEpoch,
+                'expires_at' => $extension->expiresAt->format('Y-m-d\TH:i:s.v\Z'),
+                'duration_seconds' => \MeOwVERsE\TowerPhp\Domain\Scope\Lease::DURATION_SECONDS,
+            ],
+            'previous_expires_at' => $extension->previousExpiresAt->format('Y-m-d\TH:i:s.v\Z'),
+            'extended_seconds' => $extension->extendedSeconds(),
+            'head_watermark' => $result->headWatermark,
+        ]);
+    }
+
+    /**
      * The evaluation of the visibility rules (spec 9.3).
      *
      * The probe carries the rules it must be evaluated against and the subject of the
@@ -346,5 +400,19 @@ final class TowerController
     {
         $value = $body[$name] ?? null;
         return is_string($value) ? $value : null;
+    }
+
+    /**
+     * Reads an integer member of the request body.
+     *
+     * A member that is present but is not an integer is read as absent: the caller decides what
+     * an absent member means, and the shape of the request is checked there.
+     *
+     * @param array<string, mixed> $body The decoded request body.
+     */
+    private static function integer(array $body, string $name): ?int
+    {
+        $value = $body[$name] ?? null;
+        return is_int($value) ? $value : null;
     }
 }

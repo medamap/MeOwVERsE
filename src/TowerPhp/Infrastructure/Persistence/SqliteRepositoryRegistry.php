@@ -7,6 +7,7 @@ namespace MeOwVERsE\TowerPhp\Infrastructure\Persistence;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Domain\Repositories\RepositoryDescriptor;
+use MeOwVERsE\TowerPhp\Domain\Time\IClock;
 
 /**
  * The SQLite implementation of the registry of the repositories.
@@ -20,8 +21,14 @@ final class SqliteRepositoryRegistry implements IRepositoryRegistry
     /** @var array<string, SqliteLedgerRepository> */
     private array $open = [];
 
-    public function __construct(private readonly TowerDatabase $database)
-    {
+    /**
+     * @param TowerDatabase $database The database of the tower.
+     * @param IClock $clock The clock of the tower. It judges the expiry of the leases (spec 4.3).
+     */
+    public function __construct(
+        private readonly TowerDatabase $database,
+        private readonly IClock $clock,
+    ) {
     }
 
     public function find(string $name): ?RepositoryDescriptor
@@ -38,7 +45,7 @@ final class SqliteRepositoryRegistry implements IRepositoryRegistry
         if (isset($this->open[$name])) {
             return $this->open[$name];
         }
-        $repository = new SqliteLedgerRepository($this->database, $name);
+        $repository = new SqliteLedgerRepository($this->database, $name, $this->clock);
         if ($this->rowOf($name) === null) {
             // The repository is created with a root domain node. The identity of the root domain
             // is derived from the name of the repository, so the creation is reproducible and

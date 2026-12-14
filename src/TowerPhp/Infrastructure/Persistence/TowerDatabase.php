@@ -52,9 +52,49 @@ final class TowerDatabase
      */
     public function transaction(callable $work): mixed
     {
+        return $this->run($work, false);
+    }
+
+    /**
+     * Runs a callable inside a transaction that takes the write lock at its start.
+     *
+     * A deferred transaction takes the write lock at its first write, so a read that happens
+     * before that write does not keep the other writers out. The select-and-lease of a work item
+     * has to be the other kind: the candidate is read and the lease of it is written, and a
+     * second writer that reads the same candidate in between would claim the same work item.
+     * The immediate transaction takes the write lock before the read, so the second writer waits
+     * for the first one to finish and then reads the state the first one left behind.
+     *
+     * @template T
+     * @param callable(): T $work The work to run.
+     *
+     * @return T The result of the work.
+     */
+    public function immediateTransaction(callable $work): mixed
+    {
+        return $this->run($work, true);
+    }
+
+    /**
+     * Runs a callable inside a transaction.
+     *
+     * @template T
+     * @param callable(): T $work The work to run.
+     * @param bool $immediate Whether the transaction takes the write lock at its start.
+     *
+     * @return T The result of the work.
+     */
+    private function run(callable $work, bool $immediate): mixed
+    {
         $owner = !$this->connection->inTransaction();
         if ($owner) {
-            $this->connection->beginTransaction();
+            if ($immediate) {
+                // exec() binds no parameter, and the statement of the immediate transaction has
+                // none: the keyword itself is the whole statement.
+                $this->connection->exec('BEGIN IMMEDIATE');
+            } else {
+                $this->connection->beginTransaction();
+            }
         }
         try {
             $result = $work();

@@ -26,7 +26,7 @@ public sealed class ConformanceRunner(FixtureSetLoader loader, ITowerTransport t
         // sequence state carries the observations the assertions compare against.
         var states = new Dictionary<string, SequenceState>(StringComparer.Ordinal);
 
-        foreach (var name in new[] { "push.golden.json", "pull.golden.json", "queue.golden.json", "dequeue.golden.json" })
+        foreach (var name in GoldenFixtureFiles.All)
         {
             GoldenFixture fixture;
             try { fixture = loader.Load<GoldenFixture>(name); }
@@ -208,7 +208,8 @@ public sealed class ConformanceRunner(FixtureSetLoader loader, ITowerTransport t
         var itemId = state.LastItemId;
         var epoch = state.LastClaimEpoch;
         var expiresAt = state.LastExpiresAt;
-        if (string.IsNullOrWhiteSpace(exchange.Body)) return new SequenceState(head, itemId, epoch, expiresAt);
+        var previousExpiresAt = state.LastPreviousExpiresAt;
+        if (string.IsNullOrWhiteSpace(exchange.Body)) return new SequenceState(head, itemId, epoch, expiresAt, previousExpiresAt);
         try
         {
             using var document = JsonDocument.Parse(exchange.Body);
@@ -225,12 +226,16 @@ public sealed class ConformanceRunner(FixtureSetLoader loader, ITowerTransport t
                 if (lease.TryGetProperty("expires_at", out var expiry))
                     expiresAt = expiry.GetString();
             }
+            // The lease extension reports the deadline it moved from, so that the suite can tell
+            // that the deadline really moved.
+            if (body.TryGetProperty("previous_expires_at", out var previous) && previous.ValueKind == JsonValueKind.String)
+                previousExpiresAt = previous.GetString();
         }
         catch (JsonException)
         {
             // A response that is not JSON carries no observation to record.
         }
-        return new SequenceState(head, itemId, epoch, expiresAt);
+        return new SequenceState(head, itemId, epoch, expiresAt, previousExpiresAt);
     }
 
     private string? TokenFor(string? scope)

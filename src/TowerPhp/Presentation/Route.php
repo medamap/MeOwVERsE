@@ -22,7 +22,7 @@ final class Route
      * @param string $repository The name of the repository without the .mewmew suffix.
      * @param string $version The version code of the protocol.
      * @param string $operation The operation of the request: pull, push, queue, dequeue,
-     *                           visibility or expire-leases.
+     *                           lease-extend, visibility or expire-leases.
      */
     public function __construct(
         public readonly string $repository,
