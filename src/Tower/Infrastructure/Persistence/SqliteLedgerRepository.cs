@@ -1,0 +1,704 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using MeOwVERsE.Tower.Domain.Entries;
+using MeOwVERsE.Tower.Domain.Repositories;
+using MeOwVERsE.Tower.Domain.Scope;
+using MeOwVERsE.Tower.Domain.Time;
+using MeOwVERsE.Tower.Domain.Visibility;
+
+namespace MeOwVERsE.Tower.Infrastructure.Persistence;
+
+/// <summary>
+/// The SQLite implementation of the ledger of one repository.
+/// The ledger is append only. The acceptance of an entry and the assignment of its watermark
+/// happen inside one transaction, so two writers of the same repository never receive the same
+/// watermark.
+/// </summary>
+public sealed class SqliteLedgerRepository : ILedgerRepository
+{
+    private readonly TowerDatabase _database;
+    private readonly string _repository;
+    private RepositoryDescriptor? _descriptor;
+
+    /// <summary>
+    /// Creates the ledger of one repository.
+    /// </summary>
+    /// <param name="database">The database of the tower.</param>
+    /// <param name="repository">The name of the repository, without the .mewmew suffix.</param>
+    public SqliteLedgerRepository(TowerDatabase database, string repository)
+    {
+        _database = database;
+        _repository = repository;
+    }
+
+    /// <summary>The name of the repository, without the .mewmew suffix.</summary>
+    public string Name() => _repository;
+
+    /// <summary>The descriptor of the repository.</summary>
+    public RepositoryDescriptor Descriptor()
+    {
+        if (_descriptor is not null) return _descriptor;
+        using var command = Command("""
+            SELECT * FROM repositories WHERE name = @name
+            """);
+        command.Parameters.AddWithValue("@name", _repository);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw new InvalidOperationException($"The repository {_repository} does not exist.");
+        _descriptor = ToDescriptor(reader);
+        return _descriptor;
+    }
+
+    /// <summary>
+    /// Creates the repository with its descriptor and its root domain node.
+    /// The root node is created together with the repository (domain design 2.1). The caller
+    /// supplies the identity of the root domain.
+    /// </summary>
+    public RepositoryDescriptor Create(string displayName, string rootDomainId, string createdBy,
+        string createdAt, IReadOnlyList<string> scopeDomainIds, IReadOnlyList<string> authorityDomainIds,
+        IReadOnlyList<string> protocolVersions)
+    {
+        var scope = scopeDomainIds.Count == 0 ? new[] { rootDomainId } : scopeDomainIds.ToArray();
+        var authority = authorityDomainIds.Count == 0 ? new[] { rootDomainId } : authorityDomainIds.ToArray();
+
+        using (var command = Command("""
+            INSERT OR IGNORE INTO repositories
+                (name, display_name, scope_domain_ids, authority_domain_ids, protocol_versions,
+                 parent_repository, created_by, created_at, head_watermark, claim_epoch)
+            VALUES (@name, @display_name, @scope, @authority, @versions, NULL, @created_by, @created_at, 0, 0)
+            """))
+        {
+            command.Parameters.AddWithValue("@name", _repository);
+            command.Parameters.AddWithValue("@display_name", displayName);
+            command.Parameters.AddWithValue("@scope", JsonSerializer.Serialize(scope));
+            command.Parameters.AddWithValue("@authority", JsonSerializer.Serialize(authority));
+            command.Parameters.AddWithValue("@versions", JsonSerializer.Serialize(protocolVersions));
+            command.Parameters.AddWithValue("@created_by", createdBy);
+            command.Parameters.AddWithValue("@created_at", createdAt);
+            command.ExecuteNonQuery();
+        }
+
+        using (var command = Command("""
+            INSERT OR IGNORE INTO domain_nodes
+                (repository, domain_id, parent_domain_id, slug, display_name, state, authority_repository)
+            VALUES (@repository, @domain_id, NULL, '', @display_name, @state, @authority)
+            """))
+        {
+            command.Parameters.AddWithValue("@repository", _repository);
+            command.Parameters.AddWithValue("@domain_id", rootDomainId);
+            command.Parameters.AddWithValue("@display_name", displayName);
+            command.Parameters.AddWithValue("@state", DomainNode.StateActive);
+            command.Parameters.AddWithValue("@authority", _repository + ".mewmew");
+            command.ExecuteNonQuery();
+        }
+
+        _descriptor = null;
+        return Descriptor();
+    }
+
+    /// <summary>The entries of the ledger after the given watermark, ordered by watermark.</summary>
+    public IReadOnlyList<Entry> EntriesAfter(int since)
+    {
+        using var command = Command("""
+            SELECT * FROM entries WHERE repository = @repository AND watermark > @since ORDER BY watermark
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@since", since);
+        var entries = new List<Entry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) entries.Add(ToEntry(reader));
+        return entries;
+    }
+
+    /// <summary>The entry with the given id, or null when the ledger does not hold it.</summary>
+    public Entry? FindById(string id)
+    {
+        using var command = Command("""
+            SELECT * FROM entries WHERE repository = @repository AND id = @id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@id", id);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ToEntry(reader) : null;
+    }
+
+    /// <summary>Adds an entry to the ledger and assigns it the next watermark.</summary>
+    public Entry Append(Entry entry) => _database.Transaction(() =>
+    {
+        using (var command = Command("""
+            UPDATE repositories SET head_watermark = head_watermark + 1 WHERE name = @name
+            """))
+        {
+            command.Parameters.AddWithValue("@name", _repository);
+            command.ExecuteNonQuery();
+        }
+
+        int watermark;
+        using (var command = Command("""
+            SELECT head_watermark FROM repositories WHERE name = @name
+            """))
+        {
+            command.Parameters.AddWithValue("@name", _repository);
+            watermark = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        var domainId = DomainOfEntry(entry);
+        using (var command = Command("""
+            INSERT INTO entries
+                (repository, id, watermark, kind, ticket_id, actor_id, created_at, payload, sha256, domain_id)
+            VALUES (@repository, @id, @watermark, @kind, @ticket_id, @actor_id, @created_at, @payload, @sha256, @domain_id)
+            """))
+        {
+            command.Parameters.AddWithValue("@repository", _repository);
+            command.Parameters.AddWithValue("@id", entry.Id);
+            command.Parameters.AddWithValue("@watermark", watermark);
+            command.Parameters.AddWithValue("@kind", entry.Kind);
+            command.Parameters.AddWithValue("@ticket_id", (object?)entry.TicketId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@actor_id", (object?)entry.ActorId ?? DBNull.Value);
+            command.Parameters.AddWithValue("@created_at", (object?)entry.CreatedAt ?? DBNull.Value);
+            command.Parameters.AddWithValue("@payload", entry.Payload.GetRawText());
+            command.Parameters.AddWithValue("@sha256", entry.Sha256);
+            command.Parameters.AddWithValue("@domain_id", (object?)domainId ?? DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+
+        RecordNames(entry);
+        RecordDomainState(entry);
+        RecordTicket(entry);
+        RecordVisibilityRule(entry);
+
+        return new Entry(entry.Id, entry.Kind, entry.TicketId, entry.ActorId, entry.CreatedAt,
+            entry.Payload, entry.Sha256, watermark);
+    });
+
+    /// <summary>The current head watermark of the repository.</summary>
+    public int HeadWatermark()
+    {
+        using var command = Command("""
+            SELECT head_watermark FROM repositories WHERE name = @name
+            """);
+        command.Parameters.AddWithValue("@name", _repository);
+        var value = command.ExecuteScalar();
+        return value is null or DBNull ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The domain tree of the repository.</summary>
+    public DomainTree DomainTree()
+    {
+        using var command = Command("""
+            SELECT * FROM domain_nodes WHERE repository = @repository
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        var nodes = new List<DomainNode>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            nodes.Add(new DomainNode(
+                reader.GetString(reader.GetOrdinal("domain_id")),
+                reader.IsDBNull(reader.GetOrdinal("parent_domain_id"))
+                    ? null
+                    : reader.GetString(reader.GetOrdinal("parent_domain_id")),
+                reader.GetString(reader.GetOrdinal("slug")),
+                reader.GetString(reader.GetOrdinal("display_name")),
+                reader.GetString(reader.GetOrdinal("state")),
+                reader.GetString(reader.GetOrdinal("authority_repository"))));
+        }
+        return new DomainTree(nodes);
+    }
+
+    /// <summary>The domain a ticket belongs to, or null when the ticket is not known.</summary>
+    public string? DomainOfTicket(string ticketId)
+    {
+        using var command = Command("""
+            SELECT domain_id FROM ticket_domains WHERE repository = @repository AND ticket_id = @ticket_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        var value = command.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The domain an entry belongs to, or null when the entry belongs to no domain.</summary>
+    public string? DomainOfEntry(Entry entry)
+    {
+        // The attribution follows the table of the domain design 2.3.
+        if (entry.Kind == EntryKind.Domain) return entry.DeclaredDomainId();
+        var declared = entry.DeclaredDomainId();
+        if (declared is not null) return declared;
+        if (entry.Kind == EntryKind.Boundary)
+        {
+            // A boundary entry belongs to both of its domains. The tower records the source
+            // domain; the target is resolved when the authority is inspected.
+            if (entry.Payload.ValueKind == JsonValueKind.Object
+                && entry.Payload.TryGetProperty("source_domain_id", out var source)
+                && source.ValueKind == JsonValueKind.String)
+                return source.GetString();
+            return null;
+        }
+        if (entry.Kind == EntryKind.Node || entry.Kind == EntryKind.Event) return null;
+        if (entry.TicketId is not null) return DomainOfTicket(entry.TicketId);
+        return null;
+    }
+
+    /// <summary>The current version of a ticket, or null when the ticket is not known.</summary>
+    public int? VersionOfTicket(string ticketId)
+    {
+        using var command = Command("""
+            SELECT version FROM ticket_domains WHERE repository = @repository AND ticket_id = @ticket_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        var value = command.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>The current claim epoch of a ticket, or null when the ticket is not known.</summary>
+    public int? ClaimEpochOfTicket(string ticketId)
+    {
+        using var command = Command("""
+            SELECT claim_epoch FROM ticket_domains WHERE repository = @repository AND ticket_id = @ticket_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        var value = command.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Records the claim epoch of a ticket.</summary>
+    public void RecordClaimEpochOfTicket(string ticketId, int claimEpoch)
+    {
+        // The epoch of a ticket only moves forward: a claim that carries an older epoch never
+        // takes the place of a newer one (spec 3.5).
+        using var command = Command("""
+            UPDATE ticket_domains SET claim_epoch = @epoch
+              WHERE repository = @repository AND ticket_id = @ticket_id AND claim_epoch < @epoch
+            """);
+        command.Parameters.AddWithValue("@epoch", claimEpoch);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>The slugs that are already used under the given parent node by child domains.</summary>
+    public IReadOnlySet<string> SlugsUnder(string parentDomainId)
+    {
+        using var command = Command("""
+            SELECT slug FROM names WHERE repository = @repository AND parent_id = @parent AND kind = @kind
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@parent", parentDomainId);
+        command.Parameters.AddWithValue("@kind", EntryKind.Domain);
+        var slugs = new HashSet<string>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) slugs.Add(reader.GetString(0));
+        return slugs;
+    }
+
+    /// <summary>The slugs of the milestones that belong to the given domain.</summary>
+    public IReadOnlySet<string> MilestoneSlugsOf(string domainId)
+    {
+        using var command = Command("""
+            SELECT slug FROM names WHERE repository = @repository AND parent_id = @parent AND kind = @kind
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@parent", domainId);
+        command.Parameters.AddWithValue("@kind", EntryKind.Milestone);
+        var slugs = new HashSet<string>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) slugs.Add(reader.GetString(0));
+        return slugs;
+    }
+
+    /// <summary>The visibility rules the ledger holds.</summary>
+    public IReadOnlyList<VisibilityRule> VisibilityRules()
+    {
+        using var command = Command("""
+            SELECT * FROM visibility_rules WHERE repository = @repository ORDER BY ordinal
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        var rules = new List<VisibilityRule>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rules.Add(new VisibilityRule(
+                new VisibilitySubject(reader.GetString(reader.GetOrdinal("subject_type")),
+                    reader.GetString(reader.GetOrdinal("subject_value"))),
+                reader.GetString(reader.GetOrdinal("value"))));
+        }
+        return rules;
+    }
+
+    /// <summary>The queue items of the ledger, ordered by watermark.</summary>
+    public IReadOnlyList<Entry> QueueItems()
+    {
+        using var command = Command("""
+            SELECT * FROM entries WHERE repository = @repository AND kind = @kind ORDER BY watermark
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@kind", EntryKind.QueueItem);
+        var items = new List<Entry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) items.Add(ToEntry(reader));
+        return items;
+    }
+
+    /// <summary>The lease the actor holds at the given instant, or null when it holds none.</summary>
+    public Lease? FindActiveLease(string actorId, DateTimeOffset now)
+    {
+        using var command = Command("""
+            SELECT * FROM leases
+              WHERE repository = @repository AND claimed_by = @actor AND state = 'active'
+                AND expires_at > @now
+              ORDER BY expires_at DESC
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@actor", actorId);
+        command.Parameters.AddWithValue("@now", Timestamps.Format(now));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ToLease(reader) : null;
+    }
+
+    /// <summary>Whether the queue item holds a lease that is still valid at the given instant.</summary>
+    public bool HasActiveLease(string queueItemId, DateTimeOffset now)
+    {
+        using var command = Command("""
+            SELECT 1 FROM leases
+              WHERE repository = @repository AND queue_item_id = @item
+                AND state = 'active' AND expires_at > @now LIMIT 1
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", queueItemId);
+        command.Parameters.AddWithValue("@now", Timestamps.Format(now));
+        return command.ExecuteScalar() is not null;
+    }
+
+    /// <summary>The claim entry that belongs to the lease of the queue item.</summary>
+    public Entry? ClaimOf(string queueItemId)
+    {
+        using var command = Command("""
+            SELECT claim_entry_id FROM leases WHERE repository = @repository AND queue_item_id = @item
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", queueItemId);
+        var value = command.ExecuteScalar();
+        if (value is null or DBNull) return null;
+        return FindById(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty);
+    }
+
+    /// <summary>Grants the lease of a queue item.</summary>
+    public void GrantLease(Lease lease)
+    {
+        using var command = Command("""
+            INSERT INTO leases
+                (repository, queue_item_id, claimed_by, claim_epoch, expires_at, claim_entry_id, state)
+            VALUES (@repository, @item, @actor, @epoch, @expires, NULL, 'active')
+            ON CONFLICT (repository, queue_item_id) DO UPDATE SET
+                claimed_by = excluded.claimed_by,
+                claim_epoch = excluded.claim_epoch,
+                expires_at = excluded.expires_at,
+                claim_entry_id = excluded.claim_entry_id,
+                state = excluded.state
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", lease.QueueItemId);
+        command.Parameters.AddWithValue("@actor", lease.ClaimedBy);
+        command.Parameters.AddWithValue("@epoch", lease.ClaimEpoch);
+        command.Parameters.AddWithValue("@expires", Timestamps.Format(lease.ExpiresAt));
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Records the claim entry that belongs to the lease of a queue item.</summary>
+    public void AttachClaim(string queueItemId, string claimEntryId)
+    {
+        using var command = Command("""
+            UPDATE leases SET claim_entry_id = @claim
+              WHERE repository = @repository AND queue_item_id = @item
+            """);
+        command.Parameters.AddWithValue("@claim", claimEntryId);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", queueItemId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Expires the leases of the repository. It is the test hook of the lease expiry case.
+    /// The tower clock is authoritative for the expiry of a lease (spec 4.3). The hook stands in
+    /// for the passage of the time: it expires the leases that would have expired by the time the
+    /// clock has moved forward by the duration of a lease. The clock of the host cannot be moved,
+    /// so the hook moves the deadline instead.
+    /// </summary>
+    public int ExpireLeases(DateTimeOffset now)
+    {
+        var deadline = now.AddSeconds(Lease.DurationSeconds);
+        using var command = Command("""
+            UPDATE leases SET state = 'expired'
+              WHERE repository = @repository AND state = 'active' AND expires_at <= @now
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@now", Timestamps.Format(deadline));
+        return command.ExecuteNonQuery();
+    }
+
+    /// <summary>The next claim epoch of the repository.</summary>
+    public int NextClaimEpoch() => _database.Transaction(() =>
+    {
+        using (var update = Command("""
+            UPDATE repositories SET claim_epoch = claim_epoch + 1 WHERE name = @name
+            """))
+        {
+            update.Parameters.AddWithValue("@name", _repository);
+            update.ExecuteNonQuery();
+        }
+        using var select = Command("""
+            SELECT claim_epoch FROM repositories WHERE name = @name
+            """);
+        select.Parameters.AddWithValue("@name", _repository);
+        return Convert.ToInt32(select.ExecuteScalar(), CultureInfo.InvariantCulture);
+    });
+
+    /// <summary>
+    /// Records the names the tree uses, so that a collision is found at the registration.
+    /// </summary>
+    private void RecordNames(Entry entry)
+    {
+        var slug = entry.DeclaredSlug();
+        if (slug is null || slug == string.Empty) return;
+
+        if (entry.Kind == EntryKind.Domain)
+        {
+            var parent = entry.DeclaredParentDomainId() ?? string.Empty;
+            RecordName(parent, slug, EntryKind.Domain);
+            return;
+        }
+        if (entry.Kind == EntryKind.Milestone)
+        {
+            var domain = entry.DeclaredDomainId() ?? string.Empty;
+            RecordName(domain, slug, EntryKind.Milestone);
+        }
+    }
+
+    /// <summary>Records one name of the tree.</summary>
+    private void RecordName(string parent, string slug, string kind)
+    {
+        using var command = Command("""
+            INSERT OR IGNORE INTO names (repository, parent_id, slug, kind)
+            VALUES (@repository, @parent, @slug, @kind)
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@parent", parent);
+        command.Parameters.AddWithValue("@slug", slug);
+        command.Parameters.AddWithValue("@kind", kind);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Records the state of the domain, so that a frozen domain is known.
+    /// </summary>
+    private void RecordDomainState(Entry entry)
+    {
+        if (entry.Kind != EntryKind.Domain) return;
+        var domainId = entry.DeclaredDomainId();
+        if (domainId is null) return;
+
+        var state = entry.DeclaredState() ?? DomainNode.StateActive;
+        var slug = entry.DeclaredSlug() ?? string.Empty;
+        var displayName = entry.Payload.ValueKind == JsonValueKind.Object
+            && entry.Payload.TryGetProperty("display_name", out var declared)
+            && declared.ValueKind == JsonValueKind.String
+            ? declared.GetString() ?? string.Empty
+            : string.Empty;
+        var authority = entry.DeclaredAuthorityRepository() ?? (_repository + ".mewmew");
+        var parent = entry.DeclaredParentDomainId();
+
+        using (var command = Command("""
+            INSERT INTO domain_nodes
+                (repository, domain_id, parent_domain_id, slug, display_name, state, authority_repository)
+            VALUES (@repository, @domain_id, @parent, @slug, @display_name, @state, @authority)
+            ON CONFLICT (repository, domain_id) DO UPDATE SET
+                parent_domain_id = excluded.parent_domain_id,
+                slug = excluded.slug,
+                display_name = excluded.display_name,
+                state = excluded.state,
+                authority_repository = excluded.authority_repository
+            """))
+        {
+            command.Parameters.AddWithValue("@repository", _repository);
+            command.Parameters.AddWithValue("@domain_id", domainId);
+            command.Parameters.AddWithValue("@parent", (object?)parent ?? DBNull.Value);
+            command.Parameters.AddWithValue("@slug", slug);
+            command.Parameters.AddWithValue("@display_name", displayName);
+            command.Parameters.AddWithValue("@state", state);
+            command.Parameters.AddWithValue("@authority", authority);
+            command.ExecuteNonQuery();
+        }
+
+        if (parent is null)
+        {
+            // The repository is created with a placeholder root whose identity is derived from
+            // the name of the repository. A domain entry that declares itself the root takes
+            // that place, so that the tree has exactly one root (domain design 2.1).
+            RemovePlaceholderRoot(domainId);
+        }
+    }
+
+    /// <summary>
+    /// Removes the placeholder root of the repository, unless it is the domain itself.
+    /// The placeholder root is the node the repository was created with. Its identity is derived
+    /// from the name of the repository, so it is never the identity of a domain the clients use.
+    /// </summary>
+    /// <param name="rootDomainId">The identity of the domain that declares itself the root.</param>
+    private void RemovePlaceholderRoot(string rootDomainId)
+    {
+        var placeholder = SqliteRepositoryRegistry.RootDomainIdOf(_repository);
+        if (placeholder == rootDomainId) return;
+        using var command = Command("""
+            DELETE FROM domain_nodes
+              WHERE repository = @repository AND domain_id = @domain AND parent_domain_id IS NULL
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@domain", placeholder);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Records the domain of a ticket and the version of its state.
+    /// </summary>
+    private void RecordTicket(Entry entry)
+    {
+        if (entry.Kind != EntryKind.Ticket || entry.TicketId is null) return;
+        var domainId = entry.DeclaredDomainId();
+        if (domainId is null) return;
+
+        using var command = Command("""
+            INSERT INTO ticket_domains (repository, ticket_id, domain_id, version, claim_epoch)
+            VALUES (@repository, @ticket, @domain, 1, 0)
+            ON CONFLICT (repository, ticket_id) DO UPDATE SET domain_id = excluded.domain_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket", entry.TicketId);
+        command.Parameters.AddWithValue("@domain", domainId);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Records a visibility rule the ledger carries.
+    /// </summary>
+    private void RecordVisibilityRule(Entry entry)
+    {
+        if (entry.Kind != EntryKind.VisibilityRule) return;
+        if (entry.Payload.ValueKind != JsonValueKind.Object) return;
+        if (!entry.Payload.TryGetProperty("subject", out var subject)
+            || subject.ValueKind != JsonValueKind.Object) return;
+        if (!entry.Payload.TryGetProperty("value", out var value)
+            || value.ValueKind != JsonValueKind.String) return;
+
+        var type = subject.TryGetProperty("type", out var declaredType)
+            && declaredType.ValueKind == JsonValueKind.String
+            ? declaredType.GetString() ?? string.Empty
+            : string.Empty;
+        var subjectValue = subject.TryGetProperty("value", out var declaredValue)
+            && declaredValue.ValueKind == JsonValueKind.String
+            ? declaredValue.GetString() ?? string.Empty
+            : string.Empty;
+
+        int ordinal;
+        using (var command = Command("""
+            SELECT COALESCE(MAX(ordinal), 0) + 1 FROM visibility_rules WHERE repository = @repository
+            """))
+        {
+            command.Parameters.AddWithValue("@repository", _repository);
+            ordinal = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        using var insert = Command("""
+            INSERT INTO visibility_rules
+                (repository, ordinal, subject_type, subject_value, value)
+            VALUES (@repository, @ordinal, @type, @subject, @value)
+            """);        insert.Parameters.AddWithValue("@repository", _repository);
+        insert.Parameters.AddWithValue("@ordinal", ordinal);
+        insert.Parameters.AddWithValue("@type", type);
+        insert.Parameters.AddWithValue("@subject", subjectValue);
+        insert.Parameters.AddWithValue("@value", value.GetString() ?? string.Empty);
+        insert.ExecuteNonQuery();
+    }
+
+    /// <summary>Creates a command on the connection of the tower.</summary>
+    private SqliteCommand Command(string sql)
+    {
+        var command = _database.Connection().CreateCommand();
+        command.CommandText = sql;
+        return command;
+    }
+
+    /// <summary>Builds the descriptor of a repository out of its row.</summary>
+    private static RepositoryDescriptor ToDescriptor(SqliteDataReader reader)
+    {
+        string Text(string column) => reader.GetString(reader.GetOrdinal(column));
+        return new RepositoryDescriptor(
+            Text("name"),
+            Text("display_name"),
+            DecodeList(Text("scope_domain_ids")),
+            DecodeList(Text("authority_domain_ids")),
+            DecodeList(Text("protocol_versions")),
+            Text("created_by"),
+            Text("created_at"),
+            reader.IsDBNull(reader.GetOrdinal("parent_repository"))
+                ? null
+                : reader.GetString(reader.GetOrdinal("parent_repository")));
+    }
+
+    /// <summary>Reads an entry from a row of the entries table.</summary>
+    private static Entry ToEntry(SqliteDataReader reader)
+    {
+        var payloadText = reader.GetString(reader.GetOrdinal("payload"));
+        var payload = payloadText.Trim() == string.Empty
+            ? Entry.ParseObject("{}")
+            : Entry.ParseObject(payloadText);
+        return new Entry(
+            reader.GetString(reader.GetOrdinal("id")),
+            reader.GetString(reader.GetOrdinal("kind")),
+            reader.IsDBNull(reader.GetOrdinal("ticket_id"))
+                ? null
+                : reader.GetString(reader.GetOrdinal("ticket_id")),
+            reader.IsDBNull(reader.GetOrdinal("actor_id"))
+                ? null
+                : reader.GetString(reader.GetOrdinal("actor_id")),
+            reader.IsDBNull(reader.GetOrdinal("created_at"))
+                ? null
+                : reader.GetString(reader.GetOrdinal("created_at")),
+            payload,
+            reader.GetString(reader.GetOrdinal("sha256")),
+            reader.GetInt32(reader.GetOrdinal("watermark")));
+    }
+
+    /// <summary>Reads a lease from a row of the leases table.</summary>
+    private static Lease ToLease(SqliteDataReader reader) => new(
+        reader.GetString(reader.GetOrdinal("queue_item_id")),
+        reader.GetString(reader.GetOrdinal("claimed_by")),
+        reader.GetInt32(reader.GetOrdinal("claim_epoch")),
+        Timestamps.Parse(reader.GetString(reader.GetOrdinal("expires_at"))));
+
+    /// <summary>
+    /// Decodes a list of strings a column stores as JSON.
+    /// </summary>
+    public static IReadOnlyList<string> DecodeList(string json)
+    {
+        if (json.Trim() == string.Empty) return Array.Empty<string>();
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return Array.Empty<string>();
+            var values = new List<string>();
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String) values.Add(item.GetString() ?? string.Empty);
+            }
+            return values;
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<string>();
+        }
+    }
+}

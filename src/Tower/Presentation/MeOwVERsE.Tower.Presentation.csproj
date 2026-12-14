@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MeOwVERsE.Tower.Presentation</AssemblyName>
+    <RootNamespace>MeOwVERsE.Tower.Presentation</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Domain/MeOwVERsE.Tower.Domain.csproj" />
+    <ProjectReference Include="../Application/MeOwVERsE.Tower.Application.csproj" />
+  </ItemGroup>
+</Project>

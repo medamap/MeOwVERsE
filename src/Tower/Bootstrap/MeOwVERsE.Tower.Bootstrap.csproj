@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MeOwVERsE.Tower.Bootstrap</AssemblyName>
+    <RootNamespace>MeOwVERsE.Tower.Bootstrap</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Domain/MeOwVERsE.Tower.Domain.csproj" />
+    <ProjectReference Include="../Application/MeOwVERsE.Tower.Application.csproj" />
+    <ProjectReference Include="../Infrastructure/MeOwVERsE.Tower.Infrastructure.csproj" />
+    <ProjectReference Include="../Presentation/MeOwVERsE.Tower.Presentation.csproj" />
+  </ItemGroup>
+</Project>

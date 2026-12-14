@@ -1,0 +1,163 @@
+using MeOwVERsE.Tower.Application.Auth;
+using MeOwVERsE.Tower.Application.Dequeue;
+using MeOwVERsE.Tower.Application.Pull;
+using MeOwVERsE.Tower.Application.Push;
+using MeOwVERsE.Tower.Application.Queue;
+using MeOwVERsE.Tower.Application.Registry;
+using MeOwVERsE.Tower.Bootstrap.Seed;
+using MeOwVERsE.Tower.Domain.Repositories;
+using MeOwVERsE.Tower.Domain.Time;
+using MeOwVERsE.Tower.Infrastructure.Persistence;
+using MeOwVERsE.Tower.Infrastructure.Time;
+using MeOwVERsE.Tower.Presentation;
+
+namespace MeOwVERsE.Tower.Bootstrap;
+
+/// <summary>
+/// The composition root of the tower.
+/// This is the only place that knows the concrete implementations. The onion layers depend on the
+/// abstractions of the inner layers; the wiring is done here, once, and it is the only place that
+/// may mention a concrete class of a layer that is not the innermost one.
+/// The bootstrap holds no rule of the tower: it builds the object graph and hands it over.
+/// </summary>
+public sealed class TowerBootstrap : IDisposable
+{
+    /// <summary>The name of the environment variable that carries the path of the database file.</summary>
+    public const string DatabasePathVariable = "TOWER_DATABASE_PATH";
+
+    /// <summary>The name of the environment variable that turns the seeding of the tower on.</summary>
+    public const string SeedVariable = "TOWER_SEED";
+
+    private TowerDatabase? _database;
+    private SqliteRepositoryRegistry? _repositories;
+    private SqliteTokenRegistry? _tokens;
+    private SqliteNodeRegistry? _nodes;
+    private IClock? _clock;
+
+    /// <summary>
+    /// Builds the object graph of the tower and returns the controller that serves it.
+    /// </summary>
+    /// <param name="databasePath">The path of the SQLite database file. When it is null the path
+    /// is read from the environment and falls back to the default under the data directory of the
+    /// repository.</param>
+    public TowerController Kernel(string? databasePath = null)
+    {
+        _database = new TowerDatabase(databasePath ?? DatabasePath());
+        _clock = new SystemClock();
+        _repositories = new SqliteRepositoryRegistry(_database);
+        _tokens = new SqliteTokenRegistry(_database);
+        _nodes = new SqliteNodeRegistry(_database);
+
+        var authentication = new AuthenticationService(_tokens, _nodes, _clock);
+        var pull = new PullService();
+        var push = new PushService();
+        var queue = new QueueService(_clock);
+        var dequeue = new DequeueService(_clock);
+
+        return new TowerController(_repositories, authentication, pull, push, queue, dequeue, _clock);
+    }
+
+    /// <summary>
+    /// The registration of the nodes, for the operations the tower performs on itself.
+    /// </summary>
+    public NodeRegistrationService Registration()
+    {
+        RequireBuilt();
+        return new NodeRegistrationService(_nodes!, _tokens!, _clock!);
+    }
+
+    /// <summary>
+    /// The registry of the actor tokens, for the seeding of the tower.
+    /// </summary>
+    public SqliteTokenRegistry TokenRegistry()
+    {
+        RequireBuilt();
+        return _tokens!;
+    }
+
+    /// <summary>
+    /// The registry of the nodes, for the seeding of the tower.
+    /// </summary>
+    public SqliteNodeRegistry NodeRegistry()
+    {
+        RequireBuilt();
+        return _nodes!;
+    }
+
+    /// <summary>
+    /// The clock of the tower, for the seeding of the tower.
+    /// </summary>
+    public IClock TowerClock()
+    {
+        RequireBuilt();
+        return _clock!;
+    }
+
+    /// <summary>
+    /// Applies the seed plan to the tower, when the environment asks for the seeding.
+    /// </summary>
+    public void SeedIfAsked()
+    {
+        if (!SeedingAsked()) return;
+        RequireBuilt();
+        ConformanceSeed.Apply(_nodes!, _tokens!, _clock!, SeedPlan.FromEnvironment());
+    }
+
+    /// <summary>Closes the database of the tower.</summary>
+    public void Dispose() => _database?.Dispose();
+
+    /// <summary>Fails when the tower has not been built yet.</summary>
+    private void RequireBuilt()
+    {
+        if (_database is null || _repositories is null || _tokens is null || _nodes is null || _clock is null)
+            throw new InvalidOperationException("The bootstrap must build the tower before it is used.");
+    }
+
+    /// <summary>
+    /// The path of the SQLite database file.
+    /// The path is configurable through the environment variable TOWER_DATABASE_PATH, so that the
+    /// production host and the test run may use different files. The default is a file under the
+    /// data directory of the repository.
+    /// </summary>
+    public static string DatabasePath()
+    {
+        var configured = Environment.GetEnvironmentVariable(DatabasePathVariable);
+        if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
+        return DefaultDatabasePath();
+    }
+
+    /// <summary>
+    /// The default path of the SQLite database file: data/tower.sqlite under the repository.
+    /// </summary>
+    public static string DefaultDatabasePath() =>
+        Path.Combine(RepositoryRoot(), "data", "tower.sqlite");
+
+    /// <summary>
+    /// The root of the repository the tower runs from.
+    /// </summary>
+    public static string RepositoryRoot()
+    {
+        // The host runs from the output directory of the build, so the root is found by walking
+        // up from the current directory until the marker of the repository is found.
+        var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "MeOwVERsE.sln"))) return directory.FullName;
+            directory = directory.Parent;
+        }
+        return Directory.GetCurrentDirectory();
+    }
+
+    /// <summary>
+    /// Whether the seeding of the tower is asked for.
+    /// The environment variable TOWER_SEED decides it. The seeding is off unless it is asked
+    /// for, so that a production host never seeds itself.
+    /// </summary>
+    public static bool SeedingAsked()
+    {
+        var configured = Environment.GetEnvironmentVariable(SeedVariable);
+        if (configured is null) return false;
+        var value = configured.Trim().ToLowerInvariant();
+        return value is "1" or "true" or "yes" or "on";
+    }
+}
