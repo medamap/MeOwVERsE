@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.1.0",
+  "conformance_version": "1.1.1",
   "fixture_id": "rules.cases",
   "title": "Rule case set",
   "spec_refs": [
@@ -12,6 +12,16 @@
     "TOWER_domain_design.md#第4章-42",
     "TOWER_domain_design.md#第5章"
   ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-visibility-probe-v1",
+        "item": "The path of the visibility probe: GET /{repository}.mewmew/api/v1/visibility.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
   "purpose": "Language independent rule cases. The harness evaluates each case against the implementation under test and reports the observed decision.",
   "evaluation_model": {
     "how_to_evaluate": "Each case names a probe endpoint, a request and a decision the implementation must reach. The harness sends the request and compares the observed outcome with the expected outcome.",

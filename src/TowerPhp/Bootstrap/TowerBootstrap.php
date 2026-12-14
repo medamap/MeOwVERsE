@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Bootstrap;
+
+use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Pull\PullService;
+use MeOwVERsE\TowerPhp\Application\Push\PushService;
+use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
+use MeOwVERsE\TowerPhp\Application\Registry\NodeRegistrationService;
+use MeOwVERsE\TowerPhp\Domain\Time\IClock;
+use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpKernel;
+use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteNodeRegistry;
+use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteRepositoryRegistry;
+use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteTokenRegistry;
+use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
+use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
+use MeOwVERsE\TowerPhp\Presentation\TowerController;
+
+/**
+ * The composition root of the tower.
+ *
+ * This is the only place that knows the concrete implementations. The onion layers depend on the
+ * abstractions of the inner layers; the wiring is done here, once, and it is the only place that
+ * may mention a concrete class of a layer that is not the innermost one.
+ *
+ * The bootstrap holds no rule of the tower: it builds the object graph and hands it over.
+ */
+final class TowerBootstrap
+{
+    /** The name of the environment variable that carries the path of the database file. */
+    public const DATABASE_PATH_VARIABLE = 'TOWER_DATABASE_PATH';
+
+    /** The name of the environment variable that turns the seeding of the tower on. */
+    public const SEED_VARIABLE = 'TOWER_SEED';
+
+    private TowerDatabase $database;
+    private SqliteRepositoryRegistry $repositories;
+    private SqliteTokenRegistry $tokens;
+    private SqliteNodeRegistry $nodes;
+    private IClock $clock;
+
+    /**
+     * @param string $baseDirectory The directory the class files of the tower live in.
+     */
+    public function __construct(private readonly string $baseDirectory)
+    {
+    }
+
+    /**
+     * Builds the object graph of the tower and returns the kernel that serves it.
+     *
+     * @param string|null $databasePath The path of the SQLite database file. When it is null the
+     *                                  path is read from the environment and falls back to the
+     *                                  default under the data directory of the repository.
+     */
+    public function kernel(?string $databasePath = null): HttpKernel
+    {
+        $this->database = new TowerDatabase($databasePath ?? self::databasePath());
+        $this->clock = new SystemClock();
+        $this->repositories = new SqliteRepositoryRegistry($this->database);
+        $this->tokens = new SqliteTokenRegistry($this->database);
+        $this->nodes = new SqliteNodeRegistry($this->database);
+
+        $authentication = new AuthenticationService($this->tokens, $this->nodes, $this->clock);
+        $pull = new PullService();
+        $push = new PushService();
+        $queue = new QueueService($this->clock);
+        $dequeue = new DequeueService($this->clock);
+
+        $controller = new TowerController(
+            $this->repositories,
+            $authentication,
+            $pull,
+            $push,
+            $queue,
+            $dequeue,
+            $this->clock,
+        );
+
+        return new HttpKernel($controller);
+    }
+
+    /**
+     * The registration of the nodes, for the operations the tower performs on itself.
+     */
+    public function registration(): NodeRegistrationService
+    {
+        if (!isset($this->nodes, $this->tokens, $this->clock)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the registration is used.');
+        }
+        return new NodeRegistrationService($this->nodes, $this->tokens, $this->clock);
+    }
+
+    /**
+     * The registry of the actor tokens, for the seeding of the tower.
+     */
+    public function tokenRegistry(): SqliteTokenRegistry
+    {
+        if (!isset($this->tokens)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the registry is used.');
+        }
+        return $this->tokens;
+    }
+
+    /**
+     * The registry of the nodes, for the seeding of the tower.
+     */
+    public function nodeRegistry(): SqliteNodeRegistry
+    {
+        if (!isset($this->nodes)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the registry is used.');
+        }
+        return $this->nodes;
+    }
+
+    /**
+     * The clock of the tower, for the seeding of the tower.
+     */
+    public function towerClock(): IClock
+    {
+        if (!isset($this->clock)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the clock is used.');
+        }
+        return $this->clock;
+    }
+
+    /**
+     * The path of the SQLite database file.
+     *
+     * The path is configurable through the environment variable TOWER_DATABASE_PATH, so that the
+     * production host and the test run may use different files. The configuration file next to the
+     * entry point is the fallback for a shared host under Apache, where the environment cannot
+     * always be set. The default is a file under the data directory of the repository.
+     */
+    public static function databasePath(): string
+    {
+        $configured = getenv(self::DATABASE_PATH_VARIABLE);
+        if (is_string($configured) && trim($configured) !== '') {
+            return trim($configured);
+        }
+        return self::configuredDatabasePath() ?? self::defaultDatabasePath();
+    }
+
+    /**
+     * The path of the database file the configuration file next to the entry point names, or null
+     * when the file is missing or has nothing to say.
+     */
+    public static function configuredDatabasePath(): ?string
+    {
+        $configFile = self::repositoryRoot() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+            . 'TowerPhp' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'config.php';
+        if (!is_file($configFile)) {
+            return null;
+        }
+        $configuration = require $configFile;
+        if (!is_array($configuration)) {
+            return null;
+        }
+        $path = $configuration['database_path'] ?? null;
+        return is_string($path) && trim($path) !== '' ? trim($path) : null;
+    }
+
+    /**
+     * The default path of the SQLite database file: data/tower.sqlite under the repository.
+     */
+    public static function defaultDatabasePath(): string
+    {
+        return self::repositoryRoot() . DIRECTORY_SEPARATOR . 'data'
+            . DIRECTORY_SEPARATOR . 'tower.sqlite';
+    }
+
+    /**
+     * The root of the repository the tower runs from.
+     */
+    public static function repositoryRoot(): string
+    {
+        // src/TowerPhp/Bootstrap/TowerBootstrap.php -> src/TowerPhp -> src -> the repository.
+        return dirname(__DIR__, 3);
+    }
+
+    /**
+     * Whether the seeding of the tower is asked for.
+     *
+     * The environment variable TOWER_SEED decides it. The configuration file next to the entry
+     * point is the fallback for a shared host under Apache.
+     */
+    public static function seedingAsked(): bool
+    {
+        $configured = getenv(self::SEED_VARIABLE);
+        if (is_string($configured) && $configured !== '') {
+            return in_array(strtolower(trim($configured)), ['1', 'true', 'yes', 'on'], true);
+        }
+        $configFile = self::repositoryRoot() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+            . 'TowerPhp' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'config.php';
+        if (!is_file($configFile)) {
+            return false;
+        }
+        $configuration = require $configFile;
+        if (!is_array($configuration)) {
+            return false;
+        }
+        return ($configuration['seed'] ?? false) === true;
+    }
+}

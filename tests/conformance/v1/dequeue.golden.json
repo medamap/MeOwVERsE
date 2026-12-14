@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.1.0",
+  "conformance_version": "1.1.1",
   "fixture_id": "dequeue.golden",
   "title": "Dequeue request and response goldens",
   "spec_refs": [
@@ -8,6 +8,31 @@
     "TOWER_spec.md#第4章-43",
     "TOWER_domain_design.md#第4章-43"
   ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-lease-expiry-hook-v1",
+        "item": "The test hook that expires the leases: POST .../api/v1/test/expire-leases.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-claim-payload-v1",
+        "item": "The payload of a claim entry: {claim_epoch, queue_item_id}.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-error-envelope-v1",
+        "item": "The error envelope of a refused request: {code, detail, status}.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-version-header-v1",
+        "item": "The name of the response header that carries the protocol version code.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
   "endpoint": {
     "method": "POST",
     "path": "/{repository}.mewmew/api/v1/dequeue",

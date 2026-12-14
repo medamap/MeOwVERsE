@@ -2,7 +2,7 @@
 
 - 対象: TOWER-M1（オンライン MeOwVERsE）の適合フィクスチャとテストハーネス（チケット TOWER-0）。
 - 正本: [基本仕様 v1.0](TOWER_spec.md) と [ドメイン設計 companion](TOWER_domain_design.md)。この文書はその適合試験（conformance suite）の置き場・版管理・運用手順を定める。仕様そのものは変えない。
-- 現状: フィクスチャセット版 **1.1.0**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
+- 現状: フィクスチャセット版 **1.1.1**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
 
 ---
 
@@ -79,7 +79,7 @@ watermark はリポジトリごとの連番であり、その絶対値は **そ�
 
 ### 3.1 正規形（canonical form）
 
-基本仕様第13章 項目1 は「payload の正規形の定義」が未決であった。TOWER-0 はこれを次の形で固定した。**この決定は暫定であり、C# 実装完成后に突合して差分を仕様へ還元する**（第7章）。
+基本仕様第13章 項目1 は「payload の正規形の定義」が未決であった。TOWER-0 はこれを次の形で固定した。**この決定は 1.1.1 で確定した**（第7章）。C# 実装と突合して差分を仕様へ還元する運用は、確定した後も続ける。
 
 正規形 ID: `tower-canonical-json-v1`
 
@@ -234,21 +234,30 @@ manifest が固定するものは「ファイルの内容」であって「意�
 
 ---
 
-## 7. 現時点で確定していないこと
+## 7. 確定した事項
 
-フィクスチャは、仕様が未決の箇所に **仮の決め方** を置いている。それらは以下である。C# 実装との突合で得た差分をここへ反映する。
+フィクスチャは、仕様が未決の箇所に **決め方** を置いてきた。TOWER-1（PHP 実装）がそのすべてを実装し，適合スイートを PHP 実装に通した，因而，次の 7 項目は **確定** した（暫定ではない）。C# 実装は第6章の順序に従い同じフィクスチャを使うので，確定は両実装に共通する物差しとして効く。
 
-| 項目 | 仮の決め方 | 根拠 |
-|---|---|---|
-| payload の正規形 | `tower-canonical-json-v1`（3.1） | 基本仕様第13章 項目1 が未決。规范建议 (a)「JSON の正規化形式を定めて採用する」に相当する。 |
-| 応答のエラー形式 | `{"code": ..., "detail": ..., "status": "error"}`。code は snake_case | 基本仕様第13章 項目3 が未決。MeOwVERsE の既存のエラー DTO（`{code, kind, message, details}`）に寄せた。 |
-| 応答ヘッダの版名 | `x-tower-protocol-version` | 基本仕様第3章 1 は「パスと応答ヘッダの両方に版コードを入れる」とだけ決めている。名称は未決。 |
-| Queue のエンドポイント | `POST /{name}.mewmew/api/v1/queue`（.Push の別経路ではなく、同義の入口） | 基本仕様第3章 3.4 は「実体は queue-item エントリの Push であり、別経路は作らない」と決定している。別経路を作らない以上、入口は Push と同じ結果を返す。 |
-| 可視性評価のプローブ | `GET /{name}.mewmew/api/v1/visibility`。評価対象ticket・label・milestone・domain と、比較対象のルール集合を渡す | 基本仕様第9章 9.3 は評価順と private 優先を決めるが、API の形は決めていない。 |
-| リース期限切れの起こし方 | タワーのテストフック（`POST .../api/v1/test/expire-leases`） | 基本仕様第3章 3.5 は「タワーの時計を正とする」と決めるが、時計を進める手段は決めていない。実運用に害のないテスト用入口を前提にした。 |
-| claim の形式 | `payload: {claim_epoch, queue_item_id}`。`claim-evidence` は別 kind | 基本仕様第2章 2.2 は kind の一覧だけを決める。payload の内部形状は決していない。 |
+| ID | 項目 | 確定した決め方 | 根拠 | 対応する仕様の節 |
+|---|---|---|---|---|
+| `tower-canonical-json-v1` | payload の正規形 | 3.1 の規則。オブジェクトのメンバは名前 ascend、空白なし、文字列は最小エスケープ、数値は整数のみ | 基本仕様第13章 項目1 の規範建议 (a)「JSON の正規化形式を定めて採用する」に相当 | 基本仕様第2章 2.3（payload の正規形が同一性の根拠）／ 第13章 項目1 |
+| `tower-error-envelope-v1` | 応答のエラー形式 | `{"code": ..., "detail": ..., "status": "error"}`。code は snake_case | 基本仕様第13章 項目3。MeOwVERsE の既存のエラー DTO（`{code, kind, message, details}`）に寄せた | 基本仕様第3章 3.7（エラー形式）／ 第13章 項目3 |
+| `tower-version-header-v1` | 応答ヘッダの版名 | `x-tower-protocol-version` | 基本仕様第3章 1 は「パスと応答ヘッダの両方に版コードを入れる」とだけ決めている。名称をこの名前に決めた | 基本仕様第3章 1 |
+| `tower-queue-endpoint-v1` | Queue のエンドポイント | `POST /{name}.mewmew/api/v1/queue`（.Push の別経路ではなく、同義の入口） | 基本仕様第3章 3.4 は「実体は queue-item エントリの Push であり、別経路は作らない」と決定している。別経路を作らない以上、入口は Push と同じ結果を返す | 基本仕様第3章 3.4 |
+| `tower-visibility-probe-v1` | 可視性評価のプローブ | `GET /{name}.mewmew/api/v1/visibility`。評価対象 ticket・label・milestone・domain と，比較対象のルール集合を渡す | 基本仕様第9章 9.3 は評価順と private 優先を決めるが，API の形をこの形にはじめた | 基本仕様第9章 9.3 |
+| `tower-lease-expiry-hook-v1` | リース期限切れの起こし方 | タワーのテストフック（`POST .../api/v1/test/expire-leases`） | 基本仕様第3章 3.5 は「タワーの時計を正とする」と決めるが，時計を進める手段をこのフックに定めた。実運用に害のないテスト用入口である | 基本仕様第3章 3.5／ 4.3 |
+| `tower-claim-payload-v1` | claim の形式 | `payload: {claim_epoch, queue_item_id}`。`claim-evidence` は別 kind | 基本仕様第2章 2.2 は kind の一覧だけを決める。payload の内部形状をこの形にはじめた | 基本仕様第2章 2.2／ 第3章 3.5 |
 
-いずれも **TOWER-1 の実装時に確定する**。確定のときは、この表を書き換え、仕様側に対応する節（該当なしなら「確定なし」を明記する）を起票する。
+各 ID は，それを体現するフィクスチャファイルの `decided_items.items[].id` に同じ名前で記す。フィクスチャ側と本文の ID は必ず一致させる。
+
+### 7.1 確定の根拠と，残る不確定
+
+- 確定の根拠は **適合スイート** である。7 項目は PHP 実装（TOWER-1）がすべて実装し，同じフィクスチャで適合スイートを通った。したがってこれらは「片方の実装でしか通らない決め方」ではない。C# 実装が同じフィクスチャで通れば，確定は両実装に共通する物差しになる。
+- 7 項目は **応答の形**（正規形・エラー形式・ヘッダ名・入口のパス・payload の内部形状）に限られる。**規則そのもの**（スコープの包含関係，正本規則，名前衝突禁止，評価順，リースDuration）は基本仕様とドメイン設計が正本であり，本章はそれらを置き換えない。
+- 残る不確定は次のとおりである。いずれも基本仕様／ドメイン設計側の未決事項であり，フィクスチャは「仮の決め方」を置いていない。
+  - lease-extend 操作のパスと引数（基本仕様第13章 項目4）。
+  - ロールごとの遷移可否など権限表の細部（基本仕様第13章 項目6）。
+  - ファイル名など،値の粒度に関する未決項目。
 
 ---
 
@@ -256,6 +265,7 @@ manifest が固定するものは「ファイルの内容」であって「意�
 
 | 版 | 日付 | 変更 | 理由 |
 |---|---|---|---|
+| 1.1.1 | 2026-12-15 | 第7章の7項目を**暫定から確定へ**書き換えた。各フィクスチャファイルに `decided_items` を足し、該当する ID を記した。ケースとアサーションは変更していない。 | TOWER-1（PHP 実装）が7項目すべてを実装し、同じフィクスチャで適合スイートを通した，因而、これらは両実装に共通する物差しになったため。5.2 の表に従い PATCH を上げた。 |
 | 1.1.0 | 2026-12-14 | フィクスチャセットを 1.1.0 へ。golden を「絶対的な応答記録」から「アサーション」へ変更し、リポジトリ単位の `setup` とシーケンスを導入。`manifest.json` を追加。 | 絶対 watermark と絶対的な台帳は実装ごとの履歴に依存し、二重実装の物差しにならないことが分かったため。 |
 | 1.0.0 | 2026-12-14 | 初版。`entries.canonical.json` / `push` / `pull` / `queue` / `dequeue` / `rules.cases` とハーネスの骨格。 | TOWER-0 の初版フィクスチャ（仕様からの手書き）。 |
 
@@ -267,7 +277,8 @@ manifest が固定するものは「ファイルの内容」であって「意�
 - [ドメイン設計 companion](TOWER_domain_design.md)
 - フィクスチャ置き場: `tests/conformance/v1/`
 - ハーネス: `tests/conformance/ConformanceHarness/`
-- 指示書: `docs/instructions/TOWER-0_instruction.md`
-- 作業報告: `docs/instructions/TOWER-0_worker-report.md`
+- PHP 実装: `src/TowerPhp/`（第7章の確定を実装したもの）
+- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`
+- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`
 
 以上。
