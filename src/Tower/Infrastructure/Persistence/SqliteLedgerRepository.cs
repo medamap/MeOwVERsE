@@ -19,6 +19,7 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
 {
     private readonly TowerDatabase _database;
     private readonly string _repository;
+    private readonly IClock _clock;
     private RepositoryDescriptor? _descriptor;
 
     /// <summary>
@@ -26,10 +27,12 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
     /// </summary>
     /// <param name="database">The database of the tower.</param>
     /// <param name="repository">The name of the repository, without the .mewmew suffix.</param>
-    public SqliteLedgerRepository(TowerDatabase database, string repository)
+    /// <param name="clock">The clock of the tower. It is authoritative for the expiry of a lease.</param>
+    public SqliteLedgerRepository(TowerDatabase database, string repository, IClock clock)
     {
         _database = database;
         _repository = repository;
+        _clock = clock;
     }
 
     /// <summary>The name of the repository, without the .mewmew suffix.</summary>
@@ -378,6 +381,65 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         return reader.Read() ? ToLease(reader) : null;
     }
 
+    /// <summary>
+    /// The leases the actor holds at the given instant.
+    /// An actor may hold more than one lease: it may work on several work items at the same time.
+    /// The dequeue answers with the lease of the work item that matches the destination of the
+    /// request, so the whole set is needed.
+    /// </summary>
+    public IReadOnlyList<Lease> ActiveLeasesOf(string actorId, DateTimeOffset now)
+    {
+        using var command = Command("""
+            SELECT * FROM leases
+              WHERE repository = @repository AND claimed_by = @actor AND state = 'active'
+                AND expires_at > @now
+              ORDER BY queue_item_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@actor", actorId);
+        command.Parameters.AddWithValue("@now", Timestamps.Format(now));
+        var leases = new List<Lease>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) leases.Add(ToLease(reader));
+        return leases;
+    }
+
+    /// <summary>
+    /// The lease of the queue item, or null when the item has no lease at all.
+    /// Unlike FindActiveLease this does not judge the expiry: the caller needs the lease of the
+    /// item itself, not the lease the actor happens to hold.
+    /// </summary>
+    public Lease? LeaseOf(string queueItemId)
+    {
+        using var command = Command("""
+            SELECT * FROM leases WHERE repository = @repository AND queue_item_id = @item
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", queueItemId);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ToLease(reader) : null;
+    }
+
+    /// <summary>
+    /// The lease of the queue item when it is still valid at the given instant.
+    /// The method answers whether the item is claimed at that instant. The two answers are asked
+    /// apart because the lease-extend operation must refuse an expired lease, while the dequeue
+    /// must let the item return to the queue.
+    /// </summary>
+    public Lease? ActiveLeaseOf(string queueItemId, DateTimeOffset now)
+    {
+        using var command = Command("""
+            SELECT * FROM leases
+              WHERE repository = @repository AND queue_item_id = @item
+                AND state = 'active' AND expires_at > @now
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", queueItemId);
+        command.Parameters.AddWithValue("@now", Timestamps.Format(now));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ToLease(reader) : null;
+    }
+
     /// <summary>Whether the queue item holds a lease that is still valid at the given instant.</summary>
     public bool HasActiveLease(string queueItemId, DateTimeOffset now)
     {
@@ -427,6 +489,28 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         command.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Moves the deadline of a lease forward.
+    /// The holder and the claim epoch stay what they are: an extension is not a new claim
+    /// (spec 3.5). The update only touches the row of the lease that is still active and whose
+    /// holder and epoch are the ones the caller read, so that a lease that expired in the
+    /// meantime is not revived by a stale extension.
+    /// </summary>
+    public void ExtendLease(Lease lease)
+    {
+        using var command = Command("""
+            UPDATE leases SET expires_at = @expires
+              WHERE repository = @repository AND queue_item_id = @item
+                AND state = 'active' AND claimed_by = @actor AND claim_epoch = @epoch
+            """);
+        command.Parameters.AddWithValue("@expires", Timestamps.Format(lease.ExpiresAt));
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@item", lease.QueueItemId);
+        command.Parameters.AddWithValue("@actor", lease.ClaimedBy);
+        command.Parameters.AddWithValue("@epoch", lease.ClaimEpoch);
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>Records the claim entry that belongs to the lease of a queue item.</summary>
     public void AttachClaim(string queueItemId, string claimEntryId)
     {
@@ -443,19 +527,20 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
     /// <summary>
     /// Expires the leases of the repository. It is the test hook of the lease expiry case.
     /// The tower clock is authoritative for the expiry of a lease (spec 4.3). The hook stands in
-    /// for the passage of the time: it expires the leases that would have expired by the time the
-    /// clock has moved forward by the duration of a lease. The clock of the host cannot be moved,
-    /// so the hook moves the deadline instead.
+    /// for the passage of the time: it expires every lease the repository holds, as if the clock
+    /// had moved forward far enough for all of them to have expired. The clock of the host cannot
+    /// be moved, so the hook moves the deadlines instead.
+    /// The hook expires every lease and not only the ones that would have expired after one lease
+    /// duration: a lease that has been extended reaches further into the future, and the hook has
+    /// to be able to expire that one as well.
     /// </summary>
     public int ExpireLeases(DateTimeOffset now)
     {
-        var deadline = now.AddSeconds(Lease.DurationSeconds);
         using var command = Command("""
             UPDATE leases SET state = 'expired'
-              WHERE repository = @repository AND state = 'active' AND expires_at <= @now
+              WHERE repository = @repository AND state = 'active'
             """);
         command.Parameters.AddWithValue("@repository", _repository);
-        command.Parameters.AddWithValue("@now", Timestamps.Format(deadline));
         return command.ExecuteNonQuery();
     }
 
@@ -475,6 +560,81 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         select.Parameters.AddWithValue("@name", _repository);
         return Convert.ToInt32(select.ExecuteScalar(), CultureInfo.InvariantCulture);
     });
+
+    /// <summary>
+    /// Selects the oldest unclaimed queue item and attaches a lease to it, atomically.
+    /// The whole work happens inside one transaction. The candidate is read, the claim epoch is
+    /// assigned, the claim entry is appended and the lease is granted, and either all of it
+    /// happens or none of it does. There is therefore no window in which two towers could read
+    /// the same candidate and both claim it (spec 3.5: the selection is atomic).
+    /// The candidate is read from the ledger with the leases joined in, so that the read and the
+    /// write see one state of the ledger. The write of the lease is guarded by the same
+    /// transaction, so a second writer that waits for the lock finds the item already leased and
+    /// moves on to the next candidate.
+    /// </summary>
+    /// <param name="claimFactory">Builds the claim entry from the candidate and the claim epoch.</param>
+    /// <param name="isCandidate">Decides whether a queue item is a candidate.</param>
+    /// <returns>The candidate, the lease and the claim, or null when there is no candidate.</returns>
+    public ClaimResult? ClaimOldestCandidate(Func<Entry, int, Entry> claimFactory,
+        Func<Entry, bool> isCandidate) =>
+        // The transaction is immediate: it takes the write lock before the candidate is read, so
+        // a second writer waits for this one to finish and then reads the state this one left
+        // behind. A deferred transaction would take the lock at the first write, and two writers
+        // would read the same candidate in between.
+        _database.ImmediateTransaction(() =>
+        {
+            // The tower clock is authoritative for the expiry of a lease (spec 4.3). The instant
+            // is read once, so that the candidate selection and the deadline of the lease that
+            // is granted are judged by the same instant.
+            var now = _clock.Now();
+
+            // The candidate is looked up with the lease joined in. Only the items that no valid
+            // lease covers are candidates: an expired lease returns the item to the queue
+            // (spec 3.5), and the tower clock decides the expiry (spec 4.3).
+            var candidates = new List<Entry>();
+            using (var command = Command("""
+                SELECT e.* FROM entries e
+                  WHERE e.repository = @repository AND e.kind = @kind
+                    AND NOT EXISTS (
+                        SELECT 1 FROM leases l
+                          WHERE l.repository = e.repository AND l.queue_item_id = e.id
+                            AND l.state = 'active' AND l.expires_at > @now)
+                  ORDER BY e.watermark
+                """))
+            {
+                command.Parameters.AddWithValue("@repository", _repository);
+                command.Parameters.AddWithValue("@kind", EntryKind.QueueItem);
+                command.Parameters.AddWithValue("@now", Timestamps.Format(now));
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) candidates.Add(ToEntry(reader));
+            }
+
+            foreach (var candidate in candidates)
+            {
+                if (!isCandidate(candidate)) continue;
+
+                // The epoch is assigned inside the transaction, so two claims never share it.
+                var epoch = NextClaimEpoch();
+                var claim = claimFactory(candidate, epoch);
+                var accepted = Append(claim);
+
+                var lease = new Lease(candidate.Id, claim.ActorId ?? string.Empty, epoch,
+                    now.AddSeconds(Lease.DurationSeconds));
+                GrantLease(lease);
+                AttachClaim(candidate.Id, accepted.Id);
+
+                if (candidate.TicketId is not null)
+                {
+                    // The claim epoch of the ticket moves with the claim, so that a report that
+                    // carries an older epoch is fenced out (spec 3.5).
+                    RecordClaimEpochOfTicket(candidate.TicketId, epoch);
+                }
+
+                return new ClaimResult(candidate, lease, accepted);
+            }
+
+            return null;
+        });
 
     /// <summary>
     /// Records the names the tree uses, so that a collision is found at the registration.

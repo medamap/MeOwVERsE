@@ -42,76 +42,105 @@ public sealed class DequeueService
             ? Scope.FullScope()
             : new Scope(Scope.Full, caller.ScopeDomainIds);
 
-        var lease = repository.FindActiveLease(caller.ActorId, now);
-        if (lease is not null)
+        // The lease the actor holds is only a candidate for the answer when it is a lease the
+        // request asks for. A dequeue that asks for a different destination must not hand back
+        // the item of another destination: the destination is part of the request, so the answer
+        // has to answer the request. The same holds for the scope: a lease of an item that lies
+        // outside the scope of the requester is not an answer either.
+        //
+        // The actor may hold several leases, one per work item it works on. The answer is the
+        // lease of the work item that carries the requested destination.
+        foreach (var held in repository.ActiveLeasesOf(caller.ActorId, now))
         {
+            var item = repository.FindById(held.QueueItemId);
+            if (item is null) continue;
+            if (!MatchesDestination(item, targetRole, targetActorPool)) continue;
+            if (!IsInScope(repository, tree, scope, item)) continue;
             // A repeated dequeue by the actor that holds the lease returns the same item and the
             // same lease. The lease is not extended and the claim epoch does not advance.
-            var item = repository.FindById(lease.QueueItemId);
-            if (item is not null)
-            {
-                var claim = repository.ClaimOf(lease.QueueItemId);
-                return new DequeueResult(item, lease, claim, repository.HeadWatermark());
-            }
+            var claim = repository.ClaimOf(held.QueueItemId);
+            return new DequeueResult(item, held, claim, repository.HeadWatermark());
         }
 
-        var candidate = SelectCandidate(repository, tree, scope, targetRole, targetActorPool);
-        if (candidate is null)
+        // The selection and the claim happen in one transaction of the repository, so that there
+        // is no window in which two towers read the same candidate and both claim it.
+        var claimed = repository.ClaimOldestCandidate(
+            (candidate, epoch) =>
+            {
+                var payload = Entry.ParseObject(JsonSerializer.Serialize(new
+                {
+                    claim_epoch = epoch,
+                    queue_item_id = candidate.Id
+                }));
+                return new Entry(Timestamps.NewUuid(), EntryKind.Claim, candidate.TicketId,
+                    caller.ActorId, Timestamps.Format(now), payload, CanonicalJson.Sha256(payload));
+            },
+            candidate => IsCandidate(repository, tree, scope, candidate, targetRole, targetActorPool));
+
+        if (claimed is null)
         {
             // An empty queue is not an error.
             return new DequeueResult(null, null, null, repository.HeadWatermark());
         }
 
-        var epoch = repository.NextClaimEpoch();
-        var payload = Entry.ParseObject(JsonSerializer.Serialize(new
-        {
-            claim_epoch = epoch,
-            queue_item_id = candidate.Id
-        }));
-        var claimEntry = new Entry(Timestamps.NewUuid(), EntryKind.Claim, candidate.TicketId,
-            caller.ActorId, Timestamps.Format(now), payload, CanonicalJson.Sha256(payload));
-        var accepted = repository.Append(claimEntry);
-
-        // The claim epoch of the ticket moves with the claim, so that a report that carries an
-        // older epoch is fenced out (spec 3.5).
-        if (candidate.TicketId is not null)
-        {
-            repository.RecordClaimEpochOfTicket(candidate.TicketId, epoch);
-        }
-
-        var granted = new Lease(candidate.Id, caller.ActorId, epoch,
-            now.AddSeconds(Lease.DurationSeconds));
-        repository.GrantLease(granted);
-        repository.AttachClaim(candidate.Id, accepted.Id);
-
-        return new DequeueResult(candidate, granted, accepted, repository.HeadWatermark());
+        return new DequeueResult(claimed.Candidate, claimed.Lease, claimed.Claim,
+            repository.HeadWatermark());
     }
 
     /// <summary>
-    /// Selects the oldest unclaimed queue item that matches the request.
+    /// Whether the queue item is a candidate for the request.
+    /// A candidate is an unclaimed queue item whose domain is inside the scope of the requester,
+    /// whose domain is not frozen, and whose destination matches the requested one.
     /// </summary>
-    private Entry? SelectCandidate(ILedgerRepository repository, DomainTree tree, Scope scope,
-        string? targetRole, string? targetActorPool)
+    /// <param name="repository">The ledger of the repository.</param>
+    /// <param name="tree">The domain tree.</param>
+    /// <param name="scope">The scope of the requester.</param>
+    /// <param name="item">The queue item.</param>
+    /// <param name="targetRole">The requested destination role.</param>
+    /// <param name="targetActorPool">The requested destination actor pool.</param>
+    private static bool IsCandidate(ILedgerRepository repository, DomainTree tree, Scope scope,
+        Entry item, string? targetRole, string? targetActorPool)
     {
-        foreach (var item in repository.QueueItems())
-        {
-            if (repository.HasActiveLease(item.Id, _clock.Now())) continue;
-            var domainId = repository.DomainOfEntry(item);
-            if (domainId is not null)
-            {
-                if (!scope.Covers(tree, domainId)) continue;
-                var node = tree.Find(domainId);
-                if (node is not null && node.IsFrozen())
-                {
-                    // A queue item of a frozen domain is not a candidate (domain design 4.3).
-                    continue;
-                }
-            }
-            if (targetRole is not null && PayloadText(item, "target_role") != targetRole) continue;
-            if (targetActorPool is not null && PayloadText(item, "target_actor_pool") != targetActorPool) continue;
-            return item;
-        }
-        return null;
+        // The domain membership filters the candidates: an item whose domain is outside the
+        // scope of the requester is never a candidate (domain design 4.3).
+        if (!IsInScope(repository, tree, scope, item)) return false;
+
+        // The destination filters the candidates as well: an item that is addressed to another
+        // role or to another actor pool is not a candidate of this request (spec 3.4 and 3.5).
+        return MatchesDestination(item, targetRole, targetActorPool);
+    }
+
+    /// <summary>
+    /// Whether the domain of the queue item is inside the scope of the requester and the domain
+    /// is not frozen.
+    /// A queue item of a frozen domain is not a candidate (domain design 4.3).
+    /// </summary>
+    /// <param name="repository">The ledger of the repository.</param>
+    /// <param name="tree">The domain tree.</param>
+    /// <param name="scope">The scope of the requester.</param>
+    /// <param name="item">The queue item.</param>
+    private static bool IsInScope(ILedgerRepository repository, DomainTree tree, Scope scope, Entry item)
+    {
+        var domainId = repository.DomainOfEntry(item);
+        if (domainId is null) return true;
+        if (!scope.Covers(tree, domainId)) return false;
+        var node = tree.Find(domainId);
+        return node is null || !node.IsFrozen();
+    }
+
+    /// <summary>
+    /// Whether the queue item carries the requested destination.
+    /// The destination of a queue item is its address: a role or an actor pool (spec 3.4). The
+    /// request may name one of them, and the item must carry the same one.
+    /// </summary>
+    /// <param name="item">The queue item.</param>
+    /// <param name="targetRole">The requested destination role.</param>
+    /// <param name="targetActorPool">The requested destination actor pool.</param>
+    private static bool MatchesDestination(Entry item, string? targetRole, string? targetActorPool)
+    {
+        if (targetRole is not null) return PayloadText(item, "target_role") == targetRole;
+        if (targetActorPool is not null) return PayloadText(item, "target_actor_pool") == targetActorPool;
+        return true;
     }
 
     /// <summary>Reads a text member of the payload of an entry.</summary>

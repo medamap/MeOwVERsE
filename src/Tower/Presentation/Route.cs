@@ -21,7 +21,7 @@ public sealed partial class Route
     /// <param name="repository">The name of the repository without the .mewmew suffix.</param>
     /// <param name="version">The version code of the protocol.</param>
     /// <param name="operation">The operation of the request: pull, push, queue, dequeue,
-    /// visibility or expire-leases.</param>
+    /// lease-extend, visibility or expire-leases.</param>
     public Route(string repository, string version, string operation)
     {
         Repository = repository;
