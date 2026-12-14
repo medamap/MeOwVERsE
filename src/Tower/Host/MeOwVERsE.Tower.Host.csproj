@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>MeOwVERsE.Tower.Host</AssemblyName>
+    <RootNamespace>MeOwVERsE.Tower.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Bootstrap/MeOwVERsE.Tower.Bootstrap.csproj" />
+  </ItemGroup>
+</Project>
