@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.1.0",
+  "conformance_version": "1.1.1",
   "fixture_id": "pull.golden",
   "title": "Pull request and response goldens",
   "spec_refs": [
@@ -7,6 +7,21 @@
     "TOWER_domain_design.md#第4章-41",
     "TOWER_domain_design.md#第2章-23"
   ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-error-envelope-v1",
+        "item": "The error envelope of a refused request: {code, detail, status}.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-version-header-v1",
+        "item": "The name of the response header that carries the protocol version code.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
   "endpoint": {
     "method": "GET",
     "path": "/{repository}.mewmew/api/v1/pull?since={watermark}",

@@ -432,3 +432,6 @@ FodyWeavers.xsd
 # generated context artifacts (kk context generations)
 .context-generations/
 /ContextFiles
+
+# the SQLite database of the PHP tower (the path is configurable, the default is data/tower.sqlite)
+data/

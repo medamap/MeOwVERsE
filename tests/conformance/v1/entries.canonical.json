@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.1.0",
+  "conformance_version": "1.1.1",
   "fixture_id": "entries.canonical",
   "title": "Entry canonical form samples",
   "spec_refs": [
@@ -8,6 +8,16 @@
     "TOWER_domain_design.md#第2章",
     "TOWER_domain_design.md#第3章-33"
   ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-canonical-json-v1",
+        "item": "The canonical form of the payload of an entry.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
   "canonical_form": {
     "id": "tower-canonical-json-v1",
     "description": "Canonical form of an entry payload, used as the sha256 preimage.",

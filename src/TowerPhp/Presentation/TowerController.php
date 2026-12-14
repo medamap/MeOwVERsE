@@ -1,0 +1,345 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Presentation;
+
+use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationException;
+use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Pull\PullService;
+use MeOwVERsE\TowerPhp\Application\Push\PushService;
+use MeOwVERsE\TowerPhp\Application\Queue\InvalidQueueRequestException;
+use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
+use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
+use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
+use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
+use MeOwVERsE\TowerPhp\Domain\Time\IClock;
+use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityEvaluator;
+use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
+use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
+use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpResponse;
+
+/**
+ * The HTTP API of the tower (spec 3).
+ *
+ * The controller is the entry point of the presentation layer. It reads the request, calls the
+ * application layer and writes the answer. It holds no rule of its own: every decision belongs
+ * to the application layer or to the domain.
+ */
+final class TowerController
+{
+    /** The protocol version the tower speaks. */
+    public const PROTOCOL_VERSION = 'v1';
+
+    public function __construct(
+        private readonly IRepositoryRegistry $repositories,
+        private readonly AuthenticationService $authentication,
+        private readonly PullService $pull,
+        private readonly PushService $push,
+        private readonly QueueService $queue,
+        private readonly DequeueService $dequeue,
+        private readonly IClock $clock,
+    ) {
+    }
+
+    /**
+     * Answers a request.
+     */
+    public function handle(HttpRequest $request): HttpResponse
+    {
+        $route = Route::parse($request->path);
+        if ($route === null) {
+            return $this->withVersion(
+                HttpResponse::error(404, 'not_found', 'The path does not address the tower API.')
+            );
+        }
+
+        if ($route->version !== self::PROTOCOL_VERSION) {
+            return $this->withVersion(
+                HttpResponse::error(
+                    400,
+                    'invalid_request',
+                    'The protocol version ' . $route->version . ' is not supported.'
+                )
+            );
+        }
+
+        return $this->withVersion($this->dispatch($route, $request));
+    }
+
+    /**
+     * Calls the operation the route names.
+     */
+    private function dispatch(Route $route, HttpRequest $request): HttpResponse
+    {
+        try {
+            $caller = $this->authentication->authenticate($request->bearer());
+        } catch (AuthenticationException $failure) {
+            return HttpResponse::error(401, 'unauthorized', $failure->getMessage());
+        }
+
+        return match ($route->operation) {
+            'pull' => $this->handlePull($route, $request, $caller),
+            'push' => $this->handlePush($route, $request, $caller),
+            'queue' => $this->handleQueue($route, $request, $caller),
+            'dequeue' => $this->handleDequeue($route, $request, $caller),
+            'visibility' => $this->handleVisibility($route, $request, $caller),
+            'test/expire-leases' => $this->handleExpireLeases($route, $caller),
+            default => HttpResponse::error(404, 'not_found', 'The operation is not known.'),
+        };
+    }
+
+    /**
+     * The pull of the entries the caller may see (spec 3.2).
+     */
+    private function handlePull(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The pull is a GET request.');
+        }
+        $since = $request->query['since'] ?? '0';
+        if (!preg_match('/^-?[0-9]+$/', $since)) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The since watermark must be a non negative integer.'
+            );
+        }
+        $sinceValue = (int) $since;
+        if ($sinceValue < 0) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The since watermark must be a non negative integer.'
+            );
+        }
+
+        $repository = $this->repositories->open($route->repository);
+        $result = $this->pull->pull($repository, $caller, $sinceValue);
+
+        return HttpResponse::ok([
+            'entries' => array_map(
+                static fn (Entry $entry): array => $entry->toWire(),
+                $result->entries
+            ),
+            'head_watermark' => $result->headWatermark,
+        ]);
+    }
+
+    /**
+     * The push of the entries of the request (spec 3.3).
+     */
+    private function handlePush(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The push is a POST request.');
+        }
+        $body = $request->jsonBody();
+        if ($body === null || !isset($body['entries']) || !is_array($body['entries'])) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The push carries a list of entries.'
+            );
+        }
+
+        $entries = [];
+        foreach ($body['entries'] as $wire) {
+            if (!is_array($wire)) {
+                return HttpResponse::error(
+                    400,
+                    'invalid_request',
+                    'Every entry of a push must be a JSON object.'
+                );
+            }
+            $entries[] = Entry::fromWire($wire);
+        }
+
+        $repository = $this->repositories->open($route->repository);
+        $results = $this->push->push($repository, $caller, $entries);
+
+        return HttpResponse::ok([
+            'results' => array_map(
+                static fn ($result): array => $result->toWire(),
+                $results
+            ),
+            'head_watermark' => $repository->headWatermark(),
+        ]);
+    }
+
+    /**
+     * The queue of a work item (spec 3.4).
+     */
+    private function handleQueue(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The queue is a POST request.');
+        }
+        $body = $request->jsonBody() ?? [];
+
+        try {
+            $result = $this->queue->queue(
+                $this->repositories->open($route->repository),
+                $caller,
+                self::text($body, 'entry_id'),
+                self::text($body, 'ticket_id'),
+                self::text($body, 'target_role'),
+                self::text($body, 'target_actor_pool'),
+                self::text($body, 'body'),
+            );
+        } catch (InvalidQueueRequestException $failure) {
+            return HttpResponse::error(400, 'invalid_request', $failure->getMessage());
+        }
+
+        return HttpResponse::ok([
+            'results' => array_map(
+                static fn ($result): array => $result->toWire(),
+                $result->results
+            ),
+            'head_watermark' => $result->headWatermark,
+        ]);
+    }
+
+    /**
+     * The dequeue of a work item (spec 3.5).
+     */
+    private function handleDequeue(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The dequeue is a POST request.');
+        }
+        $body = $request->jsonBody() ?? [];
+
+        $result = $this->dequeue->dequeue(
+            $this->repositories->open($route->repository),
+            $caller,
+            self::text($body, 'target_role'),
+            self::text($body, 'target_actor_pool'),
+        );
+
+        $lease = $result->lease;
+        return HttpResponse::ok([
+            'item' => $result->item?->toWire(),
+            'lease' => $lease === null ? null : [
+                'queue_item_id' => $lease->queueItemId,
+                'claimed_by' => $lease->claimedBy,
+                'claim_epoch' => $lease->claimEpoch,
+                'expires_at' => $lease->expiresAt->format('Y-m-d\TH:i:s.v\Z'),
+                'duration_seconds' => \MeOwVERsE\TowerPhp\Domain\Scope\Lease::DURATION_SECONDS,
+            ],
+            'claim' => $result->claim?->toWire(),
+            'head_watermark' => $result->headWatermark,
+        ]);
+    }
+
+    /**
+     * The evaluation of the visibility rules (spec 9.3).
+     *
+     * The probe carries the rules it must be evaluated against and the subject of the
+     * evaluation. It lets a client ask the tower how it evaluates a rule set without writing
+     * the rules into the ledger first.
+     */
+    private function handleVisibility(Route $route, HttpRequest $request, $caller): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The visibility probe is a GET request.');
+        }
+        $repository = $this->repositories->open($route->repository);
+        $tree = $repository->domainTree();
+
+        $rules = $repository->visibilityRules();
+        $rawRules = $request->query['rules'] ?? '';
+        if ($rawRules !== '') {
+            $decoded = json_decode($rawRules, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $rule) {
+                    if (!is_array($rule)) {
+                        continue;
+                    }
+                    $subject = $rule['subject'] ?? null;
+                    $value = $rule['value'] ?? null;
+                    if (!is_array($subject) || !is_string($value)) {
+                        continue;
+                    }
+                    $type = $subject['type'] ?? '';
+                    $subjectValue = $subject['value'] ?? '';
+                    if (!is_string($type) || !is_string($subjectValue)) {
+                        continue;
+                    }
+                    $rules[] = new \MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityRule(
+                        new VisibilitySubject($type, $subjectValue),
+                        $value,
+                    );
+                }
+            }
+        }
+
+        $rawSubject = $request->query['subject'] ?? '';
+        $subjectType = 'domain';
+        $subjectValue = '';
+        $domainId = null;
+        $label = null;
+        $milestone = null;
+        if ($rawSubject !== '') {
+            $decoded = json_decode($rawSubject, true);
+            if (is_array($decoded)) {
+                $subjectType = is_string($decoded['type'] ?? null) ? $decoded['type'] : 'domain';
+                $subjectValue = is_string($decoded['value'] ?? null) ? $decoded['value'] : '';
+                $domainId = is_string($decoded['domain_id'] ?? null) ? $decoded['domain_id'] : null;
+                $label = is_string($decoded['label'] ?? null) ? $decoded['label'] : null;
+                $milestone = is_string($decoded['milestone'] ?? null) ? $decoded['milestone'] : null;
+            }
+        } else {
+            $subjectType = $request->query['subject_type'] ?? 'domain';
+            $subjectValue = $request->query['value'] ?? '';
+        }
+
+        $evaluator = new VisibilityEvaluator($subjectType, $subjectValue, $domainId, $label, $milestone);
+        $outcome = $evaluator->evaluate($rules, $tree);
+
+        return HttpResponse::ok([
+            'value' => $outcome['value'],
+            'visible' => $outcome['visible'],
+        ]);
+    }
+
+    /**
+     * The test hook that expires the leases of a repository.
+     *
+     * The tower clock decides the expiry of a lease (spec 4.3). The hook lets a test move the
+     * clock forward instead of waiting for the real time to pass.
+     */
+    private function handleExpireLeases(Route $route, $caller): HttpResponse
+    {
+        $repository = $this->repositories->open($route->repository);
+        $expired = $repository->expireLeases($this->clock->now());
+        return HttpResponse::ok([
+            'expired' => $expired > 0,
+            'repository' => $route->repositoryFullName(),
+        ]);
+    }
+
+    /**
+     * Adds the protocol version header to the response.
+     */
+    private function withVersion(HttpResponse $response): HttpResponse
+    {
+        return new HttpResponse(
+            $response->status,
+            $response->body,
+            array_merge($response->headers, [Route::VERSION_HEADER => self::PROTOCOL_VERSION]),
+        );
+    }
+
+    /**
+     * Reads a text member of the request body.
+     *
+     * @param array<string, mixed> $body The decoded request body.
+     */
+    private static function text(array $body, string $name): ?string
+    {
+        $value = $body[$name] ?? null;
+        return is_string($value) ? $value : null;
+    }
+}
