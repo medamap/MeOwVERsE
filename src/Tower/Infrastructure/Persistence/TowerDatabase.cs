@@ -39,13 +39,37 @@ public sealed class TowerDatabase : IDisposable
     /// </summary>
     /// <typeparam name="T">The type of the result of the work.</typeparam>
     /// <param name="work">The work to run.</param>
-    public T Transaction<T>(Func<T> work)
+    public T Transaction<T>(Func<T> work) => Run(work, deferred: true);
+
+    /// <summary>
+    /// Runs a callable inside a transaction that takes the write lock at its start.
+    /// A deferred transaction takes the write lock at its first write, so a read that happens
+    /// before that write does not keep the other writers out. The select-and-lease of a work item
+    /// has to be the other kind: the candidate is read and the lease of it is written, and a
+    /// second writer that reads the same candidate in between would claim the same work item.
+    /// The immediate transaction takes the write lock before the read, so the second writer waits
+    /// for the first one to finish and then reads the state the first one left behind.
+    /// </summary>
+    /// <typeparam name="T">The type of the result of the work.</typeparam>
+    /// <param name="work">The work to run.</param>
+    public T ImmediateTransaction<T>(Func<T> work) => Run(work, deferred: false);
+
+    /// <summary>
+    /// Runs a callable inside a transaction.
+    /// </summary>
+    /// <typeparam name="T">The type of the result of the work.</typeparam>
+    /// <param name="work">The work to run.</param>
+    /// <param name="deferred">Whether the transaction takes the write lock at its first write.</param>
+    private T Run<T>(Func<T> work, bool deferred)
     {
         // The tower is a single writer of its own database, so the transaction is always owned
         // here. A nested call joins the transaction of the caller instead of starting a new one.
         if (_owner is not null) return work();
 
-        using var transaction = _connection.BeginTransaction();
+        // The deferred flag of the transaction decides how the transaction starts: a deferred
+        // transaction begins with BEGIN DEFERRED and takes the write lock at its first write, an
+        // immediate one begins with BEGIN IMMEDIATE and takes the write lock at its start.
+        using var transaction = _connection.BeginTransaction(deferred);
         _owner = transaction;
         try
         {

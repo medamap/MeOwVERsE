@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using MeOwVERsE.Tower.Domain.Repositories;
+using MeOwVERsE.Tower.Domain.Time;
 
 namespace MeOwVERsE.Tower.Infrastructure.Persistence;
 
@@ -14,12 +15,16 @@ namespace MeOwVERsE.Tower.Infrastructure.Persistence;
 public sealed class SqliteRepositoryRegistry : IRepositoryRegistry
 {
     private readonly TowerDatabase _database;
+    private readonly IClock _clock;
     private readonly Dictionary<string, SqliteLedgerRepository> _open = new(StringComparer.Ordinal);
 
     /// <summary>Creates the registry.</summary>
-    public SqliteRepositoryRegistry(TowerDatabase database)
+    /// <param name="database">The database of the tower.</param>
+    /// <param name="clock">The clock of the tower. It is authoritative for the expiry of a lease.</param>
+    public SqliteRepositoryRegistry(TowerDatabase database, IClock clock)
     {
         _database = database;
+        _clock = clock;
     }
 
     /// <summary>The descriptor of the repository with the given name, or null when it does not exist.</summary>
@@ -29,7 +34,7 @@ public sealed class SqliteRepositoryRegistry : IRepositoryRegistry
     public ILedgerRepository Open(string name)
     {
         if (_open.TryGetValue(name, out var known)) return known;
-        var repository = new SqliteLedgerRepository(_database, name);
+        var repository = new SqliteLedgerRepository(_database, name, _clock);
         if (RowOf(name) is null)
         {
             // The repository is created with a root domain node. The identity of the root domain

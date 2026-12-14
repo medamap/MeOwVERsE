@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MeOwVERsE.Tower.Application.Auth;
 using MeOwVERsE.Tower.Application.Dequeue;
+using MeOwVERsE.Tower.Application.Leases;
 using MeOwVERsE.Tower.Application.Pull;
 using MeOwVERsE.Tower.Application.Push;
 using MeOwVERsE.Tower.Application.Queue;
@@ -29,13 +30,15 @@ public sealed class TowerController
     private readonly PushService _push;
     private readonly QueueService _queue;
     private readonly DequeueService _dequeue;
+    private readonly LeaseExtendService _leaseExtend;
     private readonly IClock _clock;
 
     /// <summary>
     /// Creates the controller.
     /// </summary>
     public TowerController(IRepositoryRegistry repositories, AuthenticationService authentication,
-        PullService pull, PushService push, QueueService queue, DequeueService dequeue, IClock clock)
+        PullService pull, PushService push, QueueService queue, DequeueService dequeue,
+        LeaseExtendService leaseExtend, IClock clock)
     {
         _repositories = repositories;
         _authentication = authentication;
@@ -43,6 +46,7 @@ public sealed class TowerController
         _push = push;
         _queue = queue;
         _dequeue = dequeue;
+        _leaseExtend = leaseExtend;
         _clock = clock;
     }
 
@@ -95,6 +99,7 @@ public sealed class TowerController
             "push" => HandlePush(route, method, body, caller),
             "queue" => HandleQueue(route, method, body, caller),
             "dequeue" => HandleDequeue(route, method, body, caller),
+            "lease-extend" => HandleLeaseExtend(route, method, body, caller),
             "visibility" => HandleVisibility(route, method, query, caller),
             "test/expire-leases" => HandleExpireLeases(route),
             _ => TowerResponse.Error(404, "not_found", "The operation is not known.")
@@ -235,6 +240,59 @@ public sealed class TowerController
     }
 
     /// <summary>
+    /// The extension of a lease (spec 3.5).
+    /// The extension is a dedicated operation. It moves the deadline of the lease forward and
+    /// keeps the claim epoch of the lease, so the reports of the holder keep the epoch they
+    /// carried before the extension.
+    /// </summary>
+    private TowerResponse HandleLeaseExtend(Route route, string method, string body,
+        Domain.Auth.AuthenticatedCaller caller)
+    {
+        if (method != "POST")
+            return TowerResponse.Error(405, "method_not_allowed", "The lease extension is a POST request.");
+
+        var decoded = JsonBody(body);
+
+        var queueItemId = Text(decoded, "queue_item_id");
+        if (string.IsNullOrEmpty(queueItemId))
+        {
+            return TowerResponse.Error(400, "invalid_request",
+                "The lease extension names the queue item it extends.");
+        }
+        var claimEpoch = Integer(decoded, "claim_epoch");
+
+        LeaseExtensionResult result;
+        try
+        {
+            result = _leaseExtend.Extend(
+                _repositories.Open(route.Repository),
+                caller,
+                queueItemId,
+                claimEpoch);
+        }
+        catch (LeaseExtensionRefusedException failure)
+        {
+            return TowerResponse.Error(409, failure.Reason, failure.Message);
+        }
+
+        var extension = result.Extension;
+        return TowerResponse.Ok(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["lease"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["queue_item_id"] = extension.QueueItemId,
+                ["claimed_by"] = extension.ClaimedBy,
+                ["claim_epoch"] = extension.ClaimEpoch,
+                ["expires_at"] = Timestamps.Format(extension.ExpiresAt),
+                ["duration_seconds"] = Lease.DurationSeconds
+            },
+            ["previous_expires_at"] = Timestamps.Format(extension.PreviousExpiresAt),
+            ["extended_seconds"] = extension.ExtendedSeconds(),
+            ["head_watermark"] = result.HeadWatermark
+        });
+    }
+
+    /// <summary>
     /// The evaluation of the visibility rules (spec 9.3).
     /// The probe carries the rules it must be evaluated against and the subject of the
     /// evaluation. It lets a client ask the tower how it evaluates a rule set without writing
@@ -362,6 +420,19 @@ public sealed class TowerController
         if (body.ValueKind != JsonValueKind.Object) return null;
         if (!body.TryGetProperty(name, out var declared)) return null;
         return declared.ValueKind == JsonValueKind.String ? declared.GetString() : null;
+    }
+
+    /// <summary>
+    /// Reads an integer member of the request body.
+    /// A member that is present but is not an integer is read as absent: the caller decides what
+    /// an absent member means, and the shape of the request is checked there.
+    /// </summary>
+    private static int? Integer(JsonElement body, string name)
+    {
+        if (body.ValueKind != JsonValueKind.Object) return null;
+        if (!body.TryGetProperty(name, out var declared)) return null;
+        if (declared.ValueKind != JsonValueKind.Number) return null;
+        return declared.TryGetInt32(out var value) ? value : null;
     }
 }
 

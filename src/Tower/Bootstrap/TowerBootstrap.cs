@@ -1,5 +1,6 @@
 using MeOwVERsE.Tower.Application.Auth;
 using MeOwVERsE.Tower.Application.Dequeue;
+using MeOwVERsE.Tower.Application.Leases;
 using MeOwVERsE.Tower.Application.Pull;
 using MeOwVERsE.Tower.Application.Push;
 using MeOwVERsE.Tower.Application.Queue;
@@ -44,7 +45,7 @@ public sealed class TowerBootstrap : IDisposable
     {
         _database = new TowerDatabase(databasePath ?? DatabasePath());
         _clock = new SystemClock();
-        _repositories = new SqliteRepositoryRegistry(_database);
+        _repositories = new SqliteRepositoryRegistry(_database, _clock);
         _tokens = new SqliteTokenRegistry(_database);
         _nodes = new SqliteNodeRegistry(_database);
 
@@ -53,8 +54,10 @@ public sealed class TowerBootstrap : IDisposable
         var push = new PushService();
         var queue = new QueueService(_clock);
         var dequeue = new DequeueService(_clock);
+        var leaseExtend = new LeaseExtendService(_clock);
 
-        return new TowerController(_repositories, authentication, pull, push, queue, dequeue, _clock);
+        return new TowerController(_repositories, authentication, pull, push, queue, dequeue,
+            leaseExtend, _clock);
     }
 
     /// <summary>
