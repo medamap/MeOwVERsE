@@ -84,4 +84,15 @@ final class EntryKind
             self::VERDICT => true,
         ];
     }
+
+    /**
+     * Whether the kind carries a state transition.
+     *
+     * A state transition changes the state of a ticket, so it is the kind that the optimistic
+     * concurrency of the expected version guards (spec 3.6 and 4.1).
+     */
+    public static function isStateTransition(string $kind): bool
+    {
+        return isset(self::stateTransition()[$kind]);
+    }
 }

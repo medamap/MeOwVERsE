@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Bumps the conformance fixture set to 1.1.1 and records the decided items of section 7.
+"""Bumps the conformance fixture set to a version and recomputes the manifest digests.
 
-The change is documentation only: no case and no assertion changes, so the version follows the
-PATCH row of the version rules of docs/tower/conformance.md 5.2.
+The change is a version bump only: the cases and the assertions of the files are left as they
+are, so the version follows the version rules of docs/tower/conformance.md 5.2.
+
+Usage:
+    python3 tools/bump_conformance_fixture_version.py [version]
+
+The version defaults to the one the script was written for. The decided items of section 7 are
+written into every file that carries them, so that the ID of a decided item and the file that
+carries it stay in step.
 """
 import hashlib
 import json
@@ -34,6 +41,24 @@ DECISIONS = {
             "id": "tower-version-header-v1",
             "item": "The name of the response header that carries the protocol version code.",
             "decided_in": DECIDED_REF,
+        },
+        {
+            "id": "tower-ticket-version-v1",
+            "item": "The version of a ticket: it starts at 1 and moves forward by one for every "
+                    "state transition the tower accepts.",
+            "decided_in": "conformance.md#第7章-72",
+        },
+        {
+            "id": "tower-expected-version-required-v1",
+            "item": "A state transition entry must carry an expected version. An entry that does "
+                    "not is rejected with the reason missing_expected_version.",
+            "decided_in": "conformance.md#第7章-72",
+        },
+        {
+            "id": "tower-invalid-entry-v1",
+            "item": "A malformed entry is rejected per entry with the reason invalid_entry. It "
+                    "does not fail the whole batch.",
+            "decided_in": "conformance.md#第7章-72",
         },
     ],
     "pull.golden.json": [
@@ -98,19 +123,25 @@ DECISIONS = {
 
 
 def main() -> int:
+    version = sys.argv[1] if len(sys.argv) > 1 else VERSION
+
     manifest_path = FIXTURES / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["conformance_version"] = VERSION
+    manifest["conformance_version"] = version
 
     for name, decisions in DECISIONS.items():
         path = FIXTURES / name
         raw = path.read_text(encoding="utf-8")
         document = json.loads(raw)
-        document["conformance_version"] = VERSION
+        document["conformance_version"] = version
         # The decided items are placed right after the spec_refs, so that a reader sees them
-        # before the cases. The key order of the document is preserved otherwise.
+        # before the cases. The key order of the document is preserved otherwise. A block that is
+        # already there is replaced, so that the items of the document and the items of the file
+        # never drift apart.
         rebuilt = {}
         for key, value in document.items():
+            if key == "decided_items":
+                continue
             rebuilt[key] = value
             if key == "spec_refs":
                 rebuilt["decided_items"] = {
@@ -131,7 +162,7 @@ def main() -> int:
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"manifest version {VERSION}")
+    print(f"manifest version {version}")
     return 0
 
 

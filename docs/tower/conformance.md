@@ -2,7 +2,7 @@
 
 - 対象: TOWER-M1（オンライン MeOwVERsE）の適合フィクスチャとテストハーネス（チケット TOWER-0）。
 - 正本: [基本仕様 v1.0](TOWER_spec.md) と [ドメイン設計 companion](TOWER_domain_design.md)。この文書はその適合試験（conformance suite）の置き場・版管理・運用手順を定める。仕様そのものは変えない。
-- 現状: フィクスチャセット版 **1.1.1**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
+- 現状: フィクスチャセット版 **1.2.0**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
 
 ---
 
@@ -257,7 +257,21 @@ manifest が固定するものは「ファイルの内容」であって「意�
 - 残る不確定は次のとおりである。いずれも基本仕様／ドメイン設計側の未決事項であり，フィクスチャは「仮の決め方」を置いていない。
   - lease-extend 操作のパスと引数（基本仕様第13章 項目4）。
   - ロールごとの遷移可否など権限表の細部（基本仕様第13章 項目6）。
-  - ファイル名など،値の粒度に関する未決項目。
+  - ファイル名など，値の粒度に関する未決項目。
+
+### 7.2 TOWER-2（PHP 実装）で新たに決めたこと（1.2.0）
+
+TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新しく形を決めなければならなかった部分がある。いずれも **応答の形**（却下理由の名前と，応答が持つ項目の意味）であり，規則そのものは基本仕様とドメイン設計が正本である。
+
+| ID | 項目 | 確定した決め方 | 根拠 | 対応する仕様の節 |
+|---|---|---|---|---|
+| `tower-ticket-version-v1` | チケットの版の意味 | チケットは版 1 から始まる。タワーが受理した **状態遷移**ごとに版が 1 増える。版は前にしか動かない | 基本仕様第3章 3.6 は「タワー側の現行版と違えば明示エラーで返す」と決めるが，「版が幾つから始まり，誰が動かすか」を決めていなかった。タワーが正本である以上（基本仕様第4章 4.1），**タワーが受理した遷移が版を動かす** | 基本仕様第3章 3.6／ 第4章 4.1 |
+| `tower-expected-version-required-v1` | 状態遷移の expected-version の必須 | 状態遷移エントリは expected_version を **必ず** 持つ。持たない場合は理由 `missing_expected_version` で却下 | 基本仕様第3章 3.6 は「状態遷移系の要求には expected-version を付ける」と決める。検査せず通過させると検査を無意味化するため，理由コードを用意した | 基本仕様第3章 3.6／ 第3章 3.7（版不一致は明示エラー） |
+| `tower-invalid-entry-v1` | 壊れたエントリの扱い | id・kind・sha256 の欠落，タワーが知らない kind，JSON object でない payload は理由 `invalid_entry` で却下。**エントリ単位**の却下であり，バッチ全体を落とさない | 基本仕様第2章 2.1（id は UUID）・2.2（kind の一覧）はエントリの形を定める。形が崩れたエントリは台帳に記録できない | 基本仕様第2章 2.1／ 2.2／ 第3章 3.3（受理・却下はエントリ単位） |
+
+この 3 項目は `push.golden.json` の `decided_items.items[].id` に同じ名前で記した。
+
+**検査順序について**：検査の順序そのものは基本仕様第3章 3.3（認証 → 冪等 → ハッシュ → 状態）とドメイン設計第4章 4.2（スコープ → 正本の挿入位置）が決めており，フィクスチャはこれを固定するにとどまる。本章は順序を変えない。1.2.0 で追加したケースは，**複数の検査に同時に違反するエントリが，早い検査の理由を報告する**ことを固定する（hash 対 scope、scope 対 authority）。
 
 ---
 
@@ -265,6 +279,7 @@ manifest が固定するものは「ファイルの内容」であって「意�
 
 | 版 | 日付 | 変更 | 理由 |
 |---|---|---|---|
+| 1.2.0 | 2026-12-15 | `push.golden.json` に **10 件の Push ケース**を追加した（expected-version の一致／陳腐／欠落、hash 不一致、scope と authority の優先順位、受理済みエントリの冪等再送、却下済みエントリの再送、状態遷移を含む混在バッチ、hash 不一致を含む混在バッチ）。`push.golden.json` の `rejection_reasons` に `missing_expected_version` と `invalid_entry` を足し、第7章に 7.2 節（新たな決定 3 項目）を追加した。既存ケースの意味は変更していない。 | TOWER-2-PHP が Push の検査を仕様どおりに実装し，仕様と実装の乖離が検査順序・冪等性・楽観的並行制御の 3 点で見つかったため，それを物差しとして固定する必要がある。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため，**MINOR** を上げた（少数だが新しい意味を決めるアサーションを 1 件追加したため PATCH ではない）。 |
 | 1.1.1 | 2026-12-15 | 第7章の7項目を**暫定から確定へ**書き換えた。各フィクスチャファイルに `decided_items` を足し、該当する ID を記した。ケースとアサーションは変更していない。 | TOWER-1（PHP 実装）が7項目すべてを実装し、同じフィクスチャで適合スイートを通した，因而、これらは両実装に共通する物差しになったため。5.2 の表に従い PATCH を上げた。 |
 | 1.1.0 | 2026-12-14 | フィクスチャセットを 1.1.0 へ。golden を「絶対的な応答記録」から「アサーション」へ変更し、リポジトリ単位の `setup` とシーケンスを導入。`manifest.json` を追加。 | 絶対 watermark と絶対的な台帳は実装ごとの履歴に依存し、二重実装の物差しにならないことが分かったため。 |
 | 1.0.0 | 2026-12-14 | 初版。`entries.canonical.json` / `push` / `pull` / `queue` / `dequeue` / `rules.cases` とハーネスの骨格。 | TOWER-0 の初版フィクスチャ（仕様からの手書き）。 |
@@ -278,7 +293,8 @@ manifest が固定するものは「ファイルの内容」であって「意�
 - フィクスチャ置き場: `tests/conformance/v1/`
 - ハーネス: `tests/conformance/ConformanceHarness/`
 - PHP 実装: `src/TowerPhp/`（第7章の確定を実装したもの）
-- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`
-- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`
+- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`、`docs/instructions/TOWER-2-PHP_instruction.md`
+- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`、`docs/instructions/TOWER-2-PHP_worker-report.md`
 
 以上。
+
