@@ -1,0 +1,755 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_id": "entries.canonical",
+  "title": "Entry canonical form samples",
+  "spec_refs": [
+    "TOWER_spec.md#第2章",
+    "TOWER_spec.md#第13章-項目1",
+    "TOWER_domain_design.md#第2章",
+    "TOWER_domain_design.md#第3章-33"
+  ],
+  "canonical_form": {
+    "id": "tower-canonical-json-v1",
+    "description": "Canonical form of an entry payload, used as the sha256 preimage.",
+    "algorithm": "sha256",
+    "encoding": "utf-8",
+    "rules": [
+      "The preimage is a single JSON value serialized in canonical form.",
+      "Object members are sorted by member name in ascending Unicode code point order, recursively.",
+      "No whitespace is emitted between tokens.",
+      "Strings use minimal JSON escaping: only \" \\ and C0 control characters are escaped; control characters use \\u00XX with lowercase hex digits; all other characters are emitted literally as UTF-8.",
+      "Numbers are integers only: no fraction, no exponent, no leading plus, no leading zeros, and a minus sign only for a nonzero value.",
+      "true, false and null are the JSON literals.",
+      "Array element order is preserved and is significant.",
+      "No Unicode normalization is applied to strings.",
+      "The digest is the lowercase hexadecimal SHA-256 of the UTF-8 bytes of the canonical form."
+    ],
+    "preimage_scope": "payload"
+  },
+  "entry_common_fields": {
+    "id": "UUID (RFC 4122, lowercase hyphenated).",
+    "kind": "Entry kind name.",
+    "ticket_id": "Optional ticket id. Absent for entries that do not belong to a ticket.",
+    "actor_id": "Issuer actor id.",
+    "created_at": "ISO 8601 UTC instant, millisecond precision, trailing Z.",
+    "payload": "Kind specific content.",
+    "sha256": "sha256 of the canonical form of payload.",
+    "watermark": "Monotonic sequence number assigned by the tower on acceptance. Absent in a pushed entry."
+  },
+  "kinds": [
+    "milestone",
+    "ticket",
+    "instruction",
+    "queue-item",
+    "claim",
+    "report",
+    "claim-evidence",
+    "verdict",
+    "event",
+    "node",
+    "domain",
+    "boundary",
+    "mount",
+    "transfer-request",
+    "transfer-approval",
+    "visibility-rule"
+  ],
+  "cases": [
+    {
+      "case_id": "entry.milestone.minimal",
+      "case_type": "minimal",
+      "kind": "milestone",
+      "note": "Smallest milestone payload that satisfies the domain design (domain_id, slug, display_name).",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a61",
+        "kind": "milestone",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:00.000Z",
+        "payload": {
+          "display_name": "M1",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "slug": "m1",
+          "title": "Milestone M1"
+        }
+      },
+      "canonical_payload": "{\"display_name\":\"M1\",\"domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"slug\":\"m1\",\"title\":\"Milestone M1\"}",
+      "sha256": "797783a3c810608b6d799864213f13802634cdfd27527718eed8e8f52b4969e5"
+    },
+    {
+      "case_id": "entry.milestone.representative",
+      "case_type": "representative",
+      "kind": "milestone",
+      "note": "Milestone with state and optional description.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a62",
+        "kind": "milestone",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:01.000Z",
+        "payload": {
+          "description": "Tower online milestone",
+          "display_name": "M6",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "slug": "m6",
+          "state": "open",
+          "title": "Milestone M6"
+        }
+      },
+      "canonical_payload": "{\"description\":\"Tower online milestone\",\"display_name\":\"M6\",\"domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"slug\":\"m6\",\"state\":\"open\",\"title\":\"Milestone M6\"}",
+      "sha256": "24333c680067cec7b7459307683cec5c0c98b5958a91745fe5b645a9aff03524"
+    },
+    {
+      "case_id": "entry.ticket.minimal",
+      "case_type": "minimal",
+      "kind": "ticket",
+      "note": "Ticket payload carries domain_id as a copy of the milestone's domain_id (domain design 2.2).",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a63",
+        "kind": "ticket",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:02.000Z",
+        "payload": {
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "kind": "implement",
+          "status": "new",
+          "title": "Implement the pull endpoint"
+        }
+      },
+      "canonical_payload": "{\"domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"kind\":\"implement\",\"status\":\"new\",\"title\":\"Implement the pull endpoint\"}",
+      "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+    },
+    {
+      "case_id": "entry.ticket.representative",
+      "case_type": "representative",
+      "kind": "ticket",
+      "note": "Ticket with assignee and milestone reference.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a64",
+        "kind": "ticket",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:03.000Z",
+        "payload": {
+          "assignee_actor_id": "actor:worker:mc",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "kind": "implement",
+          "milestone_slug": "m6",
+          "status": "ready",
+          "title": "Implement the push endpoint"
+        }
+      },
+      "canonical_payload": "{\"assignee_actor_id\":\"actor:worker:mc\",\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"kind\":\"implement\",\"milestone_slug\":\"m6\",\"status\":\"ready\",\"title\":\"Implement the push endpoint\"}",
+      "sha256": "fb8e059f7b8bc87828cc1102405cd9816df67de6556f34cfc94b9a3725b57dcb"
+    },
+    {
+      "case_id": "entry.instruction.minimal",
+      "case_type": "minimal",
+      "kind": "instruction",
+      "note": "Instruction belongs to a ticket; its domain is derived from the ticket, not carried in the payload.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a65",
+        "kind": "instruction",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:04.000Z",
+        "payload": {
+          "body": "Implement GET /{name}.mewmew/api/v1/pull.",
+          "title": "Implement pull"
+        }
+      },
+      "canonical_payload": "{\"body\":\"Implement GET /{name}.mewmew/api/v1/pull.\",\"title\":\"Implement pull\"}",
+      "sha256": "63ed4c6070270eef57c0fa8dea1df73491abe20591a1cf207cfd5e38297965b9"
+    },
+    {
+      "case_id": "entry.instruction.representative",
+      "case_type": "representative",
+      "kind": "instruction",
+      "note": "Instruction with an explicit version expectation.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a66",
+        "kind": "instruction",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:05.000Z",
+        "payload": {
+          "body": "Implement POST /{name}.mewmew/api/v1/push with idempotency and sha256 verification.",
+          "expected_version": 3,
+          "title": "Implement push"
+        }
+      },
+      "canonical_payload": "{\"body\":\"Implement POST /{name}.mewmew/api/v1/push with idempotency and sha256 verification.\",\"expected_version\":3,\"title\":\"Implement push\"}",
+      "sha256": "0d71a76dc6b4fbaa8ad89fe1bf8af5a3cf80f88ede1cf97468742efac828554c"
+    },
+    {
+      "case_id": "entry.queue-item.minimal",
+      "case_type": "minimal",
+      "kind": "queue-item",
+      "note": "Queue item addressed to a role pool.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a67",
+        "kind": "queue-item",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:06.000Z",
+        "payload": {
+          "target_role": "worker"
+        }
+      },
+      "canonical_payload": "{\"target_role\":\"worker\"}",
+      "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda"
+    },
+    {
+      "case_id": "entry.queue-item.representative",
+      "case_type": "representative",
+      "kind": "queue-item",
+      "note": "Queue item addressed to a named actor pool.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a68",
+        "kind": "queue-item",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:07.000Z",
+        "payload": {
+          "body": "Run the conformance harness.",
+          "target_actor_pool": "worker-pool-a"
+        }
+      },
+      "canonical_payload": "{\"body\":\"Run the conformance harness.\",\"target_actor_pool\":\"worker-pool-a\"}",
+      "sha256": "75e3ffff104c95513cddeba696e4c7c031a558662edfd4930a61f5b6b049c323"
+    },
+    {
+      "case_id": "entry.claim.minimal",
+      "case_type": "minimal",
+      "kind": "claim",
+      "note": "Claim records a lease. The lease expiry is tower clock based and is not part of the claim payload.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a69",
+        "kind": "claim",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:08.000Z",
+        "payload": {
+          "claim_epoch": 1,
+          "queue_item_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a67"
+        }
+      },
+      "canonical_payload": "{\"claim_epoch\":1,\"queue_item_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a67\"}",
+      "sha256": "ae9f8dad125f0d0d813bd9e8f50ea769d4711151f76413f35930b976e0513087"
+    },
+    {
+      "case_id": "entry.claim.representative",
+      "case_type": "representative",
+      "kind": "claim",
+      "note": "Claim carries the fencing epoch that rejects reports from older epochs.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6a",
+        "kind": "claim",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:09.000Z",
+        "payload": {
+          "claim_epoch": 7,
+          "queue_item_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a68",
+          "released": false
+        }
+      },
+      "canonical_payload": "{\"claim_epoch\":7,\"queue_item_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a68\",\"released\":false}",
+      "sha256": "bb495d3e1840ab75031605eaf8a123ebb2a48c2280be1ffb21cebd588446e366"
+    },
+    {
+      "case_id": "entry.report.minimal",
+      "case_type": "minimal",
+      "kind": "report",
+      "note": "Report is append only. Evidence is carried by separate claim-evidence entries.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6b",
+        "kind": "report",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:10.000Z",
+        "payload": {
+          "body": "Implemented the pull endpoint."
+        }
+      },
+      "canonical_payload": "{\"body\":\"Implemented the pull endpoint.\"}",
+      "sha256": "d6176da275386f15ba2312fc02839dc38e93919a84a898e68cdd04a0d85dd919"
+    },
+    {
+      "case_id": "entry.report.representative",
+      "case_type": "representative",
+      "kind": "report",
+      "note": "Report package reference to the preservation archive.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6c",
+        "kind": "report",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:11.000Z",
+        "payload": {
+          "archive_ref": "archive/018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6c.zip",
+          "body": "Implemented the push endpoint.",
+          "package": "report-package"
+        }
+      },
+      "canonical_payload": "{\"archive_ref\":\"archive/018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6c.zip\",\"body\":\"Implemented the push endpoint.\",\"package\":\"report-package\"}",
+      "sha256": "238cb575aa5bf3df09436b8283092dcdb376ac8d4c3f36c72063d82d6a16220d"
+    },
+    {
+      "case_id": "entry.claim-evidence.minimal",
+      "case_type": "minimal",
+      "kind": "claim-evidence",
+      "note": "Evidence entry, singular kind name in the spec table is claim-evidence.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6d",
+        "kind": "claim-evidence",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:12.000Z",
+        "payload": {
+          "path": "src/Tower/Pull.cs",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "canonical_payload": "{\"path\":\"src/Tower/Pull.cs\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+      "sha256": "57b12084b2af7b4a5de41d4741f17a50bd8267a060fa1927e0de2ac5ca7f5202"
+    },
+    {
+      "case_id": "entry.claim-evidence.representative",
+      "case_type": "representative",
+      "kind": "claim-evidence",
+      "note": "Evidence with size and content hash.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6e",
+        "kind": "claim-evidence",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:worker:mc",
+        "created_at": "2026-12-14T00:00:13.000Z",
+        "payload": {
+          "path": "src/Tower/Push.cs",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "size": 2048
+        }
+      },
+      "canonical_payload": "{\"path\":\"src/Tower/Push.cs\",\"sha256\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"size\":2048}",
+      "sha256": "96bce975b569e73a26b86818e3c3e1c453163a279a8aba94e37cce100859d48e"
+    },
+    {
+      "case_id": "entry.verdict.minimal",
+      "case_type": "minimal",
+      "kind": "verdict",
+      "note": "Verdict is a state transition entry and is executed against the tower with expected-version.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a6f",
+        "kind": "verdict",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:14.000Z",
+        "payload": {
+          "decision": "accept"
+        }
+      },
+      "canonical_payload": "{\"decision\":\"accept\"}",
+      "sha256": "4d9bd2891154b653331bb99c425f67a8429ad29dfd6386d3bfb33f031afb98aa"
+    },
+    {
+      "case_id": "entry.verdict.representative",
+      "case_type": "representative",
+      "kind": "verdict",
+      "note": "Verdict with reason and the version it was decided against.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a70",
+        "kind": "verdict",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:15.000Z",
+        "payload": {
+          "decision": "reject",
+          "expected_version": 4,
+          "reason": "The hash mismatch case is not covered."
+        }
+      },
+      "canonical_payload": "{\"decision\":\"reject\",\"expected_version\":4,\"reason\":\"The hash mismatch case is not covered.\"}",
+      "sha256": "e68aa52b7732b9cc911e7cd94a61e34349e04a13a999c8f2a03287ab7ab47196"
+    },
+    {
+      "case_id": "entry.event.minimal",
+      "case_type": "minimal",
+      "kind": "event",
+      "note": "Plain event.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a71",
+        "kind": "event",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:16.000Z",
+        "payload": {
+          "event_type": "node_registered"
+        }
+      },
+      "canonical_payload": "{\"event_type\":\"node_registered\"}",
+      "sha256": "fb5a88136d9e956dac641ea6b19c6dbe908425dcec280d11f45b8d88cbf81211"
+    },
+    {
+      "case_id": "entry.event.representative",
+      "case_type": "representative",
+      "kind": "event",
+      "note": "General audit records are event entries with event_type general-audit (domain design 8.1).",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a72",
+        "kind": "event",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:17.000Z",
+        "payload": {
+          "checklist_version": "1",
+          "event_type": "general-audit",
+          "items": [
+            {
+              "pass": true,
+              "subject": "authority_uniqueness"
+            }
+          ]
+        }
+      },
+      "canonical_payload": "{\"checklist_version\":\"1\",\"event_type\":\"general-audit\",\"items\":[{\"pass\":true,\"subject\":\"authority_uniqueness\"}]}",
+      "sha256": "e01f38ff82efc3ad897130c63d2720aa04809cbbbef00b684d291150726b4935"
+    },
+    {
+      "case_id": "entry.node.minimal",
+      "case_type": "minimal",
+      "kind": "node",
+      "note": "Node registration entry. Token values are never recorded in the ledger.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a73",
+        "kind": "node",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:18.000Z",
+        "payload": {
+          "actor_id": "actor:worker:mc",
+          "machine": "cue-cloud"
+        }
+      },
+      "canonical_payload": "{\"actor_id\":\"actor:worker:mc\",\"machine\":\"cue-cloud\"}",
+      "sha256": "1879eb58aec3f9c7d34624e2d3614cec8413ee7d16df95cc6703755eeeb1b1e1"
+    },
+    {
+      "case_id": "entry.node.representative",
+      "case_type": "representative",
+      "kind": "node",
+      "note": "Node with a per node scope narrower than the repository scope (domain design 1.2).",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a74",
+        "kind": "node",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:19.000Z",
+        "payload": {
+          "actor_id": "actor:worker:mc",
+          "machine": "cue-cloud",
+          "scope_domain_ids": [
+            "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+          ],
+          "state": "active"
+        }
+      },
+      "canonical_payload": "{\"actor_id\":\"actor:worker:mc\",\"machine\":\"cue-cloud\",\"scope_domain_ids\":[\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\"],\"state\":\"active\"}",
+      "sha256": "253b6272382353185108598a354698afee25f81ba4bd7758c9455f5df8dd6639"
+    },
+    {
+      "case_id": "entry.domain.minimal",
+      "case_type": "minimal",
+      "kind": "domain",
+      "note": "Root domain node of a repository. The root slug is empty because it never appears in a path.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a75",
+        "kind": "domain",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:20.000Z",
+        "payload": {
+          "authority_repository": "cscp.mewmew",
+          "display_name": "CSCP",
+          "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+          "parent_domain_id": null,
+          "slug": "",
+          "state": "active"
+        }
+      },
+      "canonical_payload": "{\"authority_repository\":\"cscp.mewmew\",\"display_name\":\"CSCP\",\"domain_id\":\"018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61\",\"parent_domain_id\":null,\"slug\":\"\",\"state\":\"active\"}",
+      "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+    },
+    {
+      "case_id": "entry.domain.representative",
+      "case_type": "representative",
+      "kind": "domain",
+      "note": "Child domain node. The domain_id is the identity; the slug is a display form.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a76",
+        "kind": "domain",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:21.000Z",
+        "payload": {
+          "authority_repository": "cscp.mewmew",
+          "display_name": "サウンド",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "slug": "sound",
+          "state": "active"
+        }
+      },
+      "canonical_payload": "{\"authority_repository\":\"cscp.mewmew\",\"display_name\":\"サウンド\",\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"parent_domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"slug\":\"sound\",\"state\":\"active\"}",
+      "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+    },
+    {
+      "case_id": "entry.boundary.minimal",
+      "case_type": "minimal",
+      "kind": "boundary",
+      "note": "Boundary offer. The body must be self contained (domain design 6.1).",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a77",
+        "kind": "boundary",
+        "ticket_id": "TOWER-0001",
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T00:00:22.000Z",
+        "payload": {
+          "phase": "offer",
+          "request_kind": "work",
+          "source_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "source_ticket_id": "TOWER-0001",
+          "target_domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "title": "Sound module integration"
+        }
+      },
+      "canonical_payload": "{\"phase\":\"offer\",\"request_kind\":\"work\",\"source_domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"source_ticket_id\":\"TOWER-0001\",\"target_domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"title\":\"Sound module integration\"}",
+      "sha256": "44736d7d73a26ab24f05783bb2c5c240fcd202f1ee814b5d089bb835135e5d80"
+    },
+    {
+      "case_id": "entry.boundary.representative",
+      "case_type": "representative",
+      "kind": "boundary",
+      "note": "Boundary response with a converted ticket id.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a78",
+        "kind": "boundary",
+        "ticket_id": "TOWER-0002",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:23.000Z",
+        "payload": {
+          "boundary_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a77",
+          "converted_ticket_id": "TOWER-0101",
+          "decision": "accepted",
+          "phase": "response"
+        }
+      },
+      "canonical_payload": "{\"boundary_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a77\",\"converted_ticket_id\":\"TOWER-0101\",\"decision\":\"accepted\",\"phase\":\"response\"}",
+      "sha256": "f59376ec7190c357d24c2def998034ff7e42235514077369a8037085d6b12e0b"
+    },
+    {
+      "case_id": "entry.mount.minimal",
+      "case_type": "minimal",
+      "kind": "mount",
+      "note": "Mount reference left in the source repository after a subclone.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a79",
+        "kind": "mount",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:24.000Z",
+        "payload": {
+          "action": "mount",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "mounted_repository": "sound.mewmew",
+          "mounted_path": "sound",
+          "transfer_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7a"
+        }
+      },
+      "canonical_payload": "{\"action\":\"mount\",\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"mounted_path\":\"sound\",\"mounted_repository\":\"sound.mewmew\",\"transfer_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7a\"}",
+      "sha256": "0e510af3c9127ea92441bed0a512234dcc7cf9216bd71ff3625aec919ac12f35"
+    },
+    {
+      "case_id": "entry.mount.representative",
+      "case_type": "representative",
+      "kind": "mount",
+      "note": "Unmount reference for a reintegration.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7b",
+        "kind": "mount",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:25.000Z",
+        "payload": {
+          "action": "unmount",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "mounted_repository": "cscp.mewmew",
+          "mounted_path": "emulator/sound",
+          "transfer_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7c"
+        }
+      },
+      "canonical_payload": "{\"action\":\"unmount\",\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"mounted_path\":\"emulator/sound\",\"mounted_repository\":\"cscp.mewmew\",\"transfer_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7c\"}",
+      "sha256": "04474aa6b4481fa4c31a9ccf44793deff5867702f4431105ca1bfdc4265ee01a"
+    },
+    {
+      "case_id": "entry.transfer-request.minimal",
+      "case_type": "minimal",
+      "kind": "transfer-request",
+      "note": "Transfer application for a delegated subtree.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7d",
+        "kind": "transfer-request",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:26.000Z",
+        "payload": {
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "from_repository": "cscp.mewmew",
+          "reason": "Delegate the sound domain.",
+          "requested_by": "actor:auditor:tetra",
+          "to_repository": "sound.mewmew"
+        }
+      },
+      "canonical_payload": "{\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"from_repository\":\"cscp.mewmew\",\"reason\":\"Delegate the sound domain.\",\"requested_by\":\"actor:auditor:tetra\",\"to_repository\":\"sound.mewmew\"}",
+      "sha256": "1f90f2ac29ece8be1b1b15b8dd50bd47c70f7c96307455e71e41b1ec28f1038c"
+    },
+    {
+      "case_id": "entry.transfer-request.representative",
+      "case_type": "representative",
+      "kind": "transfer-request",
+      "note": "Transfer application with an explicit subtree note.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7e",
+        "kind": "transfer-request",
+        "actor_id": "actor:auditor:cue",
+        "created_at": "2026-12-14T00:00:27.000Z",
+        "payload": {
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "from_repository": "cscp.mewmew",
+          "reason": "Delegate the sound domain including its milestones.",
+          "requested_by": "actor:auditor:cue",
+          "subtree": true,
+          "to_repository": "sound.mewmew"
+        }
+      },
+      "canonical_payload": "{\"domain_id\":\"018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61\",\"from_repository\":\"cscp.mewmew\",\"reason\":\"Delegate the sound domain including its milestones.\",\"requested_by\":\"actor:auditor:cue\",\"subtree\":true,\"to_repository\":\"sound.mewmew\"}",
+      "sha256": "3ef54131826c5b6b33a7657f4d24392928e4017a75fe7fa6af698b7ccedc2ac1"
+    },
+    {
+      "case_id": "entry.transfer-approval.minimal",
+      "case_type": "minimal",
+      "kind": "transfer-approval",
+      "note": "Approval from the source side.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7f",
+        "kind": "transfer-approval",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:28.000Z",
+        "payload": {
+          "approver": "actor:auditor:tetra",
+          "decision": "approve",
+          "side": "from",
+          "transfer_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7d"
+        }
+      },
+      "canonical_payload": "{\"approver\":\"actor:auditor:tetra\",\"decision\":\"approve\",\"side\":\"from\",\"transfer_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7d\"}",
+      "sha256": "bf329f51d3ff75fa0fed1ff24c4c8109ae5301b1a86a791c3bb9899e834747e2"
+    },
+    {
+      "case_id": "entry.transfer-approval.representative",
+      "case_type": "representative",
+      "kind": "transfer-approval",
+      "note": "Rejection from the destination side.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a80",
+        "kind": "transfer-approval",
+        "actor_id": "actor:auditor:cue",
+        "created_at": "2026-12-14T00:00:29.000Z",
+        "payload": {
+          "approver": "actor:auditor:cue",
+          "decision": "reject",
+          "reason": "The destination tree has no room for the sound subtree.",
+          "side": "to",
+          "transfer_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7d"
+        }
+      },
+      "canonical_payload": "{\"approver\":\"actor:auditor:cue\",\"decision\":\"reject\",\"reason\":\"The destination tree has no room for the sound subtree.\",\"side\":\"to\",\"transfer_id\":\"018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a7d\"}",
+      "sha256": "bfc3ff5f513bb44319706da1f60c94592967250f9d8bdf308aa374eaf9a547ec"
+    },
+    {
+      "case_id": "entry.visibility-rule.minimal",
+      "case_type": "minimal",
+      "kind": "visibility-rule",
+      "note": "A visibility rule over a domain node.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a81",
+        "kind": "visibility-rule",
+        "actor_id": "actor:boss",
+        "created_at": "2026-12-14T00:00:30.000Z",
+        "payload": {
+          "subject": {
+            "type": "domain",
+            "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+          },
+          "value": "public"
+        }
+      },
+      "canonical_payload": "{\"subject\":{\"type\":\"domain\",\"value\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\"},\"value\":\"public\"}",
+      "sha256": "839686494871e4f5169d64a703df8de5d25c2fd40bf22521a7a5089be413fbe9"
+    },
+    {
+      "case_id": "entry.visibility-rule.representative",
+      "case_type": "representative",
+      "kind": "visibility-rule",
+      "note": "A visibility rule over a single ticket.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a82",
+        "kind": "visibility-rule",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:31.000Z",
+        "payload": {
+          "subject": {
+            "type": "ticket",
+            "value": "TOWER-0001"
+          },
+          "value": "private"
+        }
+      },
+      "canonical_payload": "{\"subject\":{\"type\":\"ticket\",\"value\":\"TOWER-0001\"},\"value\":\"private\"}",
+      "sha256": "0b964e27d0a461571db7f0be1b9e73bdff4b60d1d6de547898e7433c14d11240"
+    }
+  ],
+  "ordering_cases": [
+    {
+      "case_id": "entry.canonical.key_order",
+      "note": "Two payloads that differ only in member order have the same canonical form and therefore the same sha256.",
+      "payload_a": {
+        "b": 2,
+        "a": 1
+      },
+      "payload_b": {
+        "a": 1,
+        "b": 2
+      },
+      "canonical_payload": "{\"a\":1,\"b\":2}",
+      "sha256": "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+    },
+    {
+      "case_id": "entry.canonical.array_order",
+      "note": "Array order is significant: reversing the array changes the canonical form.",
+      "payload_a": {
+        "items": [
+          1,
+          2
+        ]
+      },
+      "payload_b": {
+        "items": [
+          2,
+          1
+        ]
+      },
+      "canonical_payload": "{\"items\":[1,2]}",
+      "sha256": "02d21651bf4a0c676159456cd47d09d4ac585db5ed1324ac191f3e98640846a3"
+    },
+    {
+      "case_id": "entry.canonical.unicode",
+      "note": "Strings are emitted literally as UTF-8 and are not Unicode normalized.",
+      "payload_a": {
+        "display_name": "サウンド"
+      },
+      "canonical_payload": "{\"display_name\":\"サウンド\"}",
+      "sha256": "e3b3e3417f0935a36b8885bdab28329642a19fd9ed8154aa06068c677e51ef41"
+    }
+  ]
+}

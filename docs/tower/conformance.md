@@ -1,0 +1,273 @@
+# TOWER 適合テスト: フィクスチャとハーネスの運用規則
+
+- 対象: TOWER-M1（オンライン MeOwVERsE）の適合フィクスチャとテストハーネス（チケット TOWER-0）。
+- 正本: [基本仕様 v1.0](TOWER_spec.md) と [ドメイン設計 companion](TOWER_domain_design.md)。この文書はその適合試験（conformance suite）の置き場・版管理・運用手順を定める。仕様そのものは変えない。
+- 現状: フィクスチャセット版 **1.1.0**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
+
+---
+
+## 1. この文書が定めるもの
+
+1. 適合フィクスチャが何を固定し、何を固定しないか。
+2. フィクスチャの版管理規則（変更＝仕様変更という手続き）。
+3. ハーネスの実行方法と、合格の判定。
+4. C# 実装と PHP 実装の双方を同じフィクスチャで検証する運用。
+
+規範的な語（ MUST / SHOULD / MAY ）は日本語の「必須」「推奨」「任意」に対応する。
+
+---
+
+## 2. フィクスチャは language independent である
+
+フィクスチャは JSON であり、C# と PHP のどちらのコードも依存しない。フィクスチャが固定するのは **仕様の意味** であり、実装の内部状態ではない。
+
+この区別が形に出る場所が二つある。
+
+### 2.1 絶対値ではなく関係を固定する
+
+watermark はリポジトリごとの連番であり、その絶対値は **それまでに_push された履歴** に依存する。実装が違えば履歴も違うため、`"head_watermark": 10` のような絶対値を golden に書くと、片方の実装でしか通らないフィクスチャになる。
+
+そこで golden は **関係** を書く。
+
+| 書き方 | 意味 |
+|---|---|
+| `watermark_increased` | 前のケースの head watermark より大きい |
+| `watermark_unchanged` | 前のケースの head watermark と等しい |
+| `watermark_assigned` | 応答の head watermark と等しく、正である |
+| `integer_gt` / `integer_ge` / `integer_lt` / `integer_le` | 整数の大小関係 |
+| `array_length` | 配列の要素数 |
+| `array_contains_entry` / `array_excludes_entry` | 指定 id のエントリの有無 |
+| `entries_ordered_by_watermark` | 配列のエントリが watermark の昇順である |
+
+仕様が値を固定しているもの（HTTP ステータス、却下理由コード、原因リポジトリ名、sha256、秒数 900、claim_epoch の一致関係など）は、文字どおり値を書いてよい。
+
+### 2.2 各フィクスチャは自分のリポジトリを持つ
+
+基本仕様第1章のとおり、リポジトリ（`{name}.mewmew`）は独立した台帳である。フィクスチャが「前提とする台帳の状態」を `setup` として明示し、その台帳を自分のリポジトリに置く。
+
+| フィクスチャ | リポジトリ | 状態の由来 |
+|---|---|---|
+| `push.golden.json` | `push.mewmew` | `setup` がドメインツリー・マイルストーン・チケット・キュー項目・ノード登録を push する |
+| `pull.golden.json` | `pull.mewmew` | 同上 |
+| `queue.golden.json` | `queue.mewmew` | 同上 |
+| `dequeue.golden.json` | `dequeue.mewmew` | 同上（リース待ちのキュー項目を含む） |
+| `rules.cases.json` | `rules.mewmew` | 同上（規則ケースが参照するドメインノードを宣言） |
+
+これにより、各フィクスチャの `setup` がそのフィクスチャの台帳の全体であり、ケースが観測するものはケース自身が決めたものだけになる。実装が履歴をどう作っても結果は変わらない。
+
+### 2.3 シーケンス
+
+同じ `sequence` 名を持つケースは、記録された順に同じタワーへ送る。`watermark_increased` などの比較は、**同じシーケンスの直前のケース**の観測値に対して行う。`since=previous_head` は、直前のケースが観測した head watermark に harness が置き換える。
+
+シーケンス名は、ケースをまたいで成立する関係だけを入れる（冪等再送、リース期限切れ、差分 pull）。
+
+---
+
+## 3. フィクスチャセットの中身
+
+`tests/conformance/v1/` にある。
+
+| ファイル | 中身 |
+|---|---|
+| `manifest.json` | フィクスチャセットの版と、各ファイルの sha256。各ファイル-change を固定する。 |
+| `entries.canonical.json` | エントリ正規形のサンプル。全 kind の最小例と代表例、順序の例。 |
+| `push.golden.json` | Push の要求・応答。正常系・冪等再送・hash 不一致・id 衝突・expected-version 不一致・スコープ外・正本外・名前衝突・凍結・マウント先。 |
+| `pull.golden.json` | Pull の要求・応答。全量・差分・更新なし・スコープフィルタ・共通エントリ・不正 since・未認証。 |
+| `queue.golden.json` | Queue の要求・応答。ロール宛・プール宛・冪等再送・スコープ外・凍結・宛先なし/曖昧。 |
+| `dequeue.golden.json` | Dequeue の要求・応答。候補取得・冪等再 Dequeue・リース期限切れ・古い epoch の報告・スコープ外・凍結・epoch 単調増加。 |
+| `rules.cases.json` | 規則ケース集。スコープフィルタ・名前衝突・正本検査・可視性評価順・凍結。 |
+
+### 3.1 正規形（canonical form）
+
+基本仕様第13章 項目1 は「payload の正規形の定義」が未決であった。TOWER-0 はこれを次の形で固定した。**この決定は暫定であり、C# 実装完成后に突合して差分を仕様へ還元する**（第7章）。
+
+正規形 ID: `tower-canonical-json-v1`
+
+1. 前提となるものは payload の JSON 値 1 つ。
+2. オブジェクトのメンバは、名前 ascend（Unicode 符号位置の昇順）に並べる。入れ子も同じ。
+3. トークン間に空白を入れない。
+4. 文字列は JSON の最小エスケープ。`"` `\` と C0 制御文字だけをエスケープする。制御文字は `\u00XX`（小文字 hex）。それ以外は UTF-8 のまま出力する。
+5. 数値は整数のみ。小数点・指数・符号付き・先頭ゼロを認めない。
+6. `true` / `false` / `null` は JSON のリテラル。
+7. 配列の順序は意味を持つ。
+8. 文字列に Unicode 正規化を加えない。
+9. sha256 は、正規形の UTF-8 バイト列の SHA-256 を小文字 hex で表したもの。
+
+**payload の正規形が同一性の根拠である**（基本仕様第2章 2.3）。正規形の異なる payload は別々のエントリとして扱う。
+
+この規則は `entries.canonical.json` に「形式サンプル」として書き写し、`--self-test` が「記録された canonical_payload と sha256 が実際の規則と一致するか」を検査する。C# と PHP は同じ規則から同じ digest を出さなければならない。両実装の digest が食い違えば、どちらかの正規形実装が誤っている。
+
+### 3.2 アサーションの演算子
+
+golden は `expect` ブロックを持つ。
+
+```json
+"expect": {
+  "status": 200,
+  "headers": { "x-tower-protocol-version": "v1" },
+  "assertions": [
+    { "path": "$.results[0].status", "op": "equals", "value": "accepted" },
+    { "path": "$.head_watermark", "op": "watermark_increased" }
+  ]
+}
+```
+
+`path` は `$.a.b[0].c` 形式。`value` は、値そのもの、`$` で始まる同じ応答内のパス、または `previous_head` / `same_as_previous_item` などの前ケース参照にできる。演算子の全体は `push.golden.json` の `assertion_operators` に列挙してあり、`--self-test` が未知の演算子を検出する。
+
+---
+
+## 4. ハーネス
+
+`tests/conformance/ConformanceHarness/`（C# / .NET 10）。オニオン層で分ける。
+
+| 層 | 中身 |
+|---|---|
+| Domain | `CanonicalJson`（正規形と sha256）、フィクスチャの型、アサーションの型 |
+| Application | `FixtureSetLoader`（読むだけ）、`AssertionEvaluator`（評価）、`ConformanceRunner`（実行）、`FixtureConsistencyChecker`（自己検査）、`RuleOutcome`（規則ケースの判定） |
+| Infrastructure | `HttpTowerTransport`（HTTP 送信）、`StubTower`（参照タワー） |
+| Presentation | `Program`（CLI） |
+
+ハーネスは **対象の HTTP API を叩くだけ** で、実装の内部構造に依存しない。したがって C# 実装と PHP 実装を同じハーネスで検証できる。
+
+### 4.1 実行モード
+
+| モード | 目的 | 必要なもの |
+|---|---|---|
+| `--self-test` | フィクスチャそれ自身の整合性を検査する。タワー不要。 | なし |
+| `--verify-harness` | 参照タワーに対して走らせ、ハーネスが「正しい実装」を受け入れ「誤った実装」を検出できることを確かめる。 | なし |
+| `--base-url <url>` | 対象実装の HTTP API に対して適合スイートを走らせる。 | 対象実装と actor トークン |
+
+```sh
+# フィクスチャの自己検査（タワー不要）
+dotnet run --project tests/conformance/ConformanceHarness -- --self-test
+
+# ハーネス自体の検証（参照タワーを使う）
+dotnet run --project tests/conformance/ConformanceHarness -- --verify-harness
+
+# C# 実装に対する適合実行
+dotnet run --project tests/conformance/ConformanceHarness -- \
+  --base-url http://127.0.0.1:5080 --token "$TOKEN" \
+  --scope-token emulator="$TOKEN_EMULATOR" --scope-token sound="$TOKEN_SOUND" \
+  --report artifacts/conformance-cs.json --verbose
+
+# PHP 実装に対する適合実行（同じフィクスチャ、同じハーネス）
+dotnet run --project tests/conformance/ConformanceHarness -- \
+  --base-url http://127.0.0.1:8080 --token "$TOKEN" \
+  --scope-token emulator="$TOKEN_EMULATOR" --scope-token sound="$TOKEN_SOUND" \
+  --report artifacts/conformance-php.json --verbose
+```
+
+### 4.2 スコープごとのトークン
+
+フィクスチャは `scope` 名（`full` / `emulator` / `sound` / `external` / `frozen`）で要求を選ぶ。ハーネスは `--scope-token <name>=<token>` で名前とトークンを対応させる。`--token` は `scope` の指定がない要求のトークンである。
+
+**必須**: 対象実装は、スコープの異なるノードが **異なるトークン** を持つ形でなければならない。1 つのトークンですべてのスコープ_tests を回すと、スコープフィルタの検査が意味を持たない。
+
+### 4.3 終了コードと判定
+
+- 0: 全ケース通過。
+- 1: 1 つ以上のケースが失敗。
+- 2: 実行環境の問題（フィクスチャが見つからない、接続できない等）。
+
+ケースが失敗したときは、応答がどう違っていたかを `detail` に記す。失敗は **仕様への違反** として扱う。実装の意図が仕様と食い違うなら、実装ではなく仕様（またはフィクスチャ）を直す。手順は第7章。
+
+---
+
+## 5. フィクスチャの版管理規則
+
+### 5.1 フィクスチャの変更は仕様変更である
+
+フィクスチャは物差しである。物差しを動かして実装を通すことは、規格適合の証拠を偽ることになる。したがって:
+
+- フィクスチャの変更は **仕様変更として扱う**。基本仕様・ドメイン設計・この文書のいずれかに反映し、版を上げる。
+- 実装が仕様を満たさないためにフィクスチャを緩めるのは禁止する。仕様を満たさない実装は直さない。
+- 逆に、仕様が誤りだった場合は仕様を直し、その差分をこの文書に記録してからフィクスチャを直す。
+
+### 5.2 版番号
+
+フィクスチャセットの版は `MAJOR.MINOR.PATCH`（セマンティック versioning）。
+
+| 変更 | 版 |
+|---|---|
+| ケースの追加。既存のケースの意味が変わらない。 | PATCH を上げる |
+| 既存ケースのアサーションの意味が変わる（許容値の広狭、意味の広い演算子への変更）。 | MINOR を上げる |
+| 正規形の規則が変わる。アサーション演算子の意味が変わる。ケースの削除。プローブの形式が変わる。 | MAJOR を上げる |
+
+版は `manifest.json` の `conformance_version` と全フィクスチャファイルの `conformance_version` に写在する。両者は常に一致していなければならない。
+
+### 5.3 変更の手続き
+
+1. **影響の特定**: 変更が基本仕様・ドメイン設計のどれに対応するかを `spec_refs` に書く。該当なしは不可（該当なしは仕様化の不足を意味する）。
+2. **版の決定**: 5.2 の表に従う。
+3. **決定の記録**: この文書の「改訂履歴」に、版・日付・変更内容・理由・対応する仕様の節を書く。
+4. **正本の更新**: 仕様文書を更新する（TOWER-0 の場合、その差分は M1 の仕様改正チケット 起票の対象）。
+5. **フィクスチャの更新**: ケースと manifest を更新し、`manifest.json` の各ファイルの sha256 を再計算する。
+6. **自己検査**: `--self-test` が通ることを確認する（manifest の digest、正規形、アサーションの妥当性）。
+7. **回帰**: `--verify-harness` が通ることを確認する（参照タワーは引き続き全ケースを通し、欠陥検出zure continues to work）。
+8. **レビュー**: 監査者が差分を確認し、承認する。
+
+### 5.4 manifest
+
+`manifest.json` は、各フィクスチャファイルの sha256 を固定する。ハーネスの `--self-test` はこの digest を検査する。**フィクスチャファイルを変更したら manifest の digest を必ず更新する**。digest を更新せずにフィクスチャを変えると、`--self-test` が失敗する。
+
+manifest が固定するものは「ファイルの内容」であって「意味」ではない。意味が変わったときは版を上げることで、その変更が明示される。
+
+---
+
+## 6. 二重実装の運用
+
+ドメイン設計第9章 9.2 の定めどおり、タワーは C# と PHP の両方で実装し、同一の適合スイートを通ることが合格条件である。
+
+1. **順序**: 「フィクスチャ確定 → PHP 実装 → C# 実装」。片方だけ先行して仕様解釈が乖離することを防ぐ。C# と PHP の同一ステージの遅れは 1 ステージ以内。
+2. **同じフィクスチャ**: 両実装は `tests/conformance/v1/` の同じフィクスチャを使う。実装ごとのフィクスチャを作らない（作ると物差しが二重になる）。
+3. **判定の記録**: 実装ごとの実行結果を `--report` で JSON に出し、台帳（report エントリ＋claims）へ記録する。
+4. **差異の扱い**: 両実装の判定が食い違う場合、まず **仕様かフィクスチャの不備** を疑う。実装の片方だけ 通るなら、その実装か仕様かフィクスチャのどれかが誤っている。C# が基準だが、C# が常に正しいとは限らない（TOWER-0 のフィクスチャが仕様と食い違っている可能性を含む）。
+
+### 6.1 生成物との突合（推奨 (c) ハイブリッドの運用）
+
+ドメイン設計第10章 項目8 は適合フィクスチャの生成方法として (c) ハイブリッドを推奨し、次の運用を定めている。
+
+- **TOWER-0 の初版フィクスチャは仕様からの手書き**（本チケット做的事情）。PHP 先行の順序と矛盾しない。
+- **C# 実装ができた段階で、生成物と突合する**。C# 実装が「仕様どおりに動いたときに何が起きるか」を代表する実装として、その出力をフィクスチャの候補とする。
+- 突合で差分が出た場合、**差分を仕様へ還元**する。仕様を直してからフィクスチャを直す。実装が誤っている場合は実装を直す。順序は「仕様 → フィクスチャ」で、逆はしない。
+- この運用の記録は `docs/tower/conformance.md` の改訂履歴に残す。
+
+---
+
+## 7. 現時点で確定していないこと
+
+フィクスチャは、仕様が未決の箇所に **仮の決め方** を置いている。それらは以下である。C# 実装との突合で得た差分をここへ反映する。
+
+| 項目 | 仮の決め方 | 根拠 |
+|---|---|---|
+| payload の正規形 | `tower-canonical-json-v1`（3.1） | 基本仕様第13章 項目1 が未決。规范建议 (a)「JSON の正規化形式を定めて採用する」に相当する。 |
+| 応答のエラー形式 | `{"code": ..., "detail": ..., "status": "error"}`。code は snake_case | 基本仕様第13章 項目3 が未決。MeOwVERsE の既存のエラー DTO（`{code, kind, message, details}`）に寄せた。 |
+| 応答ヘッダの版名 | `x-tower-protocol-version` | 基本仕様第3章 1 は「パスと応答ヘッダの両方に版コードを入れる」とだけ決めている。名称は未決。 |
+| Queue のエンドポイント | `POST /{name}.mewmew/api/v1/queue`（.Push の別経路ではなく、同義の入口） | 基本仕様第3章 3.4 は「実体は queue-item エントリの Push であり、別経路は作らない」と決定している。別経路を作らない以上、入口は Push と同じ結果を返す。 |
+| 可視性評価のプローブ | `GET /{name}.mewmew/api/v1/visibility`。評価対象ticket・label・milestone・domain と、比較対象のルール集合を渡す | 基本仕様第9章 9.3 は評価順と private 優先を決めるが、API の形は決めていない。 |
+| リース期限切れの起こし方 | タワーのテストフック（`POST .../api/v1/test/expire-leases`） | 基本仕様第3章 3.5 は「タワーの時計を正とする」と決めるが、時計を進める手段は決めていない。実運用に害のないテスト用入口を前提にした。 |
+| claim の形式 | `payload: {claim_epoch, queue_item_id}`。`claim-evidence` は別 kind | 基本仕様第2章 2.2 は kind の一覧だけを決める。payload の内部形状は決していない。 |
+
+いずれも **TOWER-1 の実装時に確定する**。確定のときは、この表を書き換え、仕様側に対応する節（該当なしなら「確定なし」を明記する）を起票する。
+
+---
+
+## 8. 改訂履歴
+
+| 版 | 日付 | 変更 | 理由 |
+|---|---|---|---|
+| 1.1.0 | 2026-12-14 | フィクスチャセットを 1.1.0 へ。golden を「絶対的な応答記録」から「アサーション」へ変更し、リポジトリ単位の `setup` とシーケンスを導入。`manifest.json` を追加。 | 絶対 watermark と絶対的な台帳は実装ごとの履歴に依存し、二重実装の物差しにならないことが分かったため。 |
+| 1.0.0 | 2026-12-14 | 初版。`entries.canonical.json` / `push` / `pull` / `queue` / `dequeue` / `rules.cases` とハーネスの骨格。 | TOWER-0 の初版フィクスチャ（仕様からの手書き）。 |
+
+---
+
+## 9. 参照
+
+- [基本仕様 v1.0](TOWER_spec.md)
+- [ドメイン設計 companion](TOWER_domain_design.md)
+- フィクスチャ置き場: `tests/conformance/v1/`
+- ハーネス: `tests/conformance/ConformanceHarness/`
+- 指示書: `docs/instructions/TOWER-0_instruction.md`
+- 作業報告: `docs/instructions/TOWER-0_worker-report.md`
+
+以上。

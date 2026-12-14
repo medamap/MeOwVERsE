@@ -1,0 +1,50 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_set": "tower-conformance",
+  "spec_refs": [
+    "TOWER_spec.md",
+    "TOWER_domain_design.md"
+  ],
+  "notes": [
+    "The manifest pins the digest of every fixture file. The harness verifies these digests in --self-test mode.",
+    "A change to a fixture file is a specification change. See docs/tower/conformance.md."
+  ],
+  "files": [
+    {
+      "name": "entries.canonical.json",
+      "fixture_id": "entries.canonical",
+      "sha256": "9fe484aa79653a893808b726e449da4681527728831085f723f087427d1412d5",
+      "cases": 32
+    },
+    {
+      "name": "push.golden.json",
+      "fixture_id": "push.golden",
+      "sha256": "c13d7e6e55eadfc81f110d0ac4250f0b22ff6de021f039d590917e182c1077ee",
+      "cases": 13
+    },
+    {
+      "name": "pull.golden.json",
+      "fixture_id": "pull.golden",
+      "sha256": "d1310e72d8f96f3a23161a4c1c070b325b03b21313c203c92490b4453a18168b",
+      "cases": 8
+    },
+    {
+      "name": "queue.golden.json",
+      "fixture_id": "queue.golden",
+      "sha256": "6d939a9b164b49e39988179d204072a8de6cb300b627ef95d0fd70297862fc63",
+      "cases": 7
+    },
+    {
+      "name": "dequeue.golden.json",
+      "fixture_id": "dequeue.golden",
+      "sha256": "fc73ad3f2997248e019ea16289bdffb3acd8fe8415f689ee1de88793cdab18ca",
+      "cases": 8
+    },
+    {
+      "name": "rules.cases.json",
+      "fixture_id": "rules.cases",
+      "sha256": "5a2e13b8ca279aa5343af59331298db832db484516c5945b44bb25af525c4d28",
+      "cases": 23
+    }
+  ]
+}
