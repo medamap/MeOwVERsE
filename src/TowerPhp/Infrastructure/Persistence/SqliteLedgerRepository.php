@@ -174,6 +174,7 @@ final class SqliteLedgerRepository implements ILedgerRepository
             $this->recordDomainState($entry);
             $this->recordTicket($entry);
             $this->recordVisibilityRule($entry);
+            $this->recordStateTransition($entry);
 
             return new Entry(
                 $entry->id,
@@ -260,6 +261,19 @@ final class SqliteLedgerRepository implements ILedgerRepository
         $statement->execute([':repository' => $this->repository, ':ticket_id' => $ticketId]);
         $value = $statement->fetchColumn();
         return $value === false ? null : (int) $value;
+    }
+
+    public function advanceTicketVersion(string $ticketId): void
+    {
+        // The version only moves forward: a transition that the tower accepted moves the ticket
+        // to the next version and never back (spec 3.6).
+        $this->database->connection()->prepare(
+            'UPDATE ticket_domains SET version = version + 1
+              WHERE repository = :repository AND ticket_id = :ticket_id'
+        )->execute([
+            ':repository' => $this->repository,
+            ':ticket_id' => $ticketId,
+        ]);
     }
 
     public function claimEpochOfTicket(string $ticketId): ?int
@@ -600,6 +614,25 @@ final class SqliteLedgerRepository implements ILedgerRepository
             ':ticket' => $entry->ticketId,
             ':domain' => $domainId,
         ]);
+    }
+
+    /**
+     * Moves the ticket of an accepted state transition to its next version.
+     *
+     * The tower is the authority of the state transition (spec 4.1), so the version of the ticket
+     * moves when the tower records the transition. The move happens in the same transaction as the
+     * append, so a version and the transition that caused it are recorded together or not at all.
+     *
+     * A transition whose ticket the ledger does not know changes no version: the ticket is
+     * registered by its own ticket entry, and a transition that arrives before it is not a
+     * transition of a known state.
+     */
+    private function recordStateTransition(Entry $entry): void
+    {
+        if (!EntryKind::isStateTransition($entry->kind) || $entry->ticketId === null) {
+            return;
+        }
+        $this->advanceTicketVersion($entry->ticketId);
     }
 
     /**

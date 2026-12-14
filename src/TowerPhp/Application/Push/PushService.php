@@ -9,6 +9,7 @@ use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Entries\EntryKind;
 use MeOwVERsE\TowerPhp\Domain\Entries\RejectionReason;
+use MeOwVERsE\TowerPhp\Domain\Entries\TicketVersion;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
 use MeOwVERsE\TowerPhp\Domain\Scope\NameRules;
@@ -57,6 +58,24 @@ final class PushService
 
     /**
      * Inspects one entry and applies it when it passes every check.
+     *
+     * The order of the checks is the one the base specification 3.3 fixes, with the scope and
+     * authority checks of the domain design 4.2 inserted after the hash check:
+     *
+     * 1. the authentication and the permission of the actor, which happens before the entries are
+     *    read at all,
+     * 2. the duplicate of the id, which is the idempotency rule of the spec 2.3,
+     * 3. the sha256 of the entry against the canonical form of its payload,
+     * 4. the scope of the issuing node,
+     * 5. the authority of the repository for the domain of the entry,
+     * 6. the state transition, which carries the expected version.
+     *
+     * The shape of the entry itself is checked before the identity of the entry, because an entry
+     * without an id or without a kind cannot be looked up in the ledger at all. A malformed entry
+     * is therefore reported as an invalid entry, whatever else it breaks.
+     *
+     * An entry that fails an earlier check is not evaluated by the later checks, and the reported
+     * reason is the first failing check.
      */
     private function inspect(
         ILedgerRepository $repository,
@@ -64,6 +83,13 @@ final class PushService
         Scope $scope,
         Entry $entry,
     ): PushResult {
+        // The shape of the entry itself. An entry that carries no id, no kind, an unknown kind or
+        // no sha256 cannot be recorded, so it is refused before it is looked up (spec 2.1).
+        $malformation = $entry->malformation();
+        if ($malformation !== null) {
+            return PushResult::rejected($entry, RejectionReason::INVALID_ENTRY, $malformation);
+        }
+
         // 2. The duplicate of the id. The identity of an entry is the pair of its id and its
         //    sha256, so the same id with the same digest is a duplicate and the same id with
         //    another digest is a conflict.
@@ -147,19 +173,9 @@ final class PushService
 
         // 6. The state transition. The tower never retries and never overwrites on its own
         //    (spec 3.6).
-        $expectedVersion = $this->expectedVersionOf($entry);
-        if ($expectedVersion !== null && $entry->ticketId !== null) {
-            $current = $repository->versionOfTicket($entry->ticketId);
-            if ($current !== null && $current !== $expectedVersion) {
-                return PushResult::rejected(
-                    $entry,
-                    RejectionReason::VERSION_MISMATCH,
-                    'The expected version does not match the current version of the ticket.',
-                    null,
-                    $expectedVersion,
-                    $current,
-                );
-            }
+        $version = $this->checkExpectedVersion($repository, $entry);
+        if ($version !== null) {
+            return $version;
         }
 
         // A report that carries a claim epoch older than the current epoch of the queue item
@@ -179,6 +195,57 @@ final class PushService
 
         $accepted = $repository->append($entry);
         return PushResult::accepted($entry, (int) $accepted->watermark);
+    }
+
+    /**
+     * The optimistic concurrency of a state transition entry (spec 3.6).
+     *
+     * A state transition carries the version the client believes to be current. The tower refuses
+     * the entry when that belief does not hold, and it never retries and never overwrites on its
+     * own. A transition that carries no expected version at all is refused as well, because the
+     * client cannot have seen the current state.
+     *
+     * The check applies to the entries that carry a state transition. An entry of another kind
+     * that happens to carry an expected version is not a transition and is not guarded by it.
+     *
+     * @return PushResult|null The rejection, or null when the entry may proceed.
+     */
+    private function checkExpectedVersion(ILedgerRepository $repository, Entry $entry): ?PushResult
+    {
+        if (!$entry->isStateTransition()) {
+            return null;
+        }
+        if (!$entry->hasWellFormedExpectedVersion()) {
+            return PushResult::rejected(
+                $entry,
+                RejectionReason::MISSING_EXPECTED_VERSION,
+                'A state transition entry carries the version the client believes to be current.',
+            );
+        }
+        if ($entry->ticketId === null) {
+            // A transition without a target ticket changes no ticket, so there is no version to
+            // compare against. The entry is malformed in that case.
+            return PushResult::rejected(
+                $entry,
+                RejectionReason::INVALID_ENTRY,
+                'A state transition entry belongs to a ticket.',
+            );
+        }
+
+        $expected = $entry->expectedVersion();
+        $current = $repository->versionOfTicket($entry->ticketId);
+        $version = new TicketVersion($current ?? TicketVersion::INITIAL);
+        if (!$version->accepts($expected)) {
+            return PushResult::rejected(
+                $entry,
+                RejectionReason::VERSION_MISMATCH,
+                'The expected version does not match the current version of the ticket.',
+                null,
+                $expected,
+                $version->current,
+            );
+        }
+        return null;
     }
 
     /**
@@ -300,13 +367,5 @@ final class PushService
     {
         $node = $tree->find($domainId);
         return $node !== null && $node->isFrozen();
-    }
-
-    /**
-     * The expected version the entry carries, when it carries one.
-     */
-    private function expectedVersionOf(Entry $entry): ?int
-    {
-        return $entry->expectedVersion();
     }
 }

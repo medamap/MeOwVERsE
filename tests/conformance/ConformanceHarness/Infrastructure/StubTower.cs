@@ -179,6 +179,16 @@ public sealed class StubTower : IDisposable
             var payload = entry["payload"];
             var actual = CanonicalDigest(payload);
 
+            // The shape of the entry itself. An entry without an id, without a kind, with a kind
+            // the tower does not know or without a sha256 cannot be recorded, so it is refused
+            // before it is looked up (spec 2.1 and 2.2).
+            var malformation = MalformationOf(id, kind, declared, payload);
+            if (malformation is not null)
+            {
+                results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "invalid_entry", ["detail"] = malformation, ["sha256"] = declared });
+                continue;
+            }
+
             var existing = ledger.Entries.FirstOrDefault(candidate => candidate.Id == id);
             if (existing is not null)
             {
@@ -291,13 +301,41 @@ public sealed class StubTower : IDisposable
                     rule["value"]?.GetValue<string>() ?? "private"));
             }
 
-            // A state transition entry carries the version the client believes to be current.
-            var expectedVersion = payload is JsonObject map2 && map2["expected_version"] is { } expected
-                ? expected.GetValue<long>() : (long?)null;
-            if (_defect != "version" && expectedVersion is not null && ticketId is not null)
+            // A state transition carries the version the client believes to be current. The tower
+            // refuses the entry when that belief does not hold, and it never retries and never
+            // overwrites on its own (spec 3.6). A transition that carries no expected version at
+            // all is refused as well, because the client cannot have seen the current state.
+            var advancesVersion = false;
+            if (IsStateTransition(kind))
             {
+                var expected = payload is JsonObject transition && transition["expected_version"] is { } value
+                    ? value.GetValue<long>() : (long?)null;
+                if (expected is null)
+                {
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = id,
+                        ["status"] = "rejected",
+                        ["reason"] = "missing_expected_version",
+                        ["detail"] = "A state transition entry carries the version the client believes to be current.",
+                        ["sha256"] = declared
+                    });
+                    continue;
+                }
+                if (ticketId is null)
+                {
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = id,
+                        ["status"] = "rejected",
+                        ["reason"] = "invalid_entry",
+                        ["detail"] = "A state transition entry belongs to a ticket.",
+                        ["sha256"] = declared
+                    });
+                    continue;
+                }
                 var current = ledger.TicketVersions.TryGetValue(ticketId, out var version) ? version : 1;
-                if (current != expectedVersion)
+                if (_defect != "version" && current != expected)
                 {
                     results.Add(new JsonObject
                     {
@@ -305,12 +343,13 @@ public sealed class StubTower : IDisposable
                         ["status"] = "rejected",
                         ["reason"] = "version_mismatch",
                         ["detail"] = "The expected version does not match the current version of the ticket.",
-                        ["expected_version"] = expectedVersion,
+                        ["expected_version"] = expected,
                         ["current_version"] = current,
                         ["sha256"] = declared
                     });
                     continue;
                 }
+                advancesVersion = true;
             }
 
             // A report that carries a claim epoch older than the current epoch of the queue item
@@ -341,6 +380,14 @@ public sealed class StubTower : IDisposable
                 entry["ticket_id"]?.GetValue<string>(), entry["actor_id"]?.GetValue<string>(),
                 entry["created_at"]?.GetValue<string>(), payload);
             ledger.Entries.Add(record);
+            // The tower is the authority of the state transition (spec 4.1), so the version of the
+            // ticket moves when the tower records the transition. The move happens after every
+            // check has passed, so a refused entry leaves the version where it was.
+            if (advancesVersion && ticketId is not null)
+            {
+                var current = ledger.TicketVersions.TryGetValue(ticketId, out var version) ? version : 1;
+                ledger.TicketVersions[ticketId] = current + 1;
+            }
             results.Add(new JsonObject { ["id"] = id, ["status"] = "accepted", ["sha256"] = declared, ["watermark"] = watermark });
         }
         Write(context.Response, 200, new JsonObject { ["results"] = results, ["head_watermark"] = ledger.Watermark });
@@ -470,6 +517,32 @@ public sealed class StubTower : IDisposable
             ["lease"] = LeaseOf(candidate)
         });
     }
+
+    /// <summary>
+    /// The reason the entry itself is malformed, or null when the entry is well formed.
+    /// The entry carries an id, a kind the tower knows, a sha256 and a payload that is a JSON
+    /// object (spec 2.1 and 2.2).
+    /// </summary>
+    private static string? MalformationOf(string id, string kind, string sha256, JsonNode? payload)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return "The entry carries no id.";
+        if (string.IsNullOrWhiteSpace(kind)) return "The entry carries no kind.";
+        if (!KnownKinds.Contains(kind)) return $"The kind {kind} is not one the tower knows.";
+        if (string.IsNullOrWhiteSpace(sha256)) return "The entry carries no sha256.";
+        if (payload is not JsonObject) return "The payload of the entry must be a JSON object.";
+        return null;
+    }
+
+    /// <summary>Whether the kind carries a state transition (spec 3.6 and 4.1).</summary>
+    private static bool IsStateTransition(string kind) => kind == "verdict";
+
+    /// <summary>The kinds the tower knows (spec 2.2 and domain design 2.1 and 7.1).</summary>
+    private static readonly HashSet<string> KnownKinds = new(StringComparer.Ordinal)
+    {
+        "domain", "milestone", "ticket", "instruction", "queue-item", "claim", "report",
+        "claim-evidence", "verdict", "event", "node", "boundary", "mount",
+        "transfer-request", "transfer-approval", "visibility-rule"
+    };
 
     /// <summary>Returns the leases that have expired to the queue.</summary>
     private static void ReclaimExpired(Ledger ledger)

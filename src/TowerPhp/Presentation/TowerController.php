@@ -147,12 +147,17 @@ final class TowerController
         $entries = [];
         foreach ($body['entries'] as $wire) {
             if (!is_array($wire)) {
+                // An entry that is not a JSON object has no id and no kind, so it cannot even be
+                // reported per entry. The whole request is refused in that case.
                 return HttpResponse::error(
                     400,
                     'invalid_request',
                     'Every entry of a push must be a JSON object.'
                 );
             }
+            // An entry whose shape the tower cannot accept is not refused here: the inspection of
+            // the push reports it per entry with the reason invalid_entry, so that one malformed
+            // entry does not fail the whole batch (spec 3.3).
             $entries[] = Entry::fromWire($wire);
         }
 

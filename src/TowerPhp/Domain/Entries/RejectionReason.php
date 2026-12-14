@@ -25,6 +25,8 @@ final class RejectionReason
     public const NAME_CONFLICT = 'name_conflict';
     /** The expected version does not match the current version of the target ticket. */
     public const VERSION_MISMATCH = 'version_mismatch';
+    /** A state transition entry carries no expected version at all. */
+    public const MISSING_EXPECTED_VERSION = 'missing_expected_version';
     /** The domain is frozen for a transfer. */
     public const DOMAIN_FROZEN = 'domain_frozen';
     /** The domain was delegated and its authority is another repository. */

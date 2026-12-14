@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.1.1",
+  "conformance_version": "1.2.0",
   "fixture_id": "push.golden",
   "title": "Push request and response goldens",
   "spec_refs": [
@@ -20,6 +20,21 @@
         "id": "tower-version-header-v1",
         "item": "The name of the response header that carries the protocol version code.",
         "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-ticket-version-v1",
+        "item": "The version of a ticket: it starts at 1 and moves forward by one for every state transition the tower accepts.",
+        "decided_in": "conformance.md#第7章-72"
+      },
+      {
+        "id": "tower-expected-version-required-v1",
+        "item": "A state transition entry must carry an expected version. An entry that does not is rejected with the reason missing_expected_version.",
+        "decided_in": "conformance.md#第7章-72"
+      },
+      {
+        "id": "tower-invalid-entry-v1",
+        "item": "A malformed entry is rejected per entry with the reason invalid_entry. It does not fail the whole batch.",
+        "decided_in": "conformance.md#第7章-72"
       }
     ]
   },
@@ -263,7 +278,9 @@
     "version_mismatch": "The expected-version does not match the current version of the target ticket.",
     "domain_frozen": "The domain is frozen for a transfer.",
     "mounted_elsewhere": "The domain was delegated and its authority is another repository.",
-    "stale_claim_epoch": "The report carries a claim epoch older than the current epoch of the queue item."
+    "stale_claim_epoch": "The report carries a claim epoch older than the current epoch of the queue item.",
+    "missing_expected_version": "A state transition entry carries no expected version, so the optimistic concurrency cannot guard it.",
+    "invalid_entry": "The entry itself is malformed: it carries no id, no kind, a kind the tower does not know, no sha256 or a payload that is not a JSON object."
   },
   "assertion_operators": {
     "equals": "The value at the path is the given value.",
@@ -954,6 +971,630 @@
           }
         ]
       }
+    },
+    {
+      "case_id": "push.accept.expected_version_match",
+      "case_type": "expected_version_match",
+      "note": "A state transition entry whose expected version is the version the tower holds is accepted. The tower records the transition and moves the ticket to the next version.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3020",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 1
+              },
+              "sha256": "5123e72d2907bbd57809e39201dff87de42e6cc062c1e6919d6a7f796d3a45e6",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3020"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "5123e72d2907bbd57809e39201dff87de42e6cc062c1e6919d6a7f796d3a45e6"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.reject.expected_version_stale",
+      "case_type": "expected_version_mismatch",
+      "note": "A state transition entry whose expected version is older than the version the tower holds is rejected with the reason version_mismatch. The tower does not retry and does not overwrite the state of the ticket.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3021",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 1
+              },
+              "sha256": "5123e72d2907bbd57809e39201dff87de42e6cc062c1e6919d6a7f796d3a45e6",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "version_mismatch"
+          },
+          {
+            "path": "$.results[0].expected_version",
+            "op": "equals",
+            "value": 1
+          },
+          {
+            "path": "$.results[0].current_version",
+            "op": "equals",
+            "value": 2
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.accept.expected_version_current",
+      "case_type": "expected_version_match",
+      "note": "A state transition entry that carries the version the tower reported is accepted, so the client can proceed after it has learned the current version.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3022",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 2
+              },
+              "sha256": "30f5c0c0f3f93437544d8e4c64ea731e1856800a614bd0b834cfe941b4a0a1b9",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "30f5c0c0f3f93437544d8e4c64ea731e1856800a614bd0b834cfe941b4a0a1b9"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.reject.expected_version_missing",
+      "case_type": "missing_expected_version",
+      "note": "A state transition entry that carries no expected version at all is rejected. The client cannot have seen the current state of the ticket, so the tower does not let the transition through unguarded.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3023",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept"
+              },
+              "sha256": "4d9bd2891154b653331bb99c425f67a8429ad29dfd6386d3bfb33f031afb98aa",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "missing_expected_version"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.reject.hash_mismatch_not_in_scope",
+      "case_type": "hash_mismatch",
+      "note": "The declared sha256 does not match the canonical form of the payload. The hash check comes before the scope check, so the reason is hash_mismatch even though the domain of the entry is outside the scope of the issuing node as well.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3024",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M7",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m7",
+                "title": "M7"
+              },
+              "sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "hash_mismatch"
+          },
+          {
+            "path": "$.results[0].detail",
+            "op": "present"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_inspection_order",
+      "scope": "sound"
+    },
+    {
+      "case_id": "push.reject.scope_before_authority",
+      "case_type": "out_of_scope",
+      "note": "The domain of the entry is outside the scope of the issuing node and its authority is another repository as well. The scope check comes before the authority check, so the reason is out_of_scope.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3025",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M8",
+                "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m8",
+                "title": "M8"
+              },
+              "sha256": "7c4e50aae2572c1f7a6ff0c751adc83224892ab8bd3ecb956b3179ca8de7f183"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "out_of_scope"
+          },
+          {
+            "path": "$.results[0].authority_repository",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_inspection_order",
+      "scope": "sound"
+    },
+    {
+      "case_id": "push.idempotent.resend_after_acceptance",
+      "case_type": "idempotent_resend",
+      "note": "Pushing an entry that the tower has already accepted again collapses it into a duplicate. The entry is not recorded twice and the watermark of the ledger does not move.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3022",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 2
+              },
+              "sha256": "30f5c0c0f3f93437544d8e4c64ea731e1856800a614bd0b834cfe941b4a0a1b9",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "duplicate"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "30f5c0c0f3f93437544d8e4c64ea731e1856800a614bd0b834cfe941b4a0a1b9"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "present"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.reject.resend_after_refusal",
+      "case_type": "version_mismatch",
+      "note": "Pushing an entry that the tower has refused again is inspected again and is refused again with the same reason. A refused entry is not recorded, so nothing collapses.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3026",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 99
+              },
+              "sha256": "91465e54c1f0d1f1e0ec7beb5bc7f387ae7b7a0e0ec1adedc88b34516101e489",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "version_mismatch"
+          },
+          {
+            "path": "$.results[0].expected_version",
+            "op": "equals",
+            "value": 99
+          },
+          {
+            "path": "$.results[0].current_version",
+            "op": "present"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.accept.batch_with_state_transition",
+      "case_type": "mixed_batch",
+      "note": "A batch that mixes accepted entries with a state transition that is refused is reported per entry. The refused entry does not stop the batch and the accepted entries are recorded.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3027",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M9",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m9",
+                "title": "M9"
+              },
+              "sha256": "a6d637159943b4e0e5d66f469ba49669955e712d600b58e1ce8f0c7180602422"
+            },
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3029",
+              "kind": "verdict",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "decision": "reject",
+                "expected_version": 99
+              },
+              "sha256": "0cfec370798669900c057ee88ee35cab546452a6d33e7e406f437c2230134469",
+              "ticket_id": "TOWER-0001"
+            },
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3028",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M10",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m10",
+                "title": "M10"
+              },
+              "sha256": "b274616199e53ad5fa2e5c25d61b023ae6061d3ecc6e2a61f93e14e496019ba4"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 3
+          },
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3027"
+          },
+          {
+            "path": "$.results[1].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[1].reason",
+            "op": "equals",
+            "value": "version_mismatch"
+          },
+          {
+            "path": "$.results[1].expected_version",
+            "op": "equals",
+            "value": 99
+          },
+          {
+            "path": "$.results[2].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[2].id",
+            "op": "equals",
+            "value": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3028"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.accept.batch_with_hash_mismatch",
+      "case_type": "hash_mismatch",
+      "note": "A batch that mixes an accepted entry with an entry whose declared sha256 does not match the canonical form of its payload is reported per entry. The refused entry does not stop the batch.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d302a",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M11",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m11",
+                "title": "M11"
+              },
+              "sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            },
+            {
+              "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d302b",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T02:00:00.000Z",
+              "payload": {
+                "display_name": "M12",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m12",
+                "title": "M12"
+              },
+              "sha256": "a67f79da13ecb6caa01cf2b19febff7c2cfaeb0adb055ca5d25fc0b0bb1a9088"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 2
+          },
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "hash_mismatch"
+          },
+          {
+            "path": "$.results[1].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[1].id",
+            "op": "equals",
+            "value": "018f4c3c-0000-7a3e-9c55-2b8e1f0d302b"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "sequence": "push_concurrency"
     }
   ],
   "repository": "push"

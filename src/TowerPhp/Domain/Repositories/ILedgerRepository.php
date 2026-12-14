@@ -62,8 +62,19 @@ interface ILedgerRepository
 
     /**
      * The current version of a ticket, or null when the ticket is not known.
+     *
+     * A ticket that exists has the version 1. Every state transition the tower accepts moves the
+     * ticket to the next version, so the version tells the client whether the state it saw is
+     * still the current one (spec 3.6).
      */
     public function versionOfTicket(string $ticketId): ?int;
+
+    /**
+     * Moves a ticket to its next version.
+     *
+     * The tower calls this when it accepts a state transition. The version only moves forward.
+     */
+    public function advanceTicketVersion(string $ticketId): void;
 
     /**
      * The current claim epoch of a ticket, or null when the ticket is not known.
