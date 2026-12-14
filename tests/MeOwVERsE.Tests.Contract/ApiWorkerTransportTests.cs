@@ -22,7 +22,7 @@ public sealed class ApiWorkerTransportTests
 
     private sealed class Fixture : IAsyncDisposable
     {
-        private readonly HttpListener listener = new();
+        private readonly HttpListener listener;
         private readonly Task server;
         private readonly CancellationTokenSource stop = new();
         private readonly List<Task> handlers = [];
@@ -33,10 +33,22 @@ public sealed class ApiWorkerTransportTests
         public Func<HttpListenerContext, Task> Handle { get; set; } = context => Respond(context, 200, Reply);
         public Fixture()
         {
-            using var port = new TcpListener(IPAddress.Loopback, 0);
-            port.Start(); var number = ((IPEndPoint)port.LocalEndpoint).Port; port.Stop();
-            BaseUri = new($"http://127.0.0.1:{number}/v1/");
-            listener.Prefixes.Add($"http://127.0.0.1:{number}/"); listener.Start();
+            // Picking a free port and binding it are two separate steps, so a parallel
+            // test process can claim the port in between (observed 2026-12-14: the full
+            // suite failed once with HttpListenerException "Address already in use").
+            // Retry with a fresh port and listener instead of failing the fixture.
+            for (var attempt = 0; ; attempt++)
+            {
+                using var port = new TcpListener(IPAddress.Loopback, 0);
+                port.Start(); var number = ((IPEndPoint)port.LocalEndpoint).Port; port.Stop();
+                var candidate = new HttpListener();
+                candidate.Prefixes.Add($"http://127.0.0.1:{number}/");
+                try { candidate.Start(); }
+                catch (HttpListenerException) when (attempt < 9) { candidate.Close(); continue; }
+                listener = candidate;
+                BaseUri = new($"http://127.0.0.1:{number}/v1/");
+                break;
+            }
             Store = new(DirectoryPath);
             server = Task.Run(async () =>
             {

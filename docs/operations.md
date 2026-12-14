@@ -759,3 +759,7 @@ same diagnostics. Findings remain visible for the provider lifetime, including
 after the underlying store has emptied; counters reset on process restart.
 OtherGroup transmission across processes/machines remains deferred under MV5
 §6.3/§7 because no current deployment has a second machine.
+
+## テストスイートのポート競合対策（TEST-FLAKE-1、2026-12-14）
+
+`ApiWorkerTransportTests` のフィクスチャは、空きポートを `TcpListener` で探してから `HttpListener` をその番号で起動する。この2段階の間に並行テストプロセスが同じポートを掴むと `HttpListenerException: Address already in use` でフィクスチャ生成が落ちる（2026-12-14 の全スイート実行で Contract 502件中1件が実際に失敗し、単独再実行では 36/36 通過した）。対策として、フィクスチャはポートの取り直しとリスナ再生成を最大10回まで再試行する。同型の「ポートを探して子プロセスへ渡す」形は E2E の `NyajestyTests`／`Style3HostTests` にも残っており、そちらで実測の失敗が出たら同じ再試行方針で直す。
