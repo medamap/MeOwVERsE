@@ -26,6 +26,9 @@ public static class RejectionReason
     /// <summary>The expected version does not match the current version of the target ticket.</summary>
     public const string VersionMismatch = "version_mismatch";
 
+    /// <summary>A state transition entry carries no expected version at all.</summary>
+    public const string MissingExpectedVersion = "missing_expected_version";
+
     /// <summary>The domain is frozen for a transfer.</summary>
     public const string DomainFrozen = "domain_frozen";
 

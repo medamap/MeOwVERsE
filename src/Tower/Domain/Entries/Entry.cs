@@ -21,8 +21,12 @@ public sealed class Entry
     /// <param name="payload">The kind specific content.</param>
     /// <param name="sha256">The sha256 of the canonical form of the payload.</param>
     /// <param name="watermark">The watermark the tower assigned, when it accepted the entry.</param>
+    /// <param name="payloadIsObject">
+    /// Whether the payload of the entry is a JSON object. An entry that carries a payload that is
+    /// not an object is malformed, so the fact is carried with the entry.
+    /// </param>
     public Entry(string id, string kind, string? ticketId, string? actorId, string? createdAt,
-        JsonElement payload, string sha256, int? watermark = null)
+        JsonElement payload, string sha256, int? watermark = null, bool payloadIsObject = true)
     {
         Id = id;
         Kind = kind;
@@ -32,6 +36,7 @@ public sealed class Entry
         Payload = payload;
         Sha256 = sha256;
         Watermark = watermark;
+        PayloadIsObject = payloadIsObject;
     }
 
     /// <summary>The identity of the entry.</summary>
@@ -58,17 +63,28 @@ public sealed class Entry
     /// <summary>The watermark the tower assigned, when it accepted the entry.</summary>
     public int? Watermark { get; }
 
+    /// <summary>Whether the payload of the entry is a JSON object.</summary>
+    public bool PayloadIsObject { get; }
+
     /// <summary>
     /// Reads an entry from the wire form. The wire form of an entry is the entry itself without
-    /// the watermark.
+    /// the watermark. An entry whose shape the tower cannot accept is not refused here: it becomes
+    /// an entry that the inspection of the push rejects with the reason invalid_entry, so that one
+    /// malformed entry does not fail the whole batch (spec 3.3).
     /// </summary>
     public static Entry FromWire(JsonElement wire)
     {
         JsonElement payload;
-        if (wire.TryGetProperty("payload", out var declared) && declared.ValueKind == JsonValueKind.Object)
+        var payloadIsObject = false;
+        if (wire.TryGetProperty("payload", out var declared))
+        {
             payload = declared.Clone();
+            payloadIsObject = declared.ValueKind == JsonValueKind.Object;
+        }
         else
+        {
             payload = ParseObject("{}");
+        }
         return new Entry(
             Text(wire, "id") ?? string.Empty,
             Text(wire, "kind") ?? string.Empty,
@@ -76,7 +92,8 @@ public sealed class Entry
             Text(wire, "actor_id"),
             Text(wire, "created_at"),
             payload,
-            (Text(wire, "sha256") ?? string.Empty).ToLowerInvariant());
+            (Text(wire, "sha256") ?? string.Empty).ToLowerInvariant(),
+            payloadIsObject: payloadIsObject);
     }
 
     /// <summary>
@@ -110,8 +127,48 @@ public sealed class Entry
     /// <summary>The authoritative repository the entry declares in its own payload.</summary>
     public string? DeclaredAuthorityRepository() => Text(Payload, "authority_repository");
 
-    /// <summary>The expected version the entry carries, when it carries one.</summary>
+    /// <summary>
+    /// The expected version the entry carries, when it carries one.
+    /// The expected version of a state transition is the version the client believes to be current
+    /// (spec 3.6). It travels in the payload of the entry, because the payload is what the sha256
+    /// covers: the expected version is part of the content of the transition and therefore part of
+    /// its identity.
+    /// </summary>
     public int? ExpectedVersion() => Integer(Payload, "expected_version");
+
+    /// <summary>
+    /// Whether the entry is a state transition, which is the kind that carries an expected version.
+    /// </summary>
+    public bool IsStateTransition() => EntryKind.IsStateTransition(Kind);
+
+    /// <summary>
+    /// Whether the entry carries a well formed expected version.
+    /// A state transition entry carries the version its client believes to be current (spec 3.6).
+    /// The member must be an integer: a value of another type is a malformed entry, not a missing
+    /// expected version, because the client did send the member.
+    /// </summary>
+    public bool HasWellFormedExpectedVersion()
+    {
+        if (Payload.ValueKind != JsonValueKind.Object) return false;
+        if (!Payload.TryGetProperty("expected_version", out var value)) return false;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _);
+    }
+
+    /// <summary>
+    /// The reason the entry itself is malformed, or null when the entry is well formed.
+    /// The entry carries an id, a kind the tower knows, a sha256 and a payload that is a JSON
+    /// object (spec 2.1 and 2.2). An entry that breaks one of those rules cannot be recorded, so
+    /// it is rejected as an invalid entry rather than accepted with a broken identity.
+    /// </summary>
+    public string? Malformation()
+    {
+        if (string.IsNullOrWhiteSpace(Id)) return "The entry carries no id.";
+        if (string.IsNullOrWhiteSpace(Kind)) return "The entry carries no kind.";
+        if (!EntryKind.IsKnown(Kind)) return $"The kind {Kind} is not one the tower knows.";
+        if (string.IsNullOrWhiteSpace(Sha256)) return "The entry carries no sha256.";
+        if (!PayloadIsObject) return "The payload of the entry must be a JSON object.";
+        return null;
+    }
 
     /// <summary>The claim epoch the entry carries, when it carries one.</summary>
     public int? ClaimEpoch() => Integer(Payload, "claim_epoch");

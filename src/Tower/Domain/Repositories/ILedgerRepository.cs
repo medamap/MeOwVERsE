@@ -43,8 +43,19 @@ public interface ILedgerRepository
     /// </summary>
     string? DomainOfEntry(Entry entry);
 
-    /// <summary>The current version of a ticket, or null when the ticket is not known.</summary>
+    /// <summary>
+    /// The current version of a ticket, or null when the ticket is not known.
+    /// A ticket that exists has the version 1. Every state transition the tower accepts moves the
+    /// ticket to the next version, so the version tells the client whether the state it saw is
+    /// still the current one (spec 3.6).
+    /// </summary>
     int? VersionOfTicket(string ticketId);
+
+    /// <summary>
+    /// Moves a ticket to its next version.
+    /// The tower calls this when it accepts a state transition. The version only moves forward.
+    /// </summary>
+    void AdvanceTicketVersion(string ticketId);
 
     /// <summary>The current claim epoch of a ticket, or null when the ticket is not known.</summary>
     int? ClaimEpochOfTicket(string ticketId);

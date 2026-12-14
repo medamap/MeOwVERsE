@@ -167,6 +167,7 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         RecordDomainState(entry);
         RecordTicket(entry);
         RecordVisibilityRule(entry);
+        RecordStateTransition(entry);
 
         return new Entry(entry.Id, entry.Kind, entry.TicketId, entry.ActorId, entry.CreatedAt,
             entry.Payload, entry.Sha256, watermark);
@@ -241,7 +242,9 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         return null;
     }
 
-    /// <summary>The current version of a ticket, or null when the ticket is not known.</summary>
+    /// <summary>
+    /// The current version of a ticket, or null when the ticket is not known.
+    /// </summary>
     public int? VersionOfTicket(string ticketId)
     {
         using var command = Command("""
@@ -251,6 +254,22 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         command.Parameters.AddWithValue("@ticket_id", ticketId);
         var value = command.ExecuteScalar();
         return value is null or DBNull ? null : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Moves a ticket to its next version.
+    /// The version only moves forward: a transition that the tower accepted moves the ticket to the
+    /// next version and never back (spec 3.6).
+    /// </summary>
+    public void AdvanceTicketVersion(string ticketId)
+    {
+        using var command = Command("""
+            UPDATE ticket_domains SET version = version + 1
+              WHERE repository = @repository AND ticket_id = @ticket_id
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        command.ExecuteNonQuery();
     }
 
     /// <summary>The current claim epoch of a ticket, or null when the ticket is not known.</summary>
@@ -563,6 +582,9 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
 
     /// <summary>
     /// Records the domain of a ticket and the version of its state.
+    /// The definition entry of a ticket registers the ticket. The conflict clause updates the
+    /// domain only, so that re-pushing a ticket definition does not reset the version the state
+    /// transitions have moved (spec 3.6).
     /// </summary>
     private void RecordTicket(Entry entry)
     {
@@ -579,6 +601,21 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         command.Parameters.AddWithValue("@ticket", entry.TicketId);
         command.Parameters.AddWithValue("@domain", domainId);
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Moves the ticket of an accepted state transition to its next version.
+    /// The tower is the authority of the state transition (spec 4.1), so the version of the ticket
+    /// moves when the tower records the transition. The move happens in the same transaction as the
+    /// append, so a version and the transition that caused it are recorded together or not at all.
+    /// A transition whose ticket the ledger does not know changes no version: the ticket is
+    /// registered by its own ticket entry, and a transition that arrives before it is not a
+    /// transition of a known state.
+    /// </summary>
+    private void RecordStateTransition(Entry entry)
+    {
+        if (!EntryKind.IsStateTransition(entry.Kind) || entry.TicketId is null) return;
+        AdvanceTicketVersion(entry.TicketId);
     }
 
     /// <summary>
