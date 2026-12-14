@@ -2,7 +2,7 @@
 
 - 対象: TOWER-M1（オンライン MeOwVERsE）の適合フィクスチャとテストハーネス（チケット TOWER-0）。
 - 正本: [基本仕様 v1.0](TOWER_spec.md) と [ドメイン設計 companion](TOWER_domain_design.md)。この文書はその適合試験（conformance suite）の置き場・版管理・運用手順を定める。仕様そのものは変えない。
-- 現状: フィクスチャセット版 **1.2.0**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
+- 現状: フィクスチャセット版 **1.3.0**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
 
 ---
 
@@ -75,7 +75,14 @@ watermark はリポジトリごとの連番であり、その絶対値は **そ�
 | `pull.golden.json` | Pull の要求・応答。全量・差分・更新なし・スコープフィルタ・共通エントリ・不正 since・未認証。 |
 | `queue.golden.json` | Queue の要求・応答。ロール宛・プール宛・冪等再送・スコープ外・凍結・宛先なし/曖昧。 |
 | `dequeue.golden.json` | Dequeue の要求・応答。候補取得・冪等再 Dequeue・リース期限切れ・古い epoch の報告・スコープ外・凍結・epoch 単調増加。 |
+| `lease.golden.json` | リースの深さ。リース延長（成功・古い epoch・epoch 無し・リース無し）・期限切れ後の再 claim と epoch の増加・古い epoch の操作の拒否・スコープ外の候補・宛先が違う候補。 |
 | `rules.cases.json` | 規則ケース集。スコープフィルタ・名前衝突・正本検査・可視性評価順・凍結。 |
+
+### 3.1.1 ファイルは 1 つ 1 台帳である
+
+フィクスチャのファイルは 1 つにつき 1 つのリポジトリを持つ（2.2 の表と同じ規則）。`lease.golden.json` は `lease.mewmew` を持ち、`dequeue.golden.json` と台帳を共有しない。したがって、リース.depth のケースは dequeue のケースと同じ台帳の状態を観測しない。
+
+この分離は意味を持つ。**既存のケースの意味を変えずに、新しい意味のケースを足す**には、既存ファイルに setup を足すのではなく新しいファイルを作らねばならない（setup を足すと候補の並びが変わり、既存ケースの「最古の項目」が別の項目になる）。
 
 ### 3.1 正規形（canonical form）
 
@@ -113,6 +120,21 @@ golden は `expect` ブロックを持つ。
 ```
 
 `path` は `$.a.b[0].c` 形式。`value` は、値そのもの、`$` で始まる同じ応答内のパス、または `previous_head` / `same_as_previous_item` などの前ケース参照にできる。演算子の全体は `push.golden.json` の `assertion_operators` に列挙してあり、`--self-test` が未知の演算子を検出する。
+
+### 3.3 時刻を比較する演算子
+
+リースの期限は**時刻**である（基本仕様第3章 3.5／第4章 4.3）。文字列の辞書順では「動いた」ことを表せない（"…:00.900Z" と "…:00.000Z" は辞書順では後者が小さいが、時刻としては後者が先のときがある）。そこで、時刻を ISO 8601 の instant として読む演算子を用意した。
+
+| 演算子 | 意味 |
+|---|---|
+| `timestamp_gt` | 観測した instant が、境界の instant より後である。 |
+| `timestamp_ge` | 観測した instant が、境界の instant 以上である。 |
+| `timestamp_lt` | 観測した instant が、境界の instant より前である。 |
+| `timestamp_le` | 観測した instant が、境界の instant 以下である。 |
+
+境界は値そのものでよい（`"2026-12-14T03:15:00.000Z"`）し、同じ応答内のパスでもよい（`"$.previous_expires_at"`）。instant として読めない値なら、そのアサーションは失敗する（比較はできない）。
+
+この演算子で**意味を変えた既存演算子は無い**。既存ケースの判定は変わらない（3.2 の表の「既存のケースのアサーションの意味が変わる」に当たらない）。
 
 ---
 
@@ -273,12 +295,34 @@ TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新し�
 
 **検査順序について**：検査の順序そのものは基本仕様第3章 3.3（認証 → 冪等 → ハッシュ → 状態）とドメイン設計第4章 4.2（スコープ → 正本の挿入位置）が決めており，フィクスチャはこれを固定するにとどまる。本章は順序を変えない。1.2.0 で追加したケースは，**複数の検査に同時に違反するエントリが，早い検査の理由を報告する**ことを固定する（hash 対 scope、scope 対 authority）。
 
+### 7.3 TOWER-3（PHP 実装）で新たに決めたこと（1.3.0）
+
+基本仕様第13章 項目4 は「lease-extend 操作は専用操作である」ことだけを決定し，**パス・引数・応答の形式**を未決のままにした。TOWER-3-PHP がリースの扱いを仕様どおりに実装した結果，この未決の部分を形として決める必要が生じた。下記の 4 項目は**応答の形**（入口のパス，要求の項目，応答の項目，拒否の理由コード）であり，**規則そのもの**（15 分の期限，claim_epoch によるフェンシング，期限切れの自動回収，スコープによる候補の絞り込み，宛先による絞り込み）は基本仕様とドメイン設計が正本である。
+
+| ID | 項目 | 確定した決め方 | 根拠 | 対応する仕様の節 |
+|---|---|---|---|---|
+| `tower-lease-extend-endpoint-v1` | lease-extend の入口 | `POST /{name}.mewmew/api/v1/lease-extend` | 基本仕様第3章 3.5 は「延長は heartbeat 的な再 Dequeue ではなく，専用の lease-extend 操作で行う」と決めるが，その入口を決めなかった。入口は版コードの下にあり，其余の動詞と同じ形（`/{name}.mewmew/api/v1/…`）に取る | 基本仕様第3章 3.5／第3章 3.1 |
+| `tower-lease-extend-request-v1` | lease-extend の要求の形 | 要求は `queue_item_id`（延長するリースが持つ項目）と `claim_epoch`（クライアントが現在と信じている epoch）の 2 つを持つ | 基本仕様第3章 3.5 は「フェンシングは claim_epoch」と決める。どの操作が epoch を持つかは仕様が列挙していないため，要求の形で明示する | 基本仕様第3章 3.5／第13章 項目4 |
+| `tower-lease-extend-keeps-epoch-v1` | 延長が epoch を動かすか | **延長は期限を先へ動かすだけで，claim_epoch は動かさない。** 延長は新しい claim ではないからである | 基本仕様第3章 3.5 は「claim のたびに単調増加し，古い epoch の報告は受理しない」と決める。増えるのは claim の回数であって延長操作の回数ではない，故に延長では増えない | 基本仕様第3章 3.5／第1章 1.2（claim_epoch の定義） |
+| `tower-lease-extend-fencing-v1` | 延長へのフェンシング | 要求は epoch を**必ず**持つ。epoch を欠く要求は `lease_epoch_required`，リースを持たない項目は `lease_not_found`，他の actor が持つリースは `lease_not_held`，リースの epoch と違う epoch は `stale_claim_epoch` で拒否する。拒否は HTTP **409** とエラー封筒 `{code, detail, status}` で返す | 基本仕様第3章 3.5 は claim_epoch をフェンシングの手段とする。どの操作が epoch を持つかは仕様が列挙していないため，「epoch を持たない要求は現行の claim であることを示せない」という理由で 4 つの理由コードを用意した | 基本仕様第3章 3.5／第3章 3.7／第13章 項目4 |
+
+この 4 項目は `lease.golden.json` の `decided_items.items[].id` に同じ名前で記した。
+
+**規則そのものは決めていない。** 上の表は形だけを決める。規則の側で生じた論点は 7.4 に記す。
+
+### 7.4 TOWER-3（PHP 実装）の実装中に生じた、規則の側の論点
+
+- **延長は期限を短くしてはならない。** 延長は期限を先へ動かす操作である。実装は新しい期限を「現行の期限と現在の時刻の大きい方に 1 リース期間を足したもの」とした。これにより，延長が期限を短くすることはない。
+- **複数のリースを同時に持てる actor。** 1 つの actor が複数の作業項目に同時にリースを持てる（基本仕様第3章 3.5 はそれを禁じていない）。このとき dequeue の答えは「要求の宛先に合うリース」であり，「actor が持つ最も新しいリース」ではない。
+- **期限切れを発生させる手段。** タワーの時計は宿主の時計であり，テストでは動かせない。`tower-lease-expiry-hook-v1`（第7章）はその手段として「時刻を進める」フック だが，延長されたリースは 1 リース期間より先まで伸びるので，「1 リース期間だけ進めた」フック ではそのリースを期限切れにできない。1.3.0 ではフック に「保持しているリースをすべて期限切れにする」という意味を与えた。
+
 ---
 
 ## 8. 改訂履歴
 
 | 版 | 日付 | 変更 | 理由 |
 |---|---|---|---|
+| 1.3.0 | 2026-12-15 | **新しいフィクスチャファイル `lease.golden.json` を追加**（11 件のケース）。リース延長（成功・古い epoch・epoch 無し・リース無し）、期限切れ後の再 claim と epoch の増加、古い epoch の操作の拒否（Push と lease-extend）、スコープ外の候補、宛先が違う候補。第7章に **7.3 節（新たな決定 4 項目）と 7.4 節（規則の側の論点）** を追加。**アサーション演算子に `timestamp_gt` / `timestamp_ge` / `timestamp_lt` / `timestamp_le` を追加**（instant として比較する）。既存 6 ファイルの**ケースとアサーションは 1 文字も変えていない**（`conformance_version` の値のみ 1.2.0 → 1.3.0）。`manifest.json` の sha256 を再計算し、新ファイルのエントリを追加。 | TOWER-3-PHP がリースの扱いを仕様どおりに実装し、仕様と実装の乖離が「lease-extend 操作が存在しない」「select-and-lease が原子的でない」「宛先の絞り込みが lease 短絡で迂回される」「フェンシングが 1 操作にだけ効く」の 4 点で見つかったため、それを物差しとして固定する必要がある。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため PATCH 候補だが、**新しい演算子 `timestamp_*` を追加した**（「プローブの形式が変わる」に相当する要素がある）ため、**MINOR** を上げた。 |
 | 1.2.0 | 2026-12-15 | `push.golden.json` に **10 件の Push ケース**を追加した（expected-version の一致／陳腐／欠落、hash 不一致、scope と authority の優先順位、受理済みエントリの冪等再送、却下済みエントリの再送、状態遷移を含む混在バッチ、hash 不一致を含む混在バッチ）。`push.golden.json` の `rejection_reasons` に `missing_expected_version` と `invalid_entry` を足し、第7章に 7.2 節（新たな決定 3 項目）を追加した。既存ケースの意味は変更していない。 | TOWER-2-PHP が Push の検査を仕様どおりに実装し，仕様と実装の乖離が検査順序・冪等性・楽観的並行制御の 3 点で見つかったため，それを物差しとして固定する必要がある。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため，**MINOR** を上げた（少数だが新しい意味を決めるアサーションを 1 件追加したため PATCH ではない）。 |
 | 1.1.1 | 2026-12-15 | 第7章の7項目を**暫定から確定へ**書き換えた。各フィクスチャファイルに `decided_items` を足し、該当する ID を記した。ケースとアサーションは変更していない。 | TOWER-1（PHP 実装）が7項目すべてを実装し、同じフィクスチャで適合スイートを通した，因而、これらは両実装に共通する物差しになったため。5.2 の表に従い PATCH を上げた。 |
 | 1.1.0 | 2026-12-14 | フィクスチャセットを 1.1.0 へ。golden を「絶対的な応答記録」から「アサーション」へ変更し、リポジトリ単位の `setup` とシーケンスを導入。`manifest.json` を追加。 | 絶対 watermark と絶対的な台帳は実装ごとの履歴に依存し、二重実装の物差しにならないことが分かったため。 |
@@ -293,8 +337,8 @@ TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新し�
 - フィクスチャ置き場: `tests/conformance/v1/`
 - ハーネス: `tests/conformance/ConformanceHarness/`
 - PHP 実装: `src/TowerPhp/`（第7章の確定を実装したもの）
-- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`、`docs/instructions/TOWER-2-PHP_instruction.md`
-- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`、`docs/instructions/TOWER-2-PHP_worker-report.md`
+- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`、`docs/instructions/TOWER-2-PHP_instruction.md`、`docs/instructions/TOWER-3-PHP_instruction.md`
+- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`、`docs/instructions/TOWER-2-PHP_worker-report.md`、`docs/instructions/TOWER-3-PHP_worker-report.md`
 
 以上。
 

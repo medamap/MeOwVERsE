@@ -110,6 +110,7 @@ public sealed class StubTower : IDisposable
             if (path.EndsWith("/push", StringComparison.Ordinal)) { HandlePush(context, scope, ledger, repository); return; }
             if (path.EndsWith("/queue", StringComparison.Ordinal)) { HandleQueue(context, scope, ledger); return; }
             if (path.EndsWith("/dequeue", StringComparison.Ordinal)) { HandleDequeue(context, scope, ledger); return; }
+            if (path.EndsWith("/lease-extend", StringComparison.Ordinal)) { HandleLeaseExtend(context, scope, ledger); return; }
             if (path.Contains("/visibility", StringComparison.Ordinal)) { HandleVisibility(context, scope, ledger); return; }
             if (path.EndsWith("/test/expire-leases", StringComparison.Ordinal))
             {
@@ -469,12 +470,18 @@ public sealed class StubTower : IDisposable
     private void HandleDequeue(HttpListenerContext context, string scope, Ledger ledger)
     {
         var actor = ActorOf(context);
+        var body = ReadBody(context.Request);
+        var role = body?["target_role"]?.GetValue<string>();
+        var pool = body?["target_actor_pool"]?.GetValue<string>();
+
         // A lease that has expired returns to the queue automatically.
         ReclaimExpired(ledger);
-        // A repeated dequeue by the actor that holds the lease returns the same lease.
+        // A repeated dequeue by the actor that holds the lease returns the same lease. The lease
+        // is only the answer when it carries the destination the request asks for: the
+        // destination is part of the request, so the answer has to answer the request.
         var held = _defect == "lease" ? null : ledger.Entries.FirstOrDefault(entry =>
             entry.Kind == "queue-item" && entry.Claim is not null && entry.ClaimActor == actor &&
-            IsVisible(ledger, entry, scope));
+            IsVisible(ledger, entry, scope) && MatchesDestination(entry, role, pool));
         if (held is not null)
         {
             Write(context.Response, 200, new JsonObject
@@ -487,7 +494,8 @@ public sealed class StubTower : IDisposable
             return;
         }
         var candidate = ledger.Entries
-            .Where(entry => entry.Kind == "queue-item" && entry.Claim is null && IsVisible(ledger, entry, scope))
+            .Where(entry => entry.Kind == "queue-item" && entry.Claim is null &&
+                IsVisible(ledger, entry, scope) && MatchesDestination(entry, role, pool))
             .OrderBy(entry => entry.Watermark)
             .FirstOrDefault();
         if (candidate is null)
@@ -515,6 +523,109 @@ public sealed class StubTower : IDisposable
             ["head_watermark"] = watermark,
             ["item"] = ToWire(candidate),
             ["lease"] = LeaseOf(candidate)
+        });
+    }
+
+    /// <summary>
+    /// Whether the queue item carries the destination the request asks for.
+    ///
+    /// The destination of a queue item is its address: a role or an actor pool (spec 3.4). The
+    /// request may name one of them, and the item must carry the same one.
+    /// </summary>
+    private bool MatchesDestination(StubEntry entry, string? role, string? pool)
+    {
+        // The defect "addressing" drops the filter, so that the suite can prove that it detects a
+        // tower that hands out a work item of another destination.
+        if (_defect == "addressing") return true;
+        if (role is not null)
+            return entry.Payload is JsonObject payload && payload["target_role"]?.GetValue<string>() == role;
+        if (pool is not null)
+            return entry.Payload is JsonObject payload && payload["target_actor_pool"]?.GetValue<string>() == pool;
+        return true;
+    }
+
+    /// <summary>
+    /// The extension of a lease (spec 3.5).
+    ///
+    /// The extension moves the deadline of the lease forward and keeps the claim epoch of the
+    /// lease. It is fenced by the epoch: a holder that lost the item to a later claim may not
+    /// extend the lease it no longer holds.
+    /// </summary>
+    private void HandleLeaseExtend(HttpListenerContext context, string scope, Ledger ledger)
+    {
+        var actor = ActorOf(context);
+        var body = ReadBody(context.Request);
+        var queueItemId = body?["queue_item_id"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(queueItemId))
+        {
+            Write(context.Response, 400, new JsonObject
+            {
+                ["code"] = "invalid_request",
+                ["detail"] = "The lease extension names the queue item it extends.",
+                ["status"] = "error"
+            });
+            return;
+        }
+
+        ReclaimExpired(ledger);
+        var item = ledger.Entries.FirstOrDefault(entry =>
+            entry.Kind == "queue-item" && entry.Id == queueItemId && entry.Claim is not null);
+        if (item is null)
+        {
+            Write(context.Response, 409, new JsonObject
+            {
+                ["code"] = "lease_not_found",
+                ["detail"] = "The queue item holds no lease that is still valid.",
+                ["status"] = "error"
+            });
+            return;
+        }
+        if (item.ClaimActor != actor)
+        {
+            Write(context.Response, 409, new JsonObject
+            {
+                ["code"] = "lease_not_held",
+                ["detail"] = "The lease of the queue item is held by another actor.",
+                ["status"] = "error"
+            });
+            return;
+        }
+        if (body?["claim_epoch"] is not { } epochValue)
+        {
+            Write(context.Response, 409, new JsonObject
+            {
+                ["code"] = "lease_epoch_required",
+                ["detail"] = "A lease extension carries the claim epoch the client believes to be current.",
+                ["status"] = "error"
+            });
+            return;
+        }
+        if (epochValue.GetValue<long>() != item.Claim!.ClaimEpoch)
+        {
+            Write(context.Response, 409, new JsonObject
+            {
+                ["code"] = "stale_claim_epoch",
+                ["detail"] = "The claim epoch is not the epoch of the lease of the queue item.",
+                ["status"] = "error"
+            });
+            return;
+        }
+
+        // The extension moves the deadline forward: the new deadline is the later of the deadline
+        // the lease has and the deadline that the tower clock would give a fresh claim, plus the
+        // duration of a lease. The deadline therefore moves forward by at least the duration of a
+        // lease, and it never moves backward.
+        var previous = item.LeaseExpiresAt!.Value;
+        var from = previous > ledger.Clock ? previous : ledger.Clock;
+        item.LeaseExpiresAt = _defect == "extend"
+            ? ledger.Clock.AddSeconds(LeaseSeconds)
+            : from.AddSeconds(LeaseSeconds);
+        Write(context.Response, 200, new JsonObject
+        {
+            ["extended_seconds"] = (long)(item.LeaseExpiresAt.Value - previous).TotalSeconds,
+            ["head_watermark"] = ledger.Watermark,
+            ["lease"] = LeaseOf(item),
+            ["previous_expires_at"] = previous.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
         });
     }
 
@@ -582,8 +693,16 @@ public sealed class StubTower : IDisposable
     internal void ExpireLeases(string repository)
     {
         var ledger = LedgerFor(repository);
-        ledger.Clock = ledger.Clock.AddSeconds(LeaseSeconds + 60);
-        ReclaimExpired(ledger);
+        // The hook stands in for the passage of the time: it expires every lease the repository
+        // holds, as if the clock had moved forward far enough for all of them to have expired. A
+        // lease that has been extended reaches further into the future, and the hook has to be
+        // able to expire that one as well.
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "queue-item" && entry.Claim is not null))
+        {
+            entry.Claim = null;
+            entry.ClaimActor = null;
+            entry.LeaseExpiresAt = null;
+        }
     }
 
     private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)

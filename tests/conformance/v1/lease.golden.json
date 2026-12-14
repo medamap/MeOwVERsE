@@ -1,0 +1,660 @@
+{
+  "conformance_version": "1.3.0",
+  "fixture_id": "lease.golden",
+  "title": "Lease extension, lease expiry and candidate selection goldens",
+  "spec_refs": [
+    "TOWER_spec.md#第3章-35",
+    "TOWER_spec.md#第3章-34",
+    "TOWER_spec.md#第4章-43",
+    "TOWER_spec.md#第1章-12",
+    "TOWER_domain_design.md#第4章-43"
+  ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-lease-extend-endpoint-v1",
+        "item": "The path of the lease extension: POST /{repository}.mewmew/api/v1/lease-extend.",
+        "decided_in": "conformance.md#第7章-73"
+      },
+      {
+        "id": "tower-lease-extend-request-v1",
+        "item": "The request of the lease extension carries the queue_item_id and the claim_epoch the client believes to be current.",
+        "decided_in": "conformance.md#第7章-73"
+      },
+      {
+        "id": "tower-lease-extend-keeps-epoch-v1",
+        "item": "The lease extension moves the deadline of the lease and keeps its claim epoch. It is not a new claim.",
+        "decided_in": "conformance.md#第7章-73"
+      },
+      {
+        "id": "tower-lease-extend-fencing-v1",
+        "item": "The lease extension is fenced by the claim epoch: a request that carries no epoch, or an epoch that is not the epoch of the lease, is rejected. The reason codes are lease_epoch_required, lease_not_found, lease_not_held and stale_claim_epoch, and the refusal is answered with the status 409.",
+        "decided_in": "conformance.md#第7章-73"
+      },
+      {
+        "id": "tower-error-envelope-v1",
+        "item": "The error envelope of a refused request: {code, detail, status}.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-version-header-v1",
+        "item": "The name of the response header that carries the protocol version code.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
+  "endpoint": {
+    "method": "POST",
+    "path": "/{repository}.mewmew/api/v1/lease-extend",
+    "path_parameters": {
+      "repository": "Repository name without the .mewmew suffix (example: cscp)."
+    },
+    "request_headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <actor-token>",
+      "x-tower-protocol-version": "v1"
+    },
+    "version_header": "x-tower-protocol-version"
+  },
+  "setup": {
+    "note": "The state the golden cases rely on. The harness pushes it before the cases of the fixture run.",
+    "scope": "full",
+    "method": "POST",
+    "path": "/lease.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4001",
+          "kind": "domain",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4002",
+          "kind": "domain",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4003",
+          "kind": "domain",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4004",
+          "kind": "domain",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "authority_repository": "external.mewmew",
+            "display_name": "External domain",
+            "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "external",
+            "state": "active"
+          },
+          "sha256": "e8966cc8ee6ac989b777affcb578687f1093b17ef50dd7cd90a482e9a23f2bb1"
+        },
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4010",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in the emulator domain"
+          },
+          "sha256": "9b05e935b69f1dccccb2c3f908ee60e52630fd687f82cfc5d255a86428320ecc",
+          "ticket_id": "TOWER-0101"
+        },
+        {
+          "id": "018f4c4c-0000-7a3e-9c55-2b8e1f0d4011",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in the sound domain"
+          },
+          "sha256": "88ea183b25231381303549b6a1715fc818a33e61d8e3f692ca1d0a8dd90d76ae",
+          "ticket_id": "TOWER-0102"
+        },
+        {
+          "id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101",
+          "kind": "queue-item",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda",
+          "ticket_id": "TOWER-0102"
+        },
+        {
+          "id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4102",
+          "kind": "queue-item",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda",
+          "ticket_id": "TOWER-0101"
+        },
+        {
+          "id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4103",
+          "kind": "queue-item",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "target_actor_pool": "worker-pool-b"
+          },
+          "sha256": "7635612dd4617d5f14954de00e05ba8e1352403ccf25677ca5e7c675198fe2fe",
+          "ticket_id": "TOWER-0102"
+        },
+        {
+          "id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4104",
+          "kind": "queue-item",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T01:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda",
+          "ticket_id": "TOWER-0102"
+        }
+      ]
+    }
+  },
+  "lease_rules": {
+    "duration_seconds": 900,
+    "duration_note": "The lease duration is 15 minutes.",
+    "clock": "The tower clock is authoritative for lease expiry. Node clock skew has no effect.",
+    "claim_epoch": "The claim epoch increases monotonically with every claim. The operations that carry an epoch are fenced by it.",
+    "expiry": "An expired lease returns to the queue automatically and the queue item becomes a dequeue candidate again.",
+    "extension": "A lease is extended by the dedicated lease-extend operation, not by a heartbeat style re-dequeue. The operation moves the deadline of the lease and keeps its claim epoch.",
+    "extension_fencing": "The lease extension is fenced by the claim epoch. A request that carries no epoch, or an epoch that is not the epoch of the lease, is rejected.",
+    "candidate_selection": "The candidate is the oldest unclaimed queue item whose domain is inside the scope of the requester, whose domain is not frozen and whose destination matches the requested one."
+  },
+  "request_envelope": {
+    "fields": {
+      "queue_item_id": "The queue item whose lease is extended.",
+      "claim_epoch": "The claim epoch the client believes to be current. It fences the extension."
+    }
+  },
+  "response_envelope": {
+    "fields": {
+      "lease": "The lease after the extension.",
+      "previous_expires_at": "The instant the lease expired at, before the extension.",
+      "extended_seconds": "The number of seconds the deadline moved by.",
+      "head_watermark": "Current head watermark of the repository. An extension does not append anything, so the watermark does not move."
+    },
+    "lease_fields": {
+      "queue_item_id": "Id of the queue item the lease holds.",
+      "claimed_by": "Actor that holds the lease.",
+      "claim_epoch": "Fencing epoch of the claim. The extension does not move it.",
+      "expires_at": "Lease expiry instant computed from the tower clock, ISO 8601 UTC.",
+      "duration_seconds": "Lease duration in seconds."
+    },
+    "refusal_note": "A refused extension answers with the status 409 and the error envelope {code, detail, status}. The code tells the reasons apart."
+  },
+  "sequence_note": "Cases that carry the same sequence name run in the recorded order against the same tower. The watermark assertions compare against the previous case of that sequence.",
+  "cases": [
+    {
+      "case_id": "lease.claim.accept.oldest_in_scope_candidate",
+      "case_type": "normal",
+      "note": "The node of the sound domain claims the oldest work item it may take. The lease it receives is the one the cases that follow extend, expire and fence.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item.id",
+            "op": "equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101"
+          },
+          {
+            "path": "$.lease.queue_item_id",
+            "op": "equals",
+            "value": "$.item.id"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.lease.duration_seconds",
+            "op": "equals",
+            "value": 900
+          },
+          {
+            "path": "$.claim.payload.claim_epoch",
+            "op": "equals",
+            "value": "$.lease.claim_epoch"
+          }
+        ]
+      },
+      "sequence": "lease_extend",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.extend.accept.expiry_moves_epoch_unchanged",
+      "case_type": "normal",
+      "note": "The dedicated lease-extend operation moves the deadline of the lease forward and keeps the claim epoch of the lease. An extension is not a new claim, so the holder stays the holder and the reports it files keep the epoch it was claimed with.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/lease-extend",
+        "body": {
+          "queue_item_id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101",
+          "claim_epoch": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.lease.queue_item_id",
+            "op": "equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "equals",
+            "value": "same_as_previous_epoch"
+          },
+          {
+            "path": "$.lease.duration_seconds",
+            "op": "equals",
+            "value": 900
+          },
+          {
+            "path": "$.lease.expires_at",
+            "op": "timestamp_gt",
+            "value": "$.previous_expires_at"
+          },
+          {
+            "path": "$.previous_expires_at",
+            "op": "equals",
+            "value": "same_as_previous_expiry"
+          },
+          {
+            "path": "$.extended_seconds",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      },
+      "sequence": "lease_extend",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.extend.reject.stale_epoch",
+      "case_type": "fencing",
+      "note": "A lease extension that carries a claim epoch older than the epoch of the lease is rejected. The holder that lost the claim to a later claim may not extend the lease it no longer holds (spec 3.5: the fencing is by claim epoch).",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/lease-extend",
+        "body": {
+          "queue_item_id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101",
+          "claim_epoch": 0
+        }
+      },
+      "expect": {
+        "status": 409,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "stale_claim_epoch"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      },
+      "sequence": "lease_extend",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.extend.reject.no_epoch",
+      "case_type": "invalid_request",
+      "note": "A lease extension that carries no claim epoch is rejected. The client cannot prove that it is the holder of the current claim when it does not say which claim it holds.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/lease-extend",
+        "body": {
+          "queue_item_id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "lease_epoch_required"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      },
+      "sequence": "lease_extend",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.extend.reject.unknown_item",
+      "case_type": "invalid_request",
+      "note": "A lease extension of a queue item that holds no lease is rejected.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/lease-extend",
+        "body": {
+          "queue_item_id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4999",
+          "claim_epoch": 1
+        }
+      },
+      "expect": {
+        "status": 409,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "lease_not_found"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      },
+      "sequence": "lease_extend",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.expired.item_returns_and_epoch_advances",
+      "case_type": "lease_expired",
+      "note": "After the lease expires the queue item becomes a candidate again and the next claim carries a higher claim epoch. The tower clock decides the expiry, so the harness moves the clock with the test hook of the tower before the probe.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "not_null"
+          },
+          {
+            "path": "$.item.id",
+            "op": "equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 1
+          },
+          {
+            "path": "$.claim.payload.claim_epoch",
+            "op": "equals",
+            "value": "$.lease.claim_epoch"
+          }
+        ]
+      },
+      "sequence": "lease_expiry",
+      "scope": "sound",
+      "before": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/test/expire-leases",
+        "body": {}
+      }
+    },
+    {
+      "case_id": "lease.expired.stale_epoch_operation_rejected",
+      "case_type": "fencing",
+      "note": "An operation that carries the claim epoch of the expired lease is rejected after the item has been claimed again. The claim epoch fences the operations of the older claims, not only the reports.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c4c-2000-7a3e-9c55-2b8e1f0d4201",
+              "kind": "report",
+              "ticket_id": "TOWER-0102",
+              "actor_id": "actor:worker:cue",
+              "created_at": "2026-12-14T04:00:00.000Z",
+              "payload": {
+                "body": "Done with the first claim.",
+                "claim_epoch": 1
+              },
+              "sha256": "0876c36a17d8269ccee1afc695a83db32328544d0bbb540766ba4552794c33e5"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "stale_claim_epoch"
+          }
+        ]
+      },
+      "sequence": "lease_expiry",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.expired.stale_epoch_lease_extend_rejected",
+      "case_type": "fencing",
+      "note": "The lease extension of the holder that lost the claim is rejected as well. The claim epoch fences every operation that takes an epoch, the extension included.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/lease-extend",
+        "body": {
+          "queue_item_id": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101",
+          "claim_epoch": 1
+        }
+      },
+      "expect": {
+        "status": 409,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "stale_claim_epoch"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      },
+      "sequence": "lease_expiry",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.scope.out_of_scope_item_is_not_a_candidate",
+      "case_type": "scope_filter",
+      "note": "The oldest work item of the ledger belongs to the sound domain, which is outside the scope of the emulator node. It is not a candidate: a tower that ignores the scope would hand it out, because it is the oldest item of the ledger.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item.id",
+            "op": "not_equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4101"
+          },
+          {
+            "path": "$.item.id",
+            "op": "equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4102"
+          }
+        ]
+      },
+      "sequence": "lease_scope",
+      "scope": "emulator"
+    },
+    {
+      "case_id": "lease.addressing.other_pool_is_not_a_candidate",
+      "case_type": "addressing",
+      "note": "A work item that is addressed to another actor pool is not a candidate of a request that asks for another pool.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/dequeue",
+        "body": {
+          "target_actor_pool": "worker-pool-b"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item.id",
+            "op": "equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4103"
+          }
+        ]
+      },
+      "sequence": "lease_addressing",
+      "scope": "sound"
+    },
+    {
+      "case_id": "lease.addressing.role_does_not_take_a_pool_item",
+      "case_type": "addressing",
+      "note": "A request that asks for a role does not take a work item that is addressed to an actor pool, even when the actor already holds the lease of that item. The destination is part of the request, so the answer has to answer the request.",
+      "request": {
+        "method": "POST",
+        "path": "/lease.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item.id",
+            "op": "not_equals",
+            "value": "018f4c4c-1000-7a3e-9c55-2b8e1f0d4103"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 0
+          }
+        ]
+      },
+      "sequence": "lease_addressing",
+      "scope": "sound"
+    }
+  ],
+  "repository": "lease"
+}

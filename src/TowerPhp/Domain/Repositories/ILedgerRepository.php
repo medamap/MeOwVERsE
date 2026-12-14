@@ -112,6 +112,34 @@ interface ILedgerRepository
      */
     public function findActiveLease(string $actorId, \DateTimeImmutable $now): ?Lease;
 
+    /**
+     * The leases the actor holds at the given instant.
+     *
+     * An actor may hold more than one lease: it may work on several work items at the same time.
+     * The dequeue answers with the lease of the work item that matches the destination of the
+     * request, so the whole set is needed.
+     *
+     * @return Lease[]
+     */
+    public function activeLeasesOf(string $actorId, \DateTimeImmutable $now): array;
+
+    /**
+     * The lease of the queue item, or null when the item has no lease at all.
+     *
+     * Unlike findActiveLease() this does not judge the expiry: the caller needs the lease of the
+     * item itself, not the lease the actor happens to hold.
+     */
+    public function leaseOf(string $queueItemId): ?Lease;
+
+    /**
+     * The lease of the queue item when it is still valid at the given instant.
+     *
+     * The method answers whether the item is claimed at that instant. The two answers are asked
+     * apart because the lease-extend operation must refuse an expired lease, while the dequeue
+     * must let the item return to the queue.
+     */
+    public function activeLeaseOf(string $queueItemId, \DateTimeImmutable $now): ?Lease;
+
     /** Whether the queue item holds a lease that is still valid at the given instant. */
     public function hasActiveLease(string $queueItemId, \DateTimeImmutable $now): bool;
 
@@ -120,6 +148,14 @@ interface ILedgerRepository
 
     /** Grants the lease of a queue item. */
     public function grantLease(Lease $lease): void;
+
+    /**
+     * Moves the deadline of a lease forward.
+     *
+     * The move keeps the holder and the claim epoch of the lease: an extension is not a new
+     * claim (spec 3.5).
+     */
+    public function extendLease(Lease $lease): void;
 
     /** Records the claim entry that belongs to the lease of a queue item. */
     public function attachClaim(string $queueItemId, string $claimEntryId): void;
@@ -138,4 +174,29 @@ interface ILedgerRepository
      * The epoch increases with every claim and fences the reports of the older claims.
      */
     public function nextClaimEpoch(): int;
+
+    /**
+     * Runs the select-and-lease of a work item atomically (spec 3.5).
+     *
+     * The tower selects the oldest unclaimed queue item that matches the scope of the requester
+     * and the requested destination, and it attaches a lease to it. The selection and the claim
+     * happen in one database transaction, so two nodes that dequeue at the same time never
+     * receive the same item: there is no window between the read of the candidate and the write
+     * of the lease.
+     *
+     * The call takes a callback that produces the claim entry from the candidate and the claim
+     * epoch, so that the claim entry keeps the identity rules of the ledger while the epoch is
+     * assigned inside the transaction.
+     *
+     * @param callable(Entry, int): Entry $claimFactory Builds the claim entry from the candidate
+     *                                                    and the claim epoch.
+     * @param callable(Entry): bool $isCandidate Decides whether a queue item is a candidate.
+     *
+     * @return array{0: Entry, 1: Lease, 2: Entry}|null The candidate, the lease and the claim
+     *                                                    entry, or null when there is no candidate.
+     */
+    public function claimOldestCandidate(
+        callable $claimFactory,
+        callable $isCandidate,
+    ): ?array;
 }

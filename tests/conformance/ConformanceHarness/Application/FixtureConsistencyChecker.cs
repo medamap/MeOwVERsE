@@ -27,6 +27,7 @@ public sealed class FixtureConsistencyChecker(FixtureSetLoader loader)
     {
         "equals", "not_equals", "present", "absent", "null", "not_null",
         "integer_gt", "integer_ge", "integer_lt", "integer_le",
+        "timestamp_gt", "timestamp_ge", "timestamp_lt", "timestamp_le",
         "array_length", "array_contains_entry", "array_excludes_entry",
         "entries_ordered_by_watermark", "watermark_increased", "watermark_unchanged", "watermark_assigned"
     };
@@ -34,7 +35,7 @@ public sealed class FixtureConsistencyChecker(FixtureSetLoader loader)
     /// <summary>Checks that every golden case carries a well formed expectation.</summary>
     private IEnumerable<ComparisonResult> CheckGoldenExpectations()
     {
-        foreach (var name in new[] { "push.golden.json", "pull.golden.json", "queue.golden.json", "dequeue.golden.json" })
+        foreach (var name in GoldenFixtureFiles.All)
         {
             GoldenFixture fixture;
             try { fixture = loader.Load<GoldenFixture>(name); }
@@ -151,7 +152,7 @@ public sealed class FixtureConsistencyChecker(FixtureSetLoader loader)
 
     private IEnumerable<ComparisonResult> CheckGoldenDigests()
     {
-        foreach (var name in new[] { "push.golden.json", "pull.golden.json", "queue.golden.json", "dequeue.golden.json" })
+        foreach (var name in GoldenFixtureFiles.All)
         {
             GoldenFixture fixture;
             try { fixture = loader.Load<GoldenFixture>(name); }

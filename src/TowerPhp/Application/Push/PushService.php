@@ -178,8 +178,11 @@ final class PushService
             return $version;
         }
 
-        // A report that carries a claim epoch older than the current epoch of the queue item
-        // is fenced out (spec 3.5).
+        // An operation that carries a claim epoch is fenced by that epoch (spec 3.5). The
+        // fencing applies to every operation that takes an epoch, not to the reports alone: a
+        // holder that lost the claim to a later claim must not be able to file anything under
+        // the old epoch. The kinds that carry an epoch are the submissions that belong to a
+        // claim: the report and the evidence of the report.
         $claimEpoch = $entry->claimEpoch();
         if ($claimEpoch !== null && $entry->ticketId !== null) {
             $current = $repository->claimEpochOfTicket($entry->ticketId);

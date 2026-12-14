@@ -112,6 +112,43 @@ DECISIONS = {
             "decided_in": DECIDED_REF,
         },
     ],
+    "lease.golden.json": [
+        {
+            "id": "tower-lease-extend-endpoint-v1",
+            "item": "The path of the lease extension: POST /{repository}.mewmew/api/v1/lease-extend.",
+            "decided_in": "conformance.md#第7章-73",
+        },
+        {
+            "id": "tower-lease-extend-request-v1",
+            "item": "The request of the lease extension carries the queue_item_id and the "
+                    "claim_epoch the client believes to be current.",
+            "decided_in": "conformance.md#第7章-73",
+        },
+        {
+            "id": "tower-lease-extend-keeps-epoch-v1",
+            "item": "The lease extension moves the deadline of the lease and keeps its claim "
+                    "epoch. It is not a new claim.",
+            "decided_in": "conformance.md#第7章-73",
+        },
+        {
+            "id": "tower-lease-extend-fencing-v1",
+            "item": "The lease extension is fenced by the claim epoch: a request that carries no "
+                    "epoch, or an epoch that is not the epoch of the lease, is rejected. The reason "
+                    "codes are lease_epoch_required, lease_not_found, lease_not_held and "
+                    "stale_claim_epoch, and the refusal is answered with the status 409.",
+            "decided_in": "conformance.md#第7章-73",
+        },
+        {
+            "id": "tower-error-envelope-v1",
+            "item": "The error envelope of a refused request: {code, detail, status}.",
+            "decided_in": DECIDED_REF,
+        },
+        {
+            "id": "tower-version-header-v1",
+            "item": "The name of the response header that carries the protocol version code.",
+            "decided_in": DECIDED_REF,
+        },
+    ],
     "rules.cases.json": [
         {
             "id": "tower-visibility-probe-v1",

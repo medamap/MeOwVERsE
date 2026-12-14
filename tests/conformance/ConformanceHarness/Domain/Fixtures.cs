@@ -73,6 +73,23 @@ public sealed record FixtureEndpoint
     [JsonPropertyName("version_header")] public string? VersionHeader { get; init; }
 }
 
+/// <summary>The golden fixture files of the set, in the order they run.</summary>
+public static class GoldenFixtureFiles
+{
+    /// <summary>
+    /// The files that hold the request and response goldens. Every file owns a repository, so the
+    /// state it declares is the whole ledger its cases observe.
+    /// </summary>
+    public static readonly string[] All =
+    [
+        "push.golden.json",
+        "pull.golden.json",
+        "queue.golden.json",
+        "dequeue.golden.json",
+        "lease.golden.json"
+    ];
+}
+
 /// <summary>The golden fixture file shape (push, pull, queue, dequeue).</summary>
 public sealed record GoldenFixture : FixtureEnvelope
 {

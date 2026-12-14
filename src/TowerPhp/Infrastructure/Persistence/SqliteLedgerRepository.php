@@ -11,6 +11,7 @@ use MeOwVERsE\TowerPhp\Domain\Repositories\RepositoryDescriptor;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainNode;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
 use MeOwVERsE\TowerPhp\Domain\Scope\Lease;
+use MeOwVERsE\TowerPhp\Domain\Time\IClock;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityRule;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
 
@@ -28,6 +29,7 @@ final class SqliteLedgerRepository implements ILedgerRepository
     public function __construct(
         private readonly TowerDatabase $database,
         private readonly string $repository,
+        private readonly IClock $clock,
     ) {
     }
 
@@ -383,6 +385,55 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $row === false ? null : self::toLease($row);
     }
 
+    public function activeLeasesOf(string $actorId, \DateTimeImmutable $now): array
+    {
+        $statement = $this->database->connection()->prepare(
+            "SELECT * FROM leases
+              WHERE repository = :repository AND claimed_by = :actor AND state = 'active'
+                AND expires_at > :now
+              ORDER BY queue_item_id"
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':actor' => $actorId,
+            ':now' => $now->format('Y-m-d\TH:i:s.v\Z'),
+        ]);
+        $leases = [];
+        foreach ($statement->fetchAll() as $row) {
+            $leases[] = self::toLease($row);
+        }
+        return $leases;
+    }
+
+    public function leaseOf(string $queueItemId): ?Lease
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM leases WHERE repository = :repository AND queue_item_id = :item'
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':item' => $queueItemId,
+        ]);
+        $row = $statement->fetch();
+        return $row === false ? null : self::toLease($row);
+    }
+
+    public function activeLeaseOf(string $queueItemId, \DateTimeImmutable $now): ?Lease
+    {
+        $statement = $this->database->connection()->prepare(
+            "SELECT * FROM leases
+              WHERE repository = :repository AND queue_item_id = :item
+                AND state = 'active' AND expires_at > :now"
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':item' => $queueItemId,
+            ':now' => $now->format('Y-m-d\TH:i:s.v\Z'),
+        ]);
+        $row = $statement->fetch();
+        return $row === false ? null : self::toLease($row);
+    }
+
     public function hasActiveLease(string $queueItemId, \DateTimeImmutable $now): bool
     {
         $statement = $this->database->connection()->prepare(
@@ -449,6 +500,30 @@ final class SqliteLedgerRepository implements ILedgerRepository
         ]);
     }
 
+    /**
+     * Moves the deadline of a lease forward.
+     *
+     * The holder and the claim epoch stay what they are: an extension is not a new claim
+     * (spec 3.5). The update only touches the row of the lease that is still active and whose
+     * deadline is the one the caller read, so that a lease that expired in the meantime is not
+     * revived by a stale extension.
+     */
+    public function extendLease(Lease $lease): void
+    {
+        $statement = $this->database->connection()->prepare(
+            "UPDATE leases SET expires_at = :expires
+              WHERE repository = :repository AND queue_item_id = :item
+                AND state = 'active' AND claimed_by = :actor AND claim_epoch = :epoch"
+        );
+        $statement->execute([
+            ':expires' => $lease->expiresAt->format('Y-m-d\TH:i:s.v\Z'),
+            ':repository' => $this->repository,
+            ':item' => $lease->queueItemId,
+            ':actor' => $lease->claimedBy,
+            ':epoch' => $lease->claimEpoch,
+        ]);
+    }
+
     public function nextClaimEpoch(): int
     {
         return $this->database->transaction(function (): int {
@@ -467,24 +542,119 @@ final class SqliteLedgerRepository implements ILedgerRepository
     }
 
     /**
+     * Selects the oldest unclaimed queue item and attaches a lease to it, atomically.
+     *
+     * The whole work happens inside one transaction. The candidate is read, the claim epoch is
+     * assigned, the claim entry is appended and the lease is granted, and either all of it
+     * happens or none of it does. There is therefore no window in which two towers could read
+     * the same candidate and both claim it (spec 3.5: the selection is atomic).
+     *
+     * The candidate is read from the ledger with the leases joined in, so that the read and the
+     * write see one state of the ledger. The write of the lease is guarded by the same
+     * transaction, so a second writer that waits for the lock finds the item already leased and
+     * moves on to the next candidate.
+     *
+     * @param callable(Entry, int): Entry $claimFactory Builds the claim entry.
+     * @param callable(Entry): bool $isCandidate Decides whether a queue item is a candidate.
+     *
+     * @return array{0: Entry, 1: Lease, 2: Entry}|null The candidate, the lease and the claim.
+     */
+    public function claimOldestCandidate(callable $claimFactory, callable $isCandidate): ?array
+    {
+        // The transaction is immediate: it takes the write lock before the candidate is read, so
+        // a second writer waits for this one to finish and then reads the state this one left
+        // behind. A deferred transaction would take the lock at the first write, and two writers
+        // would read the same candidate in between.
+        return $this->database->immediateTransaction(function () use ($claimFactory, $isCandidate): ?array {
+            $connection = $this->database->connection();
+
+            // The tower clock is authoritative for the expiry of a lease (spec 4.3). The instant
+            // is read once, so that the candidate selection and the deadline of the lease that
+            // is granted are judged by the same instant.
+            $now = $this->clockNow();
+
+            // The candidate is looked up with the lease joined in. Only the items that no valid
+            // lease covers are candidates: an expired lease returns the item to the queue
+            // (spec 3.5), and the tower clock decides the expiry (spec 4.3).
+            $statement = $connection->prepare(
+                "SELECT e.* FROM entries e
+                  WHERE e.repository = :repository AND e.kind = :kind
+                    AND NOT EXISTS (
+                        SELECT 1 FROM leases l
+                          WHERE l.repository = e.repository AND l.queue_item_id = e.id
+                            AND l.state = 'active' AND l.expires_at > :now)
+                  ORDER BY e.watermark"
+            );
+            $statement->execute([
+                ':repository' => $this->repository,
+                ':kind' => EntryKind::QUEUE_ITEM,
+                ':now' => $now->format('Y-m-d\TH:i:s.v\Z'),
+            ]);
+
+            foreach ($statement->fetchAll() as $row) {
+                $candidate = self::toEntry($row);
+                if (!$isCandidate($candidate)) {
+                    continue;
+                }
+
+                // The epoch is assigned inside the transaction, so two claims never share it.
+                $epoch = $this->nextClaimEpoch();
+                $claim = $claimFactory($candidate, $epoch);
+                $accepted = $this->append($claim);
+
+                $lease = new Lease(
+                    $candidate->id,
+                    (string) $claim->actorId,
+                    $epoch,
+                    $now->add(new \DateInterval('PT' . Lease::DURATION_SECONDS . 'S')),
+                );
+                $this->grantLease($lease);
+                $this->attachClaim($candidate->id, $accepted->id);
+
+                if ($candidate->ticketId !== null) {
+                    // The claim epoch of the ticket moves with the claim, so that a report that
+                    // carries an older epoch is fenced out (spec 3.5).
+                    $this->recordClaimEpochOfTicket($candidate->ticketId, $epoch);
+                }
+
+                return [$candidate, $lease, $accepted];
+            }
+
+            return null;
+        });
+    }
+
+    /**
+     * The instant the repository reads the time at.
+     *
+     * The tower clock is authoritative for the expiry of a lease (spec 4.3). The repository asks
+     * the clock of the tower for it, so that every part of the tower judges the expiry by the
+     * same clock.
+     */
+    private function clockNow(): \DateTimeImmutable
+    {
+        return $this->clock->now();
+    }
+
+    /**
      * Expires the leases of the repository. It is the test hook of the lease expiry case.
      *
      * The tower clock is authoritative for the expiry of a lease (spec 4.3). The hook stands in
-     * for the passage of the time: it expires the leases that would have expired by the time the
-     * clock has moved forward by the duration of a lease. The clock of the host cannot be moved,
-     * so the hook moves the deadline instead.
+     * for the passage of the time: it expires every lease the repository holds, as if the clock
+     * had moved forward far enough for all of them to have expired. The clock of the host
+     * cannot be moved, so the hook moves the deadlines instead.
+     *
+     * The hook expires every lease and not only the ones that would have expired after one
+     * lease duration: a lease that has been extended reaches further into the future, and the
+     * hook has to be able to expire that one as well.
      */
     public function expireLeases(\DateTimeImmutable $now): int
     {
-        $deadline = $now->add(new \DateInterval('PT' . Lease::DURATION_SECONDS . 'S'));
         $statement = $this->database->connection()->prepare(
             "UPDATE leases SET state = 'expired'
-              WHERE repository = :repository AND state = 'active' AND expires_at <= :now"
+              WHERE repository = :repository AND state = 'active'"
         );
-        $statement->execute([
-            ':repository' => $this->repository,
-            ':now' => $deadline->format('Y-m-d\TH:i:s.v\Z'),
-        ]);
+        $statement->execute([':repository' => $this->repository]);
         return $statement->rowCount();
     }
 

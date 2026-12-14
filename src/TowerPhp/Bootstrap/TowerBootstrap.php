@@ -6,6 +6,7 @@ namespace MeOwVERsE\TowerPhp\Bootstrap;
 
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
 use MeOwVERsE\TowerPhp\Application\Push\PushService;
 use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
@@ -60,7 +61,7 @@ final class TowerBootstrap
     {
         $this->database = new TowerDatabase($databasePath ?? self::databasePath());
         $this->clock = new SystemClock();
-        $this->repositories = new SqliteRepositoryRegistry($this->database);
+        $this->repositories = new SqliteRepositoryRegistry($this->database, $this->clock);
         $this->tokens = new SqliteTokenRegistry($this->database);
         $this->nodes = new SqliteNodeRegistry($this->database);
 
@@ -69,6 +70,7 @@ final class TowerBootstrap
         $push = new PushService();
         $queue = new QueueService($this->clock);
         $dequeue = new DequeueService($this->clock);
+        $leaseExtend = new LeaseExtendService($this->clock);
 
         $controller = new TowerController(
             $this->repositories,
@@ -77,6 +79,7 @@ final class TowerBootstrap
             $push,
             $queue,
             $dequeue,
+            $leaseExtend,
             $this->clock,
         );
 
