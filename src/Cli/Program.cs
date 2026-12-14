@@ -24,6 +24,9 @@ using MeOwVERsE.KittenKitten.Verification.Application;
 using MeOwVERsE.KittenKitten.Verification.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Application;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
+using MeOwVERsE.KittenKitten.Tower.Application;
+using MeOwVERsE.KittenKitten.Tower.Domain;
+using MeOwVERsE.KittenKitten.Tower.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using static MeOwVERsE.KittenKitten.Registry.Application.TicketCommandService;
@@ -81,10 +84,12 @@ public static class Program
             string prefix = "KKT-";
             string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
             string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
+            string? towerUrl = Environment.GetEnvironmentVariable("MEOWVERSE_TOWER_URL");
+            string towerRepository = Environment.GetEnvironmentVariable("MEOWVERSE_TOWER_REPOSITORY") ?? "cscp";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--project" or "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
+                if (args[i] is "--project" or "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli" or "--tower-url" or "--tower-repository")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
@@ -101,12 +106,14 @@ public static class Program
                         case "--mew-mew": mewMew = args[i]; break;
                         case "--fake-script": fakeScript = args[i]; break;
                         case "--fake-scenario": fakeScenario = args[i]; break;
+                        case "--tower-url": towerUrl = args[i]; break;
+                        case "--tower-repository": towerRepository = args[i]; break;
                     }
                 }
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "tower", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -217,6 +224,9 @@ public static class Program
             mewMew = Path.GetFullPath(mewMew ?? ".mewmew", workspace);
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
+            // The client state of the tower is a store of its own under the MewMew folder, so the kk
+            // schema stays untouched.
+            services.AddTowerClient(mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
             services.AddConsultSqlite(connection, workspace, mewMew);
             if (projectCommand || help)
@@ -469,6 +479,79 @@ public static class Program
                 Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Status, actor, workspace)));
             app.Add("vcs merge", async ([Argument] string link, string? auth = null) =>
                 Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Merge, actor, workspace, auth)));
+
+            // The client of a tower: the node side of the push and the pull (spec chapter 7).
+            // The client state (the watermark, the entries held for sending and the refusals of
+            // the tower) lives in a store of its own under the MewMew folder, so the kk schema
+            // stays untouched.
+            var towerClient = Deferred<TowerClientService>();
+            var towerReplica = Deferred<ITowerClientStore>();
+            object TowerState()
+            {
+                var state = towerClient.Value.State(towerRepository);
+                return new
+                {
+                    repository = state.Repository,
+                    watermark = state.Watermark,
+                    held = state.Held.Select(held => new
+                    {
+                        id = held.Id, held.Kind, held.TicketId, held.Sha256, held.CreatedAt
+                    }).ToArray(),
+                    rejections = state.Rejections.Select(rejection => new
+                    {
+                        id = rejection.Id, rejection.Reason, rejection.Detail, rejection.RejectedAt
+                    }).ToArray(),
+                    replica = towerReplica.Value.Replica(towerRepository).Select(entry => new
+                    {
+                        id = entry.Id, entry.Watermark, entry.Kind, entry.TicketId, entry.Sha256
+                    }).ToArray()
+                };
+            }
+            TowerConnection Tower() => new(
+                towerUrl ?? throw new ArgumentException("--tower-url or MEOWVERSE_TOWER_URL is required."),
+                towerRepository,
+                TowerClientService.ReadToken());
+            app.Add("tower push", async () =>
+            {
+                var outcomes = await towerClient.Value.PushAsync(Tower());
+                Emit(new
+                {
+                    repository = towerRepository,
+                    results = outcomes.Select(outcome => new
+                    {
+                        id = outcome.Id, outcome.Status, outcome.Watermark, outcome.Reason, outcome.Detail
+                    }).ToArray(),
+                    state = TowerState()
+                });
+            });
+            app.Add("tower pull", async () =>
+            {
+                var applied = await towerClient.Value.PullAsync(Tower(), (entry, _) =>
+                {
+                    // The local replica of a node keeps the entries the tower holds. The replica is
+                    // the sidecar store itself: an applied entry is remembered there, so that the
+                    // node can show what it has taken.
+                    towerReplica.Value.Apply(towerRepository, entry);
+                    return Task.CompletedTask;
+                });
+                Emit(new
+                {
+                    repository = towerRepository,
+                    applied = applied.Select(entry => new { entry.Id, entry.Kind, entry.Watermark }).ToArray(),
+                    state = TowerState()
+                });
+            });
+            app.Add("tower hold", ([Argument] string kind, string payload, string? ticketId = null) =>
+            {
+                // Holds an entry for sending without pushing it. The payload is a JSON object.
+                using var document = JsonDocument.Parse(payload);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException("The payload of an entry must be a JSON object.");
+                var entry = towerClient.Value.Create(towerRepository, kind, document.RootElement, ticketId,
+                    actorName);
+                Emit(new { entry = new { entry.Id, entry.Kind, entry.TicketId, entry.Sha256 }, state = TowerState() });
+            });
+            app.Add("tower state", () => Emit(TowerState()));
             app.Add("context", async () => Emit(await Resolve<ContextService>().RegenerateAsync()));
             app.Add("context gc", (int keep = 5, double minAgeHours = 24, bool dryRun = false) =>
                 Emit(Resolve<ContextGcService>().Prune(actor, keep, minAgeHours, dryRun)));
@@ -638,7 +721,7 @@ public static class Program
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
                     "Verdict prompt: verdict <ticket-id> --result reject --reason <text> --model <model> --session <session> [--reason-code <code>] [--reason-location <path>] [--prompt <text> | --prompt-file <path>] stores the correction instruction with the rejection; the next spawn or resume of the ticket delivers it. Only a reject accepts a prompt, the two forms are mutually exclusive, and a blank or unreadable prompt is an argument error.\n" +
                     "Archive: archive <ticket-id> --action <token> --files <paths> [--summary <text>] stores the files as a zip archive for the ticket; the summary defaults to the ticket title and the participant slots are frozen at build time. archive list [--ticket <ticket-id>] [--participant <participant-id>] [--summary <substring>] searches the archive index; the participant filter matches either frozen slot and the summary filter is a case-insensitive substring match. archive restore <archive-id> and archive preserve <archive-id> restore or preserve the stored zip.\n" +
-                    "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Tower client: --tower-url <url> (or MEOWVERSE_TOWER_URL), --tower-repository <name> (or MEOWVERSE_TOWER_REPOSITORY; default cscp); the actor token is read from the environment variable MEOWVERSE_TOWER_TOKEN and is never written to disk. tower hold <kind> <payload-json> [--ticket <id>] creates an entry and holds it for sending; tower push sends the held entries (an entry is marked as sent only when the tower takes it, a refused entry stays held with its reason); tower pull fetches the entries after the stored watermark and applies them into the local replica (the watermark moves only after the entries are applied); tower state shows the watermark, the held entries, the refusals and the replica. The client state lives in <MewMew>/tower-client.db, outside the kk schema.\nAnchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             if (Environment.ExitCode == 0 && capture.Exception is null && (before is not null || initialOutboxExport))

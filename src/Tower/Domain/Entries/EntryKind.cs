@@ -49,4 +49,12 @@ public static class EntryKind
     {
         Verdict
     };
+
+    /// <summary>
+    /// Whether the kind carries a state transition.
+    /// A state transition changes the state of a ticket, so it is the kind that the optimistic
+    /// concurrency of the expected version guards (spec 3.6 and 4.1).
+    /// </summary>
+    /// <param name="kind">The kind of the entry.</param>
+    public static bool IsStateTransition(string kind) => StateTransition.Contains(kind);
 }

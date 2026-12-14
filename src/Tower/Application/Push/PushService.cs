@@ -15,6 +15,9 @@ namespace MeOwVERsE.Tower.Application.Push;
 /// 4. the scope of the issuing node,
 /// 5. the authority of the repository for the domain of the entry,
 /// 6. the state transition, which carries the expected version.
+/// The shape of the entry itself is checked before the identity of the entry, because an entry
+/// without an id or without a kind cannot be looked up in the ledger at all. A malformed entry is
+/// therefore reported as an invalid entry, whatever else it breaks.
 /// An entry that fails an earlier check is not evaluated by the later checks, and the reported
 /// reason is the first failing check.
 /// </summary>
@@ -44,9 +47,31 @@ public sealed class PushService
 
     /// <summary>
     /// Inspects one entry and applies it when it passes every check.
+    /// The order of the checks is the one the base specification 3.3 fixes, with the scope and
+    /// authority checks of the domain design 4.2 inserted after the hash check:
+    /// 1. the authentication and the permission of the actor, which happens before the entries are
+    ///    read at all,
+    /// 2. the duplicate of the id, which is the idempotency rule of the spec 2.3,
+    /// 3. the sha256 of the entry against the canonical form of its payload,
+    /// 4. the scope of the issuing node,
+    /// 5. the authority of the repository for the domain of the entry,
+    /// 6. the state transition, which carries the expected version.
+    /// The shape of the entry itself is checked before the identity of the entry, because an entry
+    /// without an id or without a kind cannot be looked up in the ledger at all. A malformed entry
+    /// is therefore reported as an invalid entry, whatever else it breaks.
+    /// An entry that fails an earlier check is not evaluated by the later checks, and the reported
+    /// reason is the first failing check.
     /// </summary>
     private PushResult Inspect(ILedgerRepository repository, DomainTree tree, Scope scope, Entry entry)
     {
+        // The shape of the entry itself. An entry that carries no id, no kind, an unknown kind or
+        // no sha256 cannot be recorded, so it is refused before it is looked up (spec 2.1).
+        var malformation = entry.Malformation();
+        if (malformation is not null)
+        {
+            return PushResult.Rejected(entry, RejectionReason.InvalidEntry, malformation);
+        }
+
         // 2. The duplicate of the id. The identity of an entry is the pair of its id and its
         //    sha256, so the same id with the same digest is a duplicate and the same id with
         //    another digest is a conflict.
@@ -121,16 +146,10 @@ public sealed class PushService
 
         // 6. The state transition. The tower never retries and never overwrites on its own
         //    (spec 3.6).
-        var expectedVersion = entry.ExpectedVersion();
-        if (expectedVersion is not null && entry.TicketId is not null)
+        var version = CheckExpectedVersion(repository, entry);
+        if (version is not null)
         {
-            var current = repository.VersionOfTicket(entry.TicketId);
-            if (current is not null && current != expectedVersion.Value)
-            {
-                return PushResult.Rejected(entry, RejectionReason.VersionMismatch,
-                    "The expected version does not match the current version of the ticket.",
-                    null, expectedVersion, current);
-            }
+            return version;
         }
 
         // A report that carries a claim epoch older than the current epoch of the queue item
@@ -148,6 +167,46 @@ public sealed class PushService
 
         var accepted = repository.Append(entry);
         return PushResult.Accepted(entry, accepted.Watermark ?? 0);
+    }
+
+    /// <summary>
+    /// The optimistic concurrency of a state transition entry (spec 3.6).
+    /// A state transition carries the version the client believes to be current. The tower refuses
+    /// the entry when that belief does not hold, and it never retries and never overwrites on its
+    /// own. A transition that carries no expected version at all is refused as well, because the
+    /// client cannot have seen the current state.
+    /// The check applies to the entries that carry a state transition. An entry of another kind that
+    /// happens to carry an expected version is not a transition and is not guarded by it.
+    /// </summary>
+    /// <returns>The rejection, or null when the entry may proceed.</returns>
+    private static PushResult? CheckExpectedVersion(ILedgerRepository repository, Entry entry)
+    {
+        if (!entry.IsStateTransition()) return null;
+
+        if (!entry.HasWellFormedExpectedVersion())
+        {
+            return PushResult.Rejected(entry, RejectionReason.MissingExpectedVersion,
+                "A state transition entry carries the version the client believes to be current.");
+        }
+
+        if (entry.TicketId is null)
+        {
+            // A transition without a target ticket changes no ticket, so there is no version to
+            // compare against. The entry is malformed in that case.
+            return PushResult.Rejected(entry, RejectionReason.InvalidEntry,
+                "A state transition entry belongs to a ticket.");
+        }
+
+        var expected = entry.ExpectedVersion();
+        var current = repository.VersionOfTicket(entry.TicketId);
+        var version = new TicketVersion(current ?? TicketVersion.Initial);
+        if (!version.Accepts(expected))
+        {
+            return PushResult.Rejected(entry, RejectionReason.VersionMismatch,
+                "The expected version does not match the current version of the ticket.",
+                null, expected, version.Current);
+        }
+        return null;
     }
 
     /// <summary>
