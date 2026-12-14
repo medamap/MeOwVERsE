@@ -1,0 +1,618 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_id": "dequeue.golden",
+  "title": "Dequeue request and response goldens",
+  "spec_refs": [
+    "TOWER_spec.md#第3章-35",
+    "TOWER_spec.md#第1章-12",
+    "TOWER_spec.md#第4章-43",
+    "TOWER_domain_design.md#第4章-43"
+  ],
+  "endpoint": {
+    "method": "POST",
+    "path": "/{repository}.mewmew/api/v1/dequeue",
+    "path_parameters": {
+      "repository": "Repository name without the .mewmew suffix (example: cscp)."
+    },
+    "request_headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <actor-token>",
+      "x-tower-protocol-version": "v1"
+    },
+    "version_header": "x-tower-protocol-version"
+  },
+  "setup": {
+    "note": "The state the golden cases rely on. The harness pushes it before the cases of the fixture run.",
+    "scope": "full",
+    "method": "POST",
+    "path": "/dequeue.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3001",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3002",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3003",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3004",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "sound.mewmew",
+            "display_name": "Sound (split repository)",
+            "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "mounted"
+          },
+          "sha256": "3e9e1f620bd11d6f6a0944f9a82e93184748d7f1500645bf7477febaca7e672d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3006",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "external.mewmew",
+            "display_name": "External domain",
+            "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "external",
+            "state": "active"
+          },
+          "sha256": "e8966cc8ee6ac989b777affcb578687f1093b17ef50dd7cd90a482e9a23f2bb1"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3007",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6"
+          },
+          "sha256": "6b32e4960bc538e9d51f9417e4e6f3ba632c35e421845f5327aeb0a46647fd6b"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3008",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6 (sound)",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6 (sound)"
+          },
+          "sha256": "7b9d042fcc64738eb72583dac8a82512a3a9e4a0e959c215a3e50a7755b03d40"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3009",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M18",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m18",
+            "title": "M18"
+          },
+          "sha256": "fbb6ce7841a08419184aa0a5af04da288cd07fda928f50438fbe76724f187373"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3010",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0001",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the pull endpoint"
+          },
+          "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3011",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0002",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the push endpoint"
+          },
+          "sha256": "3df63cc923a0658153568eb1f054f829b72846baa4e9363f2d3908ce6bacf73f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3012",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0003",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in a frozen domain"
+          },
+          "sha256": "0cced1ce0c2148ca7ac2268603bb606504397305f5c991f04028c3a8b4a7faea"
+        },
+        {
+          "id": "018f4c3c-1000-7a3e-9c55-2b8e1f0d30016",
+          "kind": "queue-item",
+          "ticket_id": "TOWER-0003",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3013",
+          "kind": "node",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "actor_id": "actor:worker:mc",
+            "machine": "cue-cloud"
+          },
+          "sha256": "1879eb58aec3f9c7d34624e2d3614cec8413ee7d16df95cc6703755eeeb1b1e1"
+        },
+        {
+          "id": "018f4c3c-1000-7a3e-9c55-2b8e1f0d3014",
+          "kind": "queue-item",
+          "ticket_id": "TOWER-0001",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda"
+        },
+        {
+          "id": "018f4c3c-1000-7a3e-9c55-2b8e1f0d3015",
+          "kind": "queue-item",
+          "ticket_id": "TOWER-0002",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "target_actor_pool": "worker-pool-a"
+          },
+          "sha256": "a6b60e460c5e801db309727900c0584edf47f54b0c45945fe7257f57120a10f7"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3005",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "Frozen domain",
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "frozen",
+            "state": "frozen"
+          },
+          "sha256": "e3048c6c14091c3dee490c70a8068cca3af42a6cc82241dd8be1d3370d6fecfb"
+        }
+      ]
+    }
+  },
+  "lease_rules": {
+    "duration_seconds": 900,
+    "duration_note": "The lease duration is 15 minutes.",
+    "clock": "The tower clock is authoritative for lease expiry. Node clock skew has no effect.",
+    "claim_epoch": "The claim epoch increases monotonically with every claim. Reports carrying an older epoch are not accepted.",
+    "expiry": "An expired lease returns to the queue automatically and the queue item becomes a dequeue candidate again.",
+    "extension": "A lease is extended by the dedicated lease-extend operation, not by a heartbeat style re-dequeue. The path and arguments of lease-extend are undecided in the base specification; this fixture set does not fix them."
+  },
+  "request_envelope": {
+    "fields": {
+      "target_role": "Optional. Restrict the candidates to items addressed to this role.",
+      "target_actor_pool": "Optional. Restrict the candidates to items addressed to this actor pool."
+    }
+  },
+  "response_envelope": {
+    "fields": {
+      "item": "The claimed queue item. Null when no candidate exists.",
+      "lease": "Lease information. Null when no candidate exists.",
+      "claim": "The claim entry created for the claim. Null when no candidate exists."
+    },
+    "lease_fields": {
+      "queue_item_id": "Id of the claimed queue item.",
+      "claimed_by": "Actor that holds the lease.",
+      "claim_epoch": "Fencing epoch of this claim.",
+      "expires_at": "Lease expiry instant computed from the tower clock, ISO 8601 UTC.",
+      "duration_seconds": "Lease duration in seconds."
+    },
+    "claim_fields": {
+      "id": "Entry id of the claim entry.",
+      "kind": "claim.",
+      "ticket_id": "Ticket the queue item belongs to, when it has one.",
+      "actor_id": "Claiming actor.",
+      "created_at": "ISO 8601 UTC instant.",
+      "payload": "Claim payload.",
+      "sha256": "sha256 of the canonical form of the payload.",
+      "watermark": "Watermark assigned to the claim entry."
+    },
+    "empty_result_note": "When there is no candidate the response is still 200 with item, lease and claim set to null. An empty queue is not an error."
+  },
+  "sequence_note": "Cases that carry the same sequence name run in the recorded order against the same tower. The watermark assertions compare against the previous case of that sequence. The lease expiry is driven by the tower clock; the harness sends the since value it observed and lets the tower decide.",
+  "cases": [
+    {
+      "case_id": "dequeue.accept.oldest_candidate",
+      "case_type": "normal",
+      "sequence": "dequeue_basic",
+      "note": "The tower atomically selects the oldest unclaimed queue item that matches the scope of the requester and returns it with a lease.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "not_null"
+          },
+          {
+            "path": "$.item.kind",
+            "op": "equals",
+            "value": "queue-item"
+          },
+          {
+            "path": "$.lease",
+            "op": "not_null"
+          },
+          {
+            "path": "$.lease.duration_seconds",
+            "op": "equals",
+            "value": 900
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.lease.queue_item_id",
+            "op": "equals",
+            "value": "$.item.id"
+          },
+          {
+            "path": "$.claim",
+            "op": "not_null"
+          },
+          {
+            "path": "$.claim.kind",
+            "op": "equals",
+            "value": "claim"
+          },
+          {
+            "path": "$.claim.payload.claim_epoch",
+            "op": "equals",
+            "value": "$.lease.claim_epoch"
+          },
+          {
+            "path": "$.claim.payload.queue_item_id",
+            "op": "equals",
+            "value": "$.item.id"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "dequeue.idempotent.same_actor_same_item",
+      "case_type": "idempotent_resend",
+      "sequence": "dequeue_basic",
+      "note": "A repeated dequeue by the same actor while it already holds the lease returns the same item and the same lease. The lease is not extended and the claim epoch does not advance.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item.id",
+            "op": "equals",
+            "value": "same_as_previous_item"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "equals",
+            "value": "same_as_previous_epoch"
+          },
+          {
+            "path": "$.lease.expires_at",
+            "op": "equals",
+            "value": "same_as_previous_expiry"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "dequeue.lease_expired.item_returns",
+      "case_type": "lease_expired",
+      "sequence": "dequeue_expired",
+      "note": "After the lease expires the queue item becomes a candidate again. A new claim is created with an increased claim epoch, so the report of the older epoch is fenced out. The harness expires the lease with the test hook of the tower before the probe.",
+      "requires": "The tower exposes a test hook that expires the leases of the repository (POST /{repository}.mewmew/api/v1/test/expire-leases).",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "not_null"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 1
+          },
+          {
+            "path": "$.claim.payload.claim_epoch",
+            "op": "equals",
+            "value": "$.lease.claim_epoch"
+          }
+        ]
+      },
+      "before": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/test/expire-leases",
+        "body": {}
+      }
+    },
+    {
+      "case_id": "dequeue.lease_expired.stale_epoch_report_rejected",
+      "case_type": "lease_expired",
+      "sequence": "dequeue_expired",
+      "note": "A report that carries a claim epoch older than the current epoch of the queue item is rejected as a stale epoch. The report is not lost silently; the reason is explicit.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:worker:mc",
+              "created_at": "2026-12-14T03:20:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3d03",
+              "kind": "report",
+              "payload": {
+                "body": "Implemented the pull endpoint.",
+                "claim_epoch": 1
+              },
+              "sha256": "6b15f84d468a6b916babcafeb874a91c0ccaabd10af1fa6374e87ad596330a89",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "stale_claim_epoch"
+          }
+        ]
+      },
+      "before": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/test/expire-leases",
+        "body": {}
+      },
+      "scope": "emulator"
+    },
+    {
+      "case_id": "dequeue.scoped.out_of_scope_candidate",
+      "case_type": "scope_filter",
+      "scope": "external",
+      "note": "A queue item whose domain is outside the scope of the requester is not a dequeue candidate.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        },
+        "scope": "sound"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "null"
+          },
+          {
+            "path": "$.lease",
+            "op": "null"
+          },
+          {
+            "path": "$.claim",
+            "op": "null"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "dequeue.scoped.frozen_candidate",
+      "case_type": "scope_filter",
+      "note": "A queue item in a frozen domain is not a dequeue candidate. The probe uses a scope that holds only the frozen domain.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_role": "worker"
+        },
+        "scope": "frozen"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "null"
+          },
+          {
+            "path": "$.lease",
+            "op": "null"
+          },
+          {
+            "path": "$.claim",
+            "op": "null"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "dequeue.claim_epoch.monotonic",
+      "case_type": "normal",
+      "note": "Every new claim increases the claim epoch by one, regardless of which actor holds the previous claim.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "body": {
+          "target_actor_pool": "worker-pool-a"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.item",
+            "op": "not_null"
+          },
+          {
+            "path": "$.lease.claim_epoch",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.claim.payload.claim_epoch",
+            "op": "equals",
+            "value": "$.lease.claim_epoch"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "dequeue.unauthorized",
+      "case_type": "unauthorized",
+      "note": "A request without a valid actor token is refused.",
+      "request": {
+        "method": "POST",
+        "path": "/dequeue.mewmew/api/v1/dequeue",
+        "headers": {
+          "authorization": "Bearer invalid-token"
+        },
+        "body": {}
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "unauthorized"
+          }
+        ]
+      }
+    }
+  ],
+  "repository": "dequeue"
+}

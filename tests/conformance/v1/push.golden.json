@@ -1,0 +1,945 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_id": "push.golden",
+  "title": "Push request and response goldens",
+  "spec_refs": [
+    "TOWER_spec.md#第3章-33",
+    "TOWER_spec.md#第2章-23",
+    "TOWER_spec.md#第4章",
+    "TOWER_domain_design.md#第4章-42"
+  ],
+  "endpoint": {
+    "method": "POST",
+    "path": "/{repository}.mewmew/api/v1/push",
+    "path_parameters": {
+      "repository": "Repository name without the .mewmew suffix (example: cscp)."
+    },
+    "request_headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <actor-token>",
+      "x-tower-protocol-version": "v1"
+    },
+    "version_header": "x-tower-protocol-version",
+    "version_header_note": "The protocol version code is carried in the path and in the response header. The request header is optional; when present it must match the path version."
+  },
+  "setup": {
+    "note": "The state the golden cases rely on. The harness pushes it before the cases of the fixture run.",
+    "scope": "full",
+    "method": "POST",
+    "path": "/push.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3001",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3002",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3003",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3004",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "sound.mewmew",
+            "display_name": "Sound (split repository)",
+            "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "mounted"
+          },
+          "sha256": "3e9e1f620bd11d6f6a0944f9a82e93184748d7f1500645bf7477febaca7e672d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3005",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "Frozen domain",
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "frozen",
+            "state": "frozen"
+          },
+          "sha256": "e3048c6c14091c3dee490c70a8068cca3af42a6cc82241dd8be1d3370d6fecfb"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3006",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "external.mewmew",
+            "display_name": "External domain",
+            "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "external",
+            "state": "active"
+          },
+          "sha256": "e8966cc8ee6ac989b777affcb578687f1093b17ef50dd7cd90a482e9a23f2bb1"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3007",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6"
+          },
+          "sha256": "6b32e4960bc538e9d51f9417e4e6f3ba632c35e421845f5327aeb0a46647fd6b"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3008",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6 (sound)",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6 (sound)"
+          },
+          "sha256": "7b9d042fcc64738eb72583dac8a82512a3a9e4a0e959c215a3e50a7755b03d40"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3009",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M18",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m18",
+            "title": "M18"
+          },
+          "sha256": "fbb6ce7841a08419184aa0a5af04da288cd07fda928f50438fbe76724f187373"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3010",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0001",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the pull endpoint"
+          },
+          "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3011",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0002",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the push endpoint"
+          },
+          "sha256": "3df63cc923a0658153568eb1f054f829b72846baa4e9363f2d3908ce6bacf73f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3012",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0003",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in a frozen domain"
+          },
+          "sha256": "0cced1ce0c2148ca7ac2268603bb606504397305f5c991f04028c3a8b4a7faea"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3013",
+          "kind": "node",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "actor_id": "actor:worker:mc",
+            "machine": "cue-cloud"
+          },
+          "sha256": "1879eb58aec3f9c7d34624e2d3614cec8413ee7d16df95cc6703755eeeb1b1e1"
+        }
+      ]
+    }
+  },
+  "request_envelope": {
+    "note": "A push carries a list of entries. Each entry carries its own sha256.",
+    "fields": {
+      "entries": "Array of entry objects.",
+      "expected_version": "Optional. Ticket version the client believes to be current. Required for state transition entries."
+    }
+  },
+  "response_envelope": {
+    "note": "Acceptance and rejection are reported per entry.",
+    "fields": {
+      "results": "Array of per entry results, in the order of the request entries.",
+      "head_watermark": "Current head watermark of the repository after the push."
+    },
+    "result_fields": {
+      "id": "Entry id.",
+      "status": "accepted, duplicate or rejected.",
+      "watermark": "Assigned watermark. Present when status is accepted. For a duplicate it is the watermark of the first acceptance.",
+      "sha256": "sha256 recorded for the entry.",
+      "reason": "Rejection reason code. Present when status is rejected.",
+      "detail": "Human readable detail. Present when status is rejected.",
+      "authority_repository": "Authoritative repository name. Present for reason not_authoritative and mounted_elsewhere.",
+      "expected_version": "Current version of the target ticket. Present for reason version_mismatch.",
+      "current_version": "Current version of the target ticket. Present for reason version_mismatch."
+    }
+  },
+  "rejection_reasons": {
+    "hash_mismatch": "The sha256 in the request does not match the sha256 of the canonical form of the payload.",
+    "id_conflict": "An entry with the same id exists but carries a different sha256.",
+    "out_of_scope": "The domain the entry belongs to is outside the writing scope of the issuing node.",
+    "not_authoritative": "The repository is not the authority for the domain the entry belongs to.",
+    "name_conflict": "A child domain slug or a milestone slug collides with an existing name under the same node.",
+    "version_mismatch": "The expected-version does not match the current version of the target ticket.",
+    "domain_frozen": "The domain is frozen for a transfer.",
+    "mounted_elsewhere": "The domain was delegated and its authority is another repository.",
+    "stale_claim_epoch": "The report carries a claim epoch older than the current epoch of the queue item."
+  },
+  "assertion_operators": {
+    "equals": "The value at the path is the given value.",
+    "not_equals": "The value at the path differs from the given value.",
+    "present": "The path exists in the response.",
+    "absent": "The path does not exist in the response.",
+    "null": "The path exists and its value is null.",
+    "not_null": "The path exists and its value is not null.",
+    "integer_gt": "The integer at the path is greater than the given value.",
+    "integer_ge": "The integer at the path is greater than or equal to the given value.",
+    "integer_lt": "The integer at the path is less than the given value.",
+    "integer_le": "The integer at the path is less than or equal to the given value.",
+    "array_length": "The array at the path has the given length.",
+    "array_contains_entry": "The array at the path contains an entry whose id is the given value.",
+    "array_excludes_entry": "The array at the path contains no entry whose id is the given value.",
+    "entries_ordered_by_watermark": "The entries of the array at the path are in ascending watermark order.",
+    "watermark_increased": "The head watermark is greater than the head watermark observed in the previous case of the same sequence.",
+    "watermark_unchanged": "The head watermark equals the head watermark observed in the previous case of the same sequence.",
+    "watermark_assigned": "The watermark of the result equals the head watermark of the response and is greater than zero."
+  },
+  "sequence_note": "Cases that carry the same sequence name run in the recorded order against the same tower. The watermark assertions compare against the previous case of that sequence. A case without a sequence name runs against a tower whose history it does not depend on.",
+  "inspection_order": [
+    "authentication and actor permission",
+    "id duplicate (idempotency)",
+    "sha256 verification",
+    "scope check",
+    "authority check",
+    "state transition check (expected-version)"
+  ],
+  "inspection_order_note": "The tower inspects in this order (spec 3.3 with the scope and authority checks inserted by domain design 4.2). An entry that fails an earlier check is not evaluated by later checks, and the reported reason is the first failing check.",
+  "cases": [
+    {
+      "case_id": "push.accept.single_entry",
+      "case_type": "normal",
+      "sequence": "push_basic",
+      "note": "A single well formed entry is accepted and receives a watermark.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b01",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:00.000Z",
+              "payload": {
+                "display_name": "M1",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "title": "Milestone M1"
+              },
+              "sha256": "797783a3c810608b6d799864213f13802634cdfd27527718eed8e8f52b4969e5"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b01"
+          },
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "797783a3c810608b6d799864213f13802634cdfd27527718eed8e8f52b4969e5"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.accept.batch_mixed",
+      "case_type": "normal",
+      "sequence": "push_basic",
+      "note": "Acceptance and rejection are reported per entry. A rejected entry does not stop the batch.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b02",
+              "kind": "ticket",
+              "ticket_id": "TOWER-0001",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-14T01:00:01.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "Implement the pull endpoint"
+              },
+              "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+            },
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b03",
+              "kind": "ticket",
+              "ticket_id": "TOWER-0002",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-14T01:00:02.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "Implement the push endpoint"
+              },
+              "sha256": "fffa5161fd96079a52347b8f55d9ad8fdf40aa07be55eebee161bec05d73a5ef"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 2
+          },
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[1].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "note_on_watermark_order": "The first accepted entry receives a smaller watermark than the second. The comparison is expressed as a relation because the absolute value depends on the history of the repository."
+    },
+    {
+      "case_id": "push.idempotent.resend",
+      "case_type": "idempotent_resend",
+      "sequence": "push_basic",
+      "note": "Re-pushing the same entry id with the same sha256 is reported as duplicate and does not create a second entry or advance the watermark.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b01",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:00.000Z",
+              "payload": {
+                "display_name": "M1",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "title": "Milestone M1"
+              },
+              "sha256": "797783a3c810608b6d799864213f13802634cdfd27527718eed8e8f52b4969e5"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "duplicate"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "present"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "797783a3c810608b6d799864213f13802634cdfd27527718eed8e8f52b4969e5"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.hash_mismatch",
+      "case_type": "hash_mismatch",
+      "sequence": "push_basic",
+      "note": "The declared sha256 does not match the canonical form of the payload. The entry is rejected and nothing is recorded.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b04",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:04.000Z",
+              "payload": {
+                "display_name": "M2",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m2",
+                "title": "Milestone M2"
+              },
+              "sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "hash_mismatch"
+          },
+          {
+            "path": "$.results[0].detail",
+            "op": "present"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.id_conflict",
+      "case_type": "id_conflict",
+      "sequence": "push_basic",
+      "note": "The same entry id exists but with a different sha256. The identity of an entry is id plus sha256.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b01",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:00.000Z",
+              "payload": {
+                "display_name": "M1 changed",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "title": "Milestone M1"
+              },
+              "sha256": "28a42f43d3f8d9e42a92de022de4ccb9b336b2de90bf1ddc9fb7246558bae9c4"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "id_conflict"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.expected_version_mismatch",
+      "case_type": "expected_version_mismatch",
+      "note": "A state transition entry whose expected-version does not match the current version of the target ticket is rejected explicitly. The tower never retries or overwrites automatically.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b05",
+              "kind": "verdict",
+              "ticket_id": "TOWER-0001",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:05.000Z",
+              "payload": {
+                "decision": "accept",
+                "expected_version": 3
+              },
+              "sha256": "0e67b94f2087682afef5919baf3126f9775dd943c0efafa4a1a309250d43a44f"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "version_mismatch"
+          },
+          {
+            "path": "$.results[0].expected_version",
+            "op": "equals",
+            "value": 3
+          },
+          {
+            "path": "$.results[0].current_version",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.out_of_scope",
+      "case_type": "out_of_scope",
+      "scope": "sound",
+      "note": "The entry belongs to a domain outside the writing scope of the issuing node.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b06",
+              "kind": "milestone",
+              "actor_id": "actor:worker:mc",
+              "created_at": "2026-12-14T01:00:06.000Z",
+              "payload": {
+                "display_name": "M9",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m9",
+                "title": "Milestone M9"
+              },
+              "sha256": "ab14b3a8092db82a70831e4f711f57749e3d486eca954bc2c0c0a0cf8b2b2131"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "out_of_scope"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.not_authoritative",
+      "case_type": "not_authoritative",
+      "note": "The repository is not the authority for the domain of the entry. The name of the authoritative repository is returned.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b07",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:07.000Z",
+              "payload": {
+                "display_name": "M9",
+                "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m9",
+                "title": "Milestone M9"
+              },
+              "sha256": "3d58e74e63b72145478b0763eb50c795cd2c24826bb80a4ed9d6a1849dc7a799"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "not_authoritative"
+          },
+          {
+            "path": "$.results[0].authority_repository",
+            "op": "equals",
+            "value": "sound.mewmew"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.name_conflict.domain_vs_milestone",
+      "case_type": "name_conflict",
+      "note": "A child domain slug collides with an existing milestone slug under the same node. The colliding entry is rejected.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b08",
+              "kind": "domain",
+              "actor_id": "actor:boss",
+              "created_at": "2026-12-14T01:00:08.000Z",
+              "payload": {
+                "authority_repository": "cscp.mewmew",
+                "display_name": "M1",
+                "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+                "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "state": "active"
+              },
+              "sha256": "cfeb65301f870a0ad74135d6a387e88e6f048c7a9c5e991a3b09d390c805d287"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "name_conflict"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.name_conflict.domain_vs_domain",
+      "case_type": "name_conflict",
+      "note": "Two child domains of the same parent cannot share a slug.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b09",
+              "kind": "domain",
+              "actor_id": "actor:boss",
+              "created_at": "2026-12-14T01:00:09.000Z",
+              "payload": {
+                "authority_repository": "cscp.mewmew",
+                "display_name": "Sound",
+                "domain_id": "018f4c2a-5555-7a3e-9c55-2b8e1f0d3a61",
+                "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "sound",
+                "state": "active"
+              },
+              "sha256": "339637d52fe5cbf512a3defd13366396611a5fb29d0e0067a567fcac8f943a6a"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "name_conflict"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.domain_frozen",
+      "case_type": "domain_frozen",
+      "note": "A domain frozen for a transfer rejects new entries.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b0a",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T01:00:10.000Z",
+              "payload": {
+                "display_name": "M10",
+                "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m10",
+                "title": "Milestone M10"
+              },
+              "sha256": "10ecaf09e36be324c2ad326171649f1dc8dffa9241d1ea01e87abcb52312bd39"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "domain_frozen"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.mounted_elsewhere",
+      "case_type": "mounted_elsewhere",
+      "note": "A boundary offer for a domain whose authority is another repository is rejected with the destination repository name, so the client can resend it to the right place.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3b0b",
+              "kind": "boundary",
+              "ticket_id": "TOWER-0001",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-14T01:00:11.000Z",
+              "payload": {
+                "phase": "offer",
+                "request_kind": "work",
+                "source_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "source_ticket_id": "TOWER-0001",
+                "target_domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+                "title": "Sound module integration"
+              },
+              "sha256": "cc09e9eaa9ce4e1a5bfd431952cec9bf0c6bc13262586243f2a87338530ad7c6"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "mounted_elsewhere"
+          },
+          {
+            "path": "$.results[0].authority_repository",
+            "op": "equals",
+            "value": "sound.mewmew"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.reject.unauthorized",
+      "case_type": "unauthorized",
+      "note": "A request without a valid actor token is refused before any entry is inspected.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "headers": {
+          "authorization": "Bearer invalid-token"
+        },
+        "body": {
+          "entries": []
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "unauthorized"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      }
+    }
+  ],
+  "repository": "push"
+}

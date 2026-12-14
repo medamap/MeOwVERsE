@@ -1,0 +1,1104 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_id": "rules.cases",
+  "title": "Rule case set",
+  "spec_refs": [
+    "TOWER_spec.md#第4章",
+    "TOWER_spec.md#第9章-93",
+    "TOWER_domain_design.md#第1章-13",
+    "TOWER_domain_design.md#第2章-23",
+    "TOWER_domain_design.md#第3章-33",
+    "TOWER_domain_design.md#第4章-41",
+    "TOWER_domain_design.md#第4章-42",
+    "TOWER_domain_design.md#第5章"
+  ],
+  "purpose": "Language independent rule cases. The harness evaluates each case against the implementation under test and reports the observed decision.",
+  "evaluation_model": {
+    "how_to_evaluate": "Each case names a probe endpoint, a request and a decision the implementation must reach. The harness sends the request and compares the observed outcome with the expected outcome.",
+    "outcome_shape": {
+      "http_status": "HTTP status code of the response.",
+      "reason": "Rejection reason code, when the outcome is a rejection.",
+      "visible": "Whether the subject appears in the public projection.",
+      "value": "Evaluated visibility value, when the outcome is a visibility evaluation."
+    }
+  },
+  "domain_tree": {
+    "note": "The domain tree used by the rule cases. The root node has an empty slug because it never appears in a path.",
+    "nodes": [
+      {
+        "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": null,
+        "slug": "",
+        "display_name": "CSCP",
+        "state": "active",
+        "authority_repository": "cscp.mewmew"
+      },
+      {
+        "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "emulator",
+        "display_name": "エミュレータ",
+        "state": "active",
+        "authority_repository": "cscp.mewmew"
+      },
+      {
+        "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "sound",
+        "display_name": "サウンド",
+        "state": "active",
+        "authority_repository": "cscp.mewmew"
+      },
+      {
+        "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "sound",
+        "display_name": "Sound (split repository)",
+        "state": "mounted",
+        "authority_repository": "sound.mewmew"
+      },
+      {
+        "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "frozen",
+        "display_name": "Frozen domain",
+        "state": "frozen",
+        "authority_repository": "cscp.mewmew"
+      },
+      {
+        "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+        "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "external",
+        "display_name": "External domain",
+        "state": "active",
+        "authority_repository": "external.mewmew"
+      }
+    ],
+    "milestones": [
+      {
+        "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "m6",
+        "display_name": "M6"
+      },
+      {
+        "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "m6",
+        "display_name": "M6 (sound)"
+      },
+      {
+        "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "slug": "m18",
+        "display_name": "M18"
+      }
+    ],
+    "tickets": [
+      {
+        "ticket_id": "TOWER-0001",
+        "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        "title": "Implement the pull endpoint"
+      },
+      {
+        "ticket_id": "TOWER-0002",
+        "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+        "title": "Implement the push endpoint"
+      },
+      {
+        "ticket_id": "TOWER-0003",
+        "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+        "title": "Work in a frozen domain"
+      }
+    ]
+  },
+  "setup": {
+    "note": "The rule cases run against a tower that holds this state. The harness pushes the setup entries before the probes. The entries are the domain tree, the milestones and the tickets the cases refer to.",
+    "scope": "full",
+    "method": "POST",
+    "path": "/rules.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3001",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3002",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3003",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3004",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "sound.mewmew",
+            "display_name": "Sound (split repository)",
+            "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "mounted"
+          },
+          "sha256": "3e9e1f620bd11d6f6a0944f9a82e93184748d7f1500645bf7477febaca7e672d"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3005",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "Frozen domain",
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "frozen",
+            "state": "frozen"
+          },
+          "sha256": "e3048c6c14091c3dee490c70a8068cca3af42a6cc82241dd8be1d3370d6fecfb"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3006",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "external.mewmew",
+            "display_name": "External domain",
+            "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "external",
+            "state": "active"
+          },
+          "sha256": "e8966cc8ee6ac989b777affcb578687f1093b17ef50dd7cd90a482e9a23f2bb1"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3007",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6"
+          },
+          "sha256": "6b32e4960bc538e9d51f9417e4e6f3ba632c35e421845f5327aeb0a46647fd6b"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3008",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6 (sound)",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6 (sound)"
+          },
+          "sha256": "7b9d042fcc64738eb72583dac8a82512a3a9e4a0e959c215a3e50a7755b03d40"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3009",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M18",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m18",
+            "title": "M18"
+          },
+          "sha256": "fbb6ce7841a08419184aa0a5af04da288cd07fda928f50438fbe76724f187373"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3010",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the pull endpoint"
+          },
+          "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f",
+          "ticket_id": "TOWER-0001"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3011",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the push endpoint"
+          },
+          "sha256": "3df63cc923a0658153568eb1f054f829b72846baa4e9363f2d3908ce6bacf73f",
+          "ticket_id": "TOWER-0002"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3012",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in a frozen domain"
+          },
+          "sha256": "0cced1ce0c2148ca7ac2268603bb606504397305f5c991f04028c3a8b4a7faea",
+          "ticket_id": "TOWER-0003"
+        },
+        {
+          "id": "018f4c2b-0000-7a3e-9c55-2b8e1f0d3d01",
+          "kind": "node",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "actor_id": "actor:worker:mc",
+            "machine": "cue-cloud"
+          },
+          "sha256": "1879eb58aec3f9c7d34624e2d3614cec8413ee7d16df95cc6703755eeeb1b1e1"
+        }
+      ]
+    }
+  },
+  "scopes": {
+    "full": {
+      "description": "A node whose scope covers every domain of the repository.",
+      "scope_domain_ids": [
+        "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61"
+      ]
+    },
+    "emulator": {
+      "description": "A node whose scope covers the emulator domain only.",
+      "scope_domain_ids": [
+        "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+      ]
+    },
+    "sound": {
+      "description": "A node whose scope covers the sound domain only.",
+      "scope_domain_ids": [
+        "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+      ]
+    },
+    "external": {
+      "description": "A node whose scope covers the external domain, whose authority is another repository.",
+      "scope_domain_ids": [
+        "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case_id": "rule.scope.pull.includes_in_scope",
+      "case_type": "scope_filter",
+      "note": "A pull by the emulator scoped node delivers the emulator domain entries.",
+      "probe": "pull",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/pull?since=0",
+        "scope": "emulator"
+      },
+      "expected": {
+        "includes_ticket_ids": [
+          "TOWER-0001"
+        ],
+        "excludes_ticket_ids": [
+          "TOWER-0002",
+          "TOWER-0003"
+        ],
+        "includes_domain_ids": [
+          "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+          "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+        ],
+        "excludes_domain_ids": [
+          "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61"
+        ],
+        "head_watermark_advances": true
+      }
+    },
+    {
+      "case_id": "rule.scope.pull.includes_ancestor_domain_entries",
+      "case_type": "scope_filter",
+      "note": "The ancestor domain entries of a scoped domain are delivered so the node can reconstruct the tree skeleton. The child domains of an out of scope domain are not delivered.",
+      "probe": "pull",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/pull?since=0",
+        "scope": "sound"
+      },
+      "expected": {
+        "includes_domain_ids": [
+          "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+          "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+        ],
+        "excludes_domain_ids": [
+          "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+          "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61"
+        ],
+        "includes_ticket_ids": [
+          "TOWER-0002"
+        ],
+        "excludes_ticket_ids": [
+          "TOWER-0001",
+          "TOWER-0003"
+        ]
+      }
+    },
+    {
+      "case_id": "rule.scope.push.out_of_scope_rejected",
+      "case_type": "scope_filter",
+      "note": "An entry that belongs to a domain outside the writing scope of the issuing node is rejected with reason out_of_scope.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "sound",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:worker:mc",
+              "created_at": "2026-12-14T04:00:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e01",
+              "kind": "instruction",
+              "payload": {
+                "body": "This belongs to the emulator domain.",
+                "title": "Out of scope instruction"
+              },
+              "sha256": "050077ef0293c56995cc03d0ffad4cec67211b7d645962a025a92e2bc30313fe",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e01",
+            "reason": "out_of_scope",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.scope.dequeue.out_of_scope_not_candidate",
+      "case_type": "scope_filter",
+      "note": "A queue item whose domain is outside the scope of the requester is not a dequeue candidate.",
+      "probe": "dequeue",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/dequeue",
+        "scope": "sound",
+        "body": {}
+      },
+      "expected": {
+        "http_status": 200,
+        "item_is_null": true,
+        "lease_is_null": true
+      }
+    },
+    {
+      "case_id": "rule.scope.common_entries_delivered_to_all",
+      "case_type": "scope_filter",
+      "note": "Entries with no domain attribution are delivered to every scope in the repository.",
+      "probe": "pull",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/pull?since=0",
+        "scope": "sound"
+      },
+      "expected": {
+        "includes_kinds": [
+          "node"
+        ]
+      }
+    },
+    {
+      "case_id": "rule.name_conflict.domain_vs_milestone",
+      "case_type": "name_conflict",
+      "note": "Under the same parent node a child domain slug may not equal a milestone slug. The offending entry is rejected with reason name_conflict.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:boss",
+              "created_at": "2026-12-14T04:01:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e02",
+              "kind": "domain",
+              "payload": {
+                "authority_repository": "cscp.mewmew",
+                "display_name": "M6",
+                "domain_id": "018f4c2a-aaaa-7a3e-9c55-2b8e1f0d3a61",
+                "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m6",
+                "state": "active"
+              },
+              "sha256": "e06bc80f40adc9656bd51fdcd250e1319569b274f242b53c4f95cf0ec66ca1ce"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e02",
+            "reason": "name_conflict",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.name_conflict.same_slug_different_parent_allowed",
+      "case_type": "name_conflict",
+      "note": "The same slug under different parent nodes is allowed. The milestone m6 exists under both the emulator domain and the sound domain.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T04:02:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e03",
+              "kind": "milestone",
+              "payload": {
+                "display_name": "M6 sound",
+                "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m6",
+                "title": "Milestone M6 sound"
+              },
+              "sha256": "2e0bb19257f5e8630fbd19d5dbd26d83593550ca6d94aff94345bfba134053aa"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e03",
+            "status": "accepted"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.name_conflict.reserved_slug_api",
+      "case_type": "name_conflict",
+      "note": "The slug api is reserved and may not be used for a domain or a milestone.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:boss",
+              "created_at": "2026-12-14T04:03:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e04",
+              "kind": "domain",
+              "payload": {
+                "authority_repository": "cscp.mewmew",
+                "display_name": "api",
+                "domain_id": "018f4c2a-bbbb-7a3e-9c55-2b8e1f0d3a61",
+                "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "api",
+                "state": "active"
+              },
+              "sha256": "cbbd648e59df8a2fa246a4f011d68d198dc906b757d50b463bad6e7667e5a4a1"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e04",
+            "reason": "name_conflict",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.name_conflict.invalid_slug_rejected",
+      "case_type": "name_conflict",
+      "note": "A slug that does not match the grammar ^[a-z0-9][a-z0-9-]*$ is refused. Upper case is not silently normalized.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:boss",
+              "created_at": "2026-12-14T04:04:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e05",
+              "kind": "domain",
+              "payload": {
+                "authority_repository": "cscp.mewmew",
+                "display_name": "Sound",
+                "domain_id": "018f4c2a-cccc-7a3e-9c55-2b8e1f0d3a61",
+                "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "Sound",
+                "state": "active"
+              },
+              "sha256": "e1251b8f413547237941efa47b5f5d433f65ac883de600983aee6f97eb4bdfdc"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e05",
+            "reason": "name_conflict",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.not_authoritative.push_to_non_authority",
+      "case_type": "not_authoritative",
+      "note": "The external domain is authoritative in external.mewmew. A push of an entry for that domain to cscp.mewmew is rejected with reason not_authoritative and the authoritative repository name.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T04:05:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e06",
+              "kind": "milestone",
+              "payload": {
+                "display_name": "M1",
+                "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "title": "Milestone M1"
+              },
+              "sha256": "d17ef8bca92d8c4c7ccbde3dc0b8563aa2e1a1845d3f72ee1c09b1d7701aa98d"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "authority_repository": "external.mewmew",
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e06",
+            "reason": "not_authoritative",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.not_authoritative.after_mount",
+      "case_type": "not_authoritative",
+      "note": "After a subclone the authority of the domain is the destination repository. A later push to the source repository is rejected with reason not_authoritative and the destination repository name.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T04:06:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e07",
+              "kind": "milestone",
+              "payload": {
+                "display_name": "M1",
+                "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m1",
+                "title": "Milestone M1"
+              },
+              "sha256": "1d03674badebfe9aae7dabf1317fb6c34562b6f39c62841f3323fbeb578a9e2f"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "authority_repository": "sound.mewmew",
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e07",
+            "reason": "not_authoritative",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.not_authoritative.boundary_mounted_elsewhere",
+      "case_type": "not_authoritative",
+      "note": "A boundary offer for a domain whose authority is another repository is rejected with reason mounted_elsewhere and the destination repository name, so that the client resends it to the right repository.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-14T04:07:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e08",
+              "kind": "boundary",
+              "payload": {
+                "phase": "offer",
+                "request_kind": "work",
+                "source_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "source_ticket_id": "TOWER-0001",
+                "target_domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+                "title": "Cross mounted domain work"
+              },
+              "sha256": "0e4ce15e4aa7e5affe192bb4bf416f24b4bcb5e28781848dab94f2e93ca73dc2",
+              "ticket_id": "TOWER-0001"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "authority_repository": "sound.mewmew",
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e08",
+            "reason": "mounted_elsewhere",
+            "status": "rejected"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "rule.visibility.default_private",
+      "case_type": "visibility_order",
+      "note": "The repository default is private. Without any rule the subject is not visible in the public projection.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "subject": {
+          "type": "domain",
+          "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+        }
+      },
+      "expected": {
+        "value": "private",
+        "visible": false
+      }
+    },
+    {
+      "case_id": "rule.visibility.ticket_overrides_label",
+      "case_type": "visibility_order",
+      "note": "Evaluation order is ticket > label > milestone > domain > repository default. A ticket rule wins over a label rule.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "label",
+              "value": "public-preview"
+            },
+            "value": "public"
+          },
+          {
+            "subject": {
+              "type": "ticket",
+              "value": "TOWER-0001"
+            },
+            "value": "private"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "private",
+        "visible": false
+      }
+    },
+    {
+      "case_id": "rule.visibility.label_over_milestone",
+      "case_type": "visibility_order",
+      "note": "A label rule wins over a milestone rule.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "milestone",
+              "value": "m6"
+            },
+            "value": "private"
+          },
+          {
+            "subject": {
+              "type": "label",
+              "value": "public-preview"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
+      }
+    },
+    {
+      "case_id": "rule.visibility.milestone_over_domain",
+      "case_type": "visibility_order",
+      "note": "A milestone rule wins over a domain rule.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "private"
+          },
+          {
+            "subject": {
+              "type": "milestone",
+              "value": "m6"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
+      }
+    },
+    {
+      "case_id": "rule.visibility.domain_over_repository_default",
+      "case_type": "visibility_order",
+      "note": "A domain rule wins over the repository default.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
+      }
+    },
+    {
+      "case_id": "rule.visibility.private_wins_on_conflict",
+      "case_type": "visibility_order",
+      "note": "When two rules for the same subject conflict, private wins. This is the safe side.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "ticket",
+              "value": "TOWER-0001"
+            },
+            "value": "public"
+          },
+          {
+            "subject": {
+              "type": "ticket",
+              "value": "TOWER-0001"
+            },
+            "value": "private"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "private",
+        "visible": false
+      }
+    },
+    {
+      "case_id": "rule.visibility.inherited_from_ancestor_domain",
+      "case_type": "visibility_order",
+      "note": "A node without a domain rule inherits the rule of the closest ancestor domain. This is how the domain publication flag is realized.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "domain",
+          "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
+      }
+    },
+    {
+      "case_id": "rule.visibility.child_public_over_private_ancestor",
+      "case_type": "visibility_order",
+      "note": "A private ancestor does not prevent a public child subtree from being published.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "private"
+          },
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "domain",
+          "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
+      }
+    },
+    {
+      "case_id": "rule.visibility.scope_and_visibility_are_separate",
+      "case_type": "visibility_order",
+      "note": "Scope and visibility are two different filters. A subject inside the scope may still be private, and a subject outside the scope is not part of the discussion at all.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "scope": "full",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "private"
+          }
+        ],
+        "subject": {
+          "type": "domain",
+          "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+          "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+        }
+      },
+      "expected": {
+        "value": "private",
+        "visible": false,
+        "note": "The subject is inside the scope of the requester and is still not published."
+      }
+    },
+    {
+      "case_id": "rule.visibility.mounted_domain_uses_destination_rules",
+      "case_type": "visibility_order",
+      "note": "The visibility of a mounted domain is evaluated with the rules of the destination repository. The source repository rules do not override them.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "domain",
+          "value": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+          "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true,
+        "note": "The public rule of the destination repository is honored."
+      }
+    }
+  ],
+  "visibility_order": [
+    "ticket",
+    "label",
+    "milestone",
+    "domain",
+    "repository_default"
+  ],
+  "visibility_order_note": "The first matching level wins. When several rules match at the winning level, private wins. The repository default is private.",
+  "domain_frozen_cases": [
+    {
+      "case_id": "rule.frozen.push_rejected",
+      "case_type": "domain_frozen",
+      "note": "A frozen domain rejects new entries with reason domain_frozen.",
+      "probe": "push",
+      "request": {
+        "method": "POST",
+        "path": "/rules.mewmew/api/v1/push",
+        "scope": "full",
+        "body": {
+          "entries": [
+            {
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-14T04:08:00.000Z",
+              "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e09",
+              "kind": "instruction",
+              "payload": {
+                "body": "Work in a frozen domain.",
+                "title": "Frozen instruction"
+              },
+              "sha256": "31b6004373b2728f5348457eb656e3e97f84d6b0afa08ecee03c7dfc82a54c36",
+              "ticket_id": "TOWER-0003"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "http_status": 200,
+        "results": [
+          {
+            "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3e09",
+            "reason": "domain_frozen",
+            "status": "rejected"
+          }
+        ]
+      }
+    }
+  ],
+  "repository": "rules"
+}

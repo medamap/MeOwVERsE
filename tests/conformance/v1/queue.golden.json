@@ -1,0 +1,540 @@
+{
+  "conformance_version": "1.1.0",
+  "fixture_id": "queue.golden",
+  "title": "Queue request and response goldens",
+  "spec_refs": [
+    "TOWER_spec.md#第3章-34",
+    "TOWER_spec.md#第2章-22",
+    "TOWER_domain_design.md#第2章-23",
+    "TOWER_domain_design.md#第4章-43"
+  ],
+  "endpoint": {
+    "method": "POST",
+    "path": "/{repository}.mewmew/api/v1/queue",
+    "path_parameters": {
+      "repository": "Repository name without the .mewmew suffix (example: cscp)."
+    },
+    "request_headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer <actor-token>",
+      "x-tower-protocol-version": "v1"
+    },
+    "version_header": "x-tower-protocol-version"
+  },
+  "setup": {
+    "note": "The state the golden cases rely on. The harness pushes it before the cases of the fixture run.",
+    "scope": "full",
+    "method": "POST",
+    "path": "/queue.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3001",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3002",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3003",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3004",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "sound.mewmew",
+            "display_name": "Sound (split repository)",
+            "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "mounted"
+          },
+          "sha256": "3e9e1f620bd11d6f6a0944f9a82e93184748d7f1500645bf7477febaca7e672d"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3005",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "Frozen domain",
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "frozen",
+            "state": "frozen"
+          },
+          "sha256": "e3048c6c14091c3dee490c70a8068cca3af42a6cc82241dd8be1d3370d6fecfb"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3006",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "external.mewmew",
+            "display_name": "External domain",
+            "domain_id": "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "external",
+            "state": "active"
+          },
+          "sha256": "e8966cc8ee6ac989b777affcb578687f1093b17ef50dd7cd90a482e9a23f2bb1"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3007",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6"
+          },
+          "sha256": "6b32e4960bc538e9d51f9417e4e6f3ba632c35e421845f5327aeb0a46647fd6b"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3008",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6 (sound)",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6 (sound)"
+          },
+          "sha256": "7b9d042fcc64738eb72583dac8a82512a3a9e4a0e959c215a3e50a7755b03d40"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3009",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M18",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m18",
+            "title": "M18"
+          },
+          "sha256": "fbb6ce7841a08419184aa0a5af04da288cd07fda928f50438fbe76724f187373"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3010",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0001",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the pull endpoint"
+          },
+          "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3011",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0002",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Implement the push endpoint"
+          },
+          "sha256": "3df63cc923a0658153568eb1f054f829b72846baa4e9363f2d3908ce6bacf73f"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3012",
+          "kind": "ticket",
+          "ticket_id": "TOWER-0003",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "status": "new",
+            "title": "Work in a frozen domain"
+          },
+          "sha256": "0cced1ce0c2148ca7ac2268603bb606504397305f5c991f04028c3a8b4a7faea"
+        },
+        {
+          "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3013",
+          "kind": "node",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "actor_id": "actor:worker:mc",
+            "machine": "cue-cloud"
+          },
+          "sha256": "1879eb58aec3f9c7d34624e2d3614cec8413ee7d16df95cc6703755eeeb1b1e1"
+        },
+        {
+          "id": "018f4c3c-1000-7a3e-9c55-2b8e1f0d3014",
+          "kind": "queue-item",
+          "ticket_id": "TOWER-0001",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "target_role": "worker"
+          },
+          "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda"
+        }
+      ]
+    }
+  },
+  "semantics": {
+    "note": "Queue has no dedicated storage path. Queueing a work item is the push of a queue-item entry. This endpoint is a convenience form of the same operation and must produce the same ledger result.",
+    "equivalence": "A queue request and the equivalent push of the queue-item entry produce the same entry, the same watermark and the same per entry result.",
+    "destination": "The destination is a role or an actor pool.",
+    "frozen_domain": "A queue item for a frozen domain is rejected with reason domain_frozen."
+  },
+  "request_envelope": {
+    "fields": {
+      "ticket_id": "Optional ticket id the work item belongs to.",
+      "target_role": "Destination role (example: worker). Mutually exclusive with target_actor_pool.",
+      "target_actor_pool": "Destination actor pool (example: worker-pool-a). Mutually exclusive with target_role.",
+      "body": "Optional work description.",
+      "expected_version": "Optional ticket version the client believes to be current.",
+      "entry_id": "Optional client supplied id of the queue item. Supplying it makes the request idempotent."
+    }
+  },
+  "response_envelope": {
+    "fields": {
+      "results": "Array of per entry results, in the order of the request items.",
+      "head_watermark": "Current head watermark of the repository after the request."
+    },
+    "result_fields": {
+      "id": "Entry id of the created queue-item entry.",
+      "status": "accepted, duplicate or rejected.",
+      "watermark": "Assigned watermark.",
+      "sha256": "sha256 recorded for the entry.",
+      "reason": "Rejection reason code.",
+      "detail": "Human readable detail."
+    }
+  },
+  "sequence_note": "Cases that carry the same sequence name run in the recorded order against the same tower. The watermark assertions compare against the previous case of that sequence.",
+  "cases": [
+    {
+      "case_id": "queue.accept.role_target",
+      "case_type": "normal",
+      "sequence": "queue_basic",
+      "note": "A work item addressed to a role is queued as a queue-item entry.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "entry_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c01",
+          "target_role": "worker",
+          "ticket_id": "TOWER-0001"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c01"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "resulting_entry": {
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T02:00:00.000Z",
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c01",
+        "kind": "queue-item",
+        "payload": {
+          "target_role": "worker"
+        },
+        "sha256": "d274e4dc27fbd270f0c55055d40362e461017b7ffd917949cab5a74dae177eda",
+        "ticket_id": "TOWER-0001"
+      }
+    },
+    {
+      "case_id": "queue.accept.actor_pool_target",
+      "case_type": "normal",
+      "sequence": "queue_basic",
+      "note": "A work item addressed to an actor pool.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "body": "Run the conformance harness.",
+          "entry_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c02",
+          "target_actor_pool": "worker-pool-a",
+          "ticket_id": "TOWER-0002"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c02"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      },
+      "resulting_entry": {
+        "actor_id": "actor:operator:kk",
+        "created_at": "2026-12-14T02:00:01.000Z",
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c02",
+        "kind": "queue-item",
+        "payload": {
+          "body": "Run the conformance harness.",
+          "target_actor_pool": "worker-pool-a"
+        },
+        "sha256": "75e3ffff104c95513cddeba696e4c7c031a558662edfd4930a61f5b6b049c323",
+        "ticket_id": "TOWER-0002"
+      }
+    },
+    {
+      "case_id": "queue.idempotent.same_item",
+      "case_type": "idempotent_resend",
+      "sequence": "queue_basic",
+      "note": "Queueing the same item twice with the same client supplied id is reported as duplicate and does not create a second queue item.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "entry_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c01",
+          "target_role": "worker",
+          "ticket_id": "TOWER-0001"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "duplicate"
+          },
+          {
+            "path": "$.results[0].id",
+            "op": "equals",
+            "value": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c01"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "present"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "queue.reject.out_of_scope",
+      "case_type": "out_of_scope",
+      "scope": "sound",
+      "note": "A queue item whose domain is outside the writing scope of the issuing node is rejected.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "entry_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c03",
+          "target_role": "worker",
+          "ticket_id": "TOWER-0001"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "out_of_scope"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "queue.reject.domain_frozen",
+      "case_type": "domain_frozen",
+      "note": "A queue item for a frozen domain is rejected.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "entry_id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3c04",
+          "target_role": "worker",
+          "ticket_id": "TOWER-0003"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "domain_frozen"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "queue.reject.missing_destination",
+      "case_type": "invalid_request",
+      "note": "A queue request without a destination is refused before any entry is created.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "ticket_id": "TOWER-0001"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "invalid_request"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "queue.reject.ambiguous_destination",
+      "case_type": "invalid_request",
+      "note": "A queue request with both destinations is refused.",
+      "request": {
+        "method": "POST",
+        "path": "/queue.mewmew/api/v1/queue",
+        "body": {
+          "target_actor_pool": "worker-pool-a",
+          "target_role": "worker",
+          "ticket_id": "TOWER-0001"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "invalid_request"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      }
+    }
+  ],
+  "repository": "queue"
+}

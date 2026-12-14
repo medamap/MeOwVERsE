@@ -34,3 +34,12 @@
 | [DDD オニオン設計方針](MeOwVERsE_DDDオニオン設計方針.md) | 責任・層の境界 |
 | [ユビキタス言語辞書](MeOwVERsE_ユビキタス言語辞書.md) | 用語 |
 | [設計マイルストン定義](MeOwVERsE_設計マイルストン定義.md) | 設計工程 |
+
+## TOWER（オンライン MeOwVERsE）
+
+| 文書 | 内容 |
+|---|---|
+| [基本仕様 v1.0](tower/TOWER_spec.md) | オンライン MeOwVERsE の仕様（push／pull／queue／dequeue、認証、可視性、ドメイン分割） |
+| [ドメイン設計 companion](tower/TOWER_domain_design.md) | ドメイン分割・URL 構造・subclone・境界エントリ |
+| [適合テストの運用規則](tower/conformance.md) | フィクスチャの版管理、実行手順、二重実装の運用 |
+| [適合フィクスチャとハーネス](../tests/conformance/README.md) | フィクスチャ置き場と実行器 |

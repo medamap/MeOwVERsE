@@ -1,0 +1,780 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using MeOwVERsE.Conformance.Domain;
+
+namespace MeOwVERsE.Conformance.Infrastructure;
+
+/// <summary>
+/// A reference tower that answers the conformance probes from the fixture semantics.
+/// It exists to prove the harness itself: a correct implementation must pass, and a deliberately
+/// broken one must be caught. It is not an implementation of the tower.
+/// </summary>
+public sealed class StubTower : IDisposable
+{
+    private readonly HttpListener _listener = new();
+    private readonly string _prefix;
+    private readonly Dictionary<string, Ledger> _ledgers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _scopes = new(StringComparer.Ordinal);
+
+    public StubTower(int port, IReadOnlyDictionary<string, string>? scopeTokens = null, string? defect = null)
+    {
+        _prefix = $"http://127.0.0.1:{port}/";
+        _listener.Prefixes.Add(_prefix);
+        _defect = defect;
+        if (scopeTokens is not null)
+            foreach (var pair in scopeTokens) _scopes[pair.Value] = pair.Key;
+    }
+
+    /// <summary>
+    /// The defect the reference tower introduces. It exists to prove that the harness detects a
+    /// wrong implementation: every defect must turn a passing case into a failing one.
+    /// </summary>
+    private readonly string? _defect;
+
+    public string Prefix => _prefix;
+
+    /// <summary>The ledger of one repository. Each repository is an independent ledger.</summary>
+    private sealed class Ledger
+    {
+        public List<StubEntry> Entries { get; } = [];
+        public Dictionary<string, string> TicketDomains { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, long> TicketVersions { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, long> TicketEpochs { get; } = new(StringComparer.Ordinal);
+        public List<(string Type, string Value, string Result)> VisibilityRules { get; } = [];
+        public Dictionary<string, string> DomainStates { get; } = new(StringComparer.Ordinal);
+        public long Watermark { get; set; }
+        public long ClaimEpoch { get; set; }
+        public DateTimeOffset Clock { get; set; } = new(2026, 12, 14, 3, 0, 0, TimeSpan.Zero);
+    }
+
+    private Ledger LedgerFor(string repository) =>
+        _ledgers.TryGetValue(repository, out var ledger) ? ledger : _ledgers[repository] = new Ledger();
+
+    public void Start() => _listener.Start();
+
+    public void Stop()
+    {
+        if (_listener.IsListening) _listener.Stop();
+        _listener.Close();
+    }
+
+    public void Dispose() => Stop();
+
+    /// <summary>Serves requests until the listener is closed.</summary>
+    public void Serve()
+    {
+        while (_listener.IsListening)
+        {
+            HttpListenerContext context;
+            try { context = _listener.GetContext(); }
+            catch (HttpListenerException) { return; }
+            catch (ObjectDisposedException) { return; }
+            Handle(context);
+        }
+    }
+
+    /// <summary>Serves requests on a background thread.</summary>
+    public Thread ServeInBackground()
+    {
+        var thread = new Thread(Serve) { IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+
+    private void Handle(HttpListenerContext context)
+    {
+        var response = context.Response;
+        response.Headers.Add("x-tower-protocol-version", "v1");
+        try
+        {
+            var path = context.Request.Url?.AbsolutePath ?? "/";
+            var token = context.Request.Headers["Authorization"]?.Replace("Bearer ", "") ?? "";
+            var scope = _scopes.TryGetValue(token, out var named) ? named : "full";
+            var repository = RepositoryOf(path);
+            var ledger = LedgerFor(repository);
+
+            if (string.IsNullOrEmpty(token) || token == "invalid-token")
+            {
+                Write(response, 401, new JsonObject
+                {
+                    ["code"] = "unauthorized",
+                    ["detail"] = "The actor token is missing, expired or revoked.",
+                    ["status"] = "error"
+                });
+                return;
+            }
+
+            if (path.EndsWith("/pull", StringComparison.Ordinal)) { HandlePull(context, scope, ledger); return; }
+            if (path.EndsWith("/push", StringComparison.Ordinal)) { HandlePush(context, scope, ledger, repository); return; }
+            if (path.EndsWith("/queue", StringComparison.Ordinal)) { HandleQueue(context, scope, ledger); return; }
+            if (path.EndsWith("/dequeue", StringComparison.Ordinal)) { HandleDequeue(context, scope, ledger); return; }
+            if (path.Contains("/visibility", StringComparison.Ordinal)) { HandleVisibility(context, scope, ledger); return; }
+            if (path.EndsWith("/test/expire-leases", StringComparison.Ordinal))
+            {
+                ExpireLeases(repository);
+                Write(response, 200, new JsonObject { ["expired"] = true, ["repository"] = repository });
+                return;
+            }
+
+            Write(response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+        }
+        catch (Exception exception)
+        {
+            var payload = new JsonObject { ["code"] = "internal_error", ["detail"] = exception.Message, ["status"] = "error" };
+            if (Environment.GetEnvironmentVariable("TOWER_CONFORMANCE_DEBUG") == "1")
+                payload["stack"] = exception.ToString();
+            Write(response, 500, payload);
+        }
+    }
+
+    private void HandlePull(HttpListenerContext context, string scope, Ledger ledger)
+    {
+        var query = context.Request.Url?.Query.TrimStart('?') ?? "";
+        var sinceText = query.Split('&')
+            .Select(part => part.Split('=', 2))
+            .Where(part => part[0] == "since")
+            .Select(part => part.Length > 1 ? part[1] : "")
+            .FirstOrDefault() ?? "0";
+        if (!long.TryParse(sinceText, out var since) || since < 0)
+        {
+            Write(context.Response, 400, new JsonObject
+            {
+                ["code"] = "invalid_request",
+                ["detail"] = "since must be a non negative integer.",
+                ["status"] = "error"
+            });
+            return;
+        }
+        var entries = new JsonArray();
+        foreach (var entry in ledger.Entries)
+        {
+            if (entry.Watermark <= since) continue;
+            if (!IsVisible(ledger, entry, scope)) continue;
+            entries.Add(ToWire(entry));
+        }
+        Write(context.Response, 200, new JsonObject
+        {
+            ["entries"] = entries,
+            ["head_watermark"] = ledger.Watermark
+        });
+    }
+
+    private void HandlePush(HttpListenerContext context, string scope, Ledger ledger, string repository)
+    {
+        var body = ReadBody(context.Request);
+        if (body?["entries"] is not JsonArray entries)
+        {
+            Write(context.Response, 400, new JsonObject { ["code"] = "invalid_request", ["status"] = "error" });
+            return;
+        }
+        var results = new JsonArray();
+        foreach (var node in entries)
+        {
+            if (node is not JsonObject entry) continue;
+            var id = entry["id"]?.GetValue<string>() ?? "";
+            var kind = entry["kind"]?.GetValue<string>() ?? "";
+            var declared = entry["sha256"]?.GetValue<string>() ?? "";
+            var payload = entry["payload"];
+            var actual = CanonicalDigest(payload);
+
+            var existing = ledger.Entries.FirstOrDefault(candidate => candidate.Id == id);
+            if (existing is not null)
+            {
+                if (!string.Equals(existing.Sha256, declared, StringComparison.OrdinalIgnoreCase))
+                {
+                    results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "id_conflict", ["detail"] = "An entry with the same id already exists with a different sha256.", ["sha256"] = declared });
+                    continue;
+                }
+                if (_defect == "idempotency") break;
+                results.Add(new JsonObject { ["id"] = id, ["status"] = "duplicate", ["sha256"] = declared, ["watermark"] = existing.Watermark });
+                continue;
+            }
+
+            if (_defect != "hash" && !string.Equals(actual, declared, StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "hash_mismatch", ["detail"] = "The declared sha256 does not match the canonical form of the payload.", ["sha256"] = declared });
+                continue;
+            }
+
+            var ticketId = entry["ticket_id"]?.GetValue<string>();
+            var domain = DomainOf(ledger, kind, payload, ticketId);
+            if (_defect != "scope" && domain is not null && !IsInScopeDomain(domain, scope))
+            {
+                results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "out_of_scope", ["detail"] = "The domain of the entry is outside the writing scope of the issuing node.", ["sha256"] = declared });
+                continue;
+            }
+
+            var authority = AuthorityOf(domain);
+            if (_defect != "authority" && authority is not null &&
+                !string.Equals(authority, "cscp.mewmew", StringComparison.Ordinal) &&
+                !string.Equals(authority, $"{repository}.mewmew", StringComparison.Ordinal) &&
+                kind is not "domain")
+            {
+                // The domain entry registers the node in the tree. Everything else belongs to the
+                // repository that is the authority for the domain.
+                results.Add(new JsonObject
+                {
+                    ["id"] = id,
+                    ["status"] = "rejected",
+                    ["reason"] = "not_authoritative",
+                    ["detail"] = "This repository is not the authority for the domain of the entry.",
+                    ["authority_repository"] = authority,
+                    ["sha256"] = declared
+                });
+                continue;
+            }
+
+            // A frozen domain rejects new work. The registration of the tree and of the tickets
+            // that already exist is kept, so the tree stays readable.
+            if (domain is not null && IsFrozen(ledger, domain) && kind is not ("domain" or "ticket"))
+            {
+                results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "domain_frozen", ["detail"] = "The domain is frozen for a transfer.", ["sha256"] = declared });
+                continue;
+            }
+
+            // A boundary offer for a domain whose authority is another repository names that
+            // repository so that the client resends the entry there.
+            if (kind == "boundary" && payload is JsonObject boundary)
+            {
+                var target = boundary["target_domain_id"]?.GetValue<string>();
+                var targetAuthority = AuthorityOf(target);
+                if (targetAuthority is not null && targetAuthority != repository + ".mewmew")
+                {
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = id,
+                        ["status"] = "rejected",
+                        ["reason"] = "mounted_elsewhere",
+                        ["detail"] = "The target domain is mounted in another repository. Send the entry there.",
+                        ["authority_repository"] = targetAuthority,
+                        ["sha256"] = declared
+                    });
+                    continue;
+                }
+            }
+
+            if (kind is "domain" or "milestone" && payload is JsonObject map)
+            {
+                var slug = map["slug"]?.GetValue<string>() ?? "";
+                var parent = map["parent_domain_id"]?.GetValue<string>() ?? "";
+                if (!string.IsNullOrEmpty(slug) && !SlugGrammar.IsMatch(slug))
+                {
+                    results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "name_conflict", ["detail"] = $"The slug {slug} does not match the slug grammar.", ["sha256"] = declared });
+                    continue;
+                }
+                if (_defect != "name" && !string.IsNullOrEmpty(slug) &&
+                    NameConflicts(ledger, parent, slug, kind, domain))
+                {
+                    results.Add(new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "name_conflict", ["detail"] = $"The slug {slug} is already used under the same node.", ["sha256"] = declared });
+                    continue;
+                }
+            }
+
+            // The domain of a ticket is remembered so the entries that belong to it inherit it.
+            if (kind == "ticket" && ticketId is not null && domain is not null)
+                ledger.TicketDomains[ticketId] = domain;
+
+            // The domain entry records the state of the domain. A domain that is frozen rejects
+            // the work that arrives after the freeze.
+            if (kind == "domain" && payload is JsonObject domainPayload &&
+                domainPayload["domain_id"] is { } domainIdValue &&
+                domainPayload["state"] is { } stateValue)
+                ledger.DomainStates[domainIdValue.GetValue<string>()] = stateValue.GetValue<string>();
+
+            if (kind == "visibility-rule" && payload is JsonObject rule)
+            {
+                ledger.VisibilityRules.Add((
+                    rule["subject"]?["type"]?.GetValue<string>() ?? "",
+                    rule["subject"]?["value"]?.GetValue<string>() ?? "",
+                    rule["value"]?.GetValue<string>() ?? "private"));
+            }
+
+            // A state transition entry carries the version the client believes to be current.
+            var expectedVersion = payload is JsonObject map2 && map2["expected_version"] is { } expected
+                ? expected.GetValue<long>() : (long?)null;
+            if (_defect != "version" && expectedVersion is not null && ticketId is not null)
+            {
+                var current = ledger.TicketVersions.TryGetValue(ticketId, out var version) ? version : 1;
+                if (current != expectedVersion)
+                {
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = id,
+                        ["status"] = "rejected",
+                        ["reason"] = "version_mismatch",
+                        ["detail"] = "The expected version does not match the current version of the ticket.",
+                        ["expected_version"] = expectedVersion,
+                        ["current_version"] = current,
+                        ["sha256"] = declared
+                    });
+                    continue;
+                }
+            }
+
+            // A report that carries a claim epoch older than the current epoch of the queue item
+            // is fenced out.
+            if (kind == "report" && payload is JsonObject report && ticketId is not null)
+            {
+                if (report["claim_epoch"] is { } epochValue)
+                {
+                    var reportEpoch = epochValue.GetValue<long>();
+                    var current = ledger.TicketEpochs.TryGetValue(ticketId, out var known) ? known : 0;
+                    if (reportEpoch < current)
+                    {
+                        results.Add(new JsonObject
+                        {
+                            ["id"] = id,
+                            ["status"] = "rejected",
+                            ["reason"] = "stale_claim_epoch",
+                            ["detail"] = $"The claim epoch {reportEpoch} is older than the current epoch {current} of the queue item.",
+                            ["sha256"] = declared
+                        });
+                        continue;
+                    }
+                }
+            }
+
+            var watermark = ++ledger.Watermark;
+            var record = new StubEntry(id, kind, domain, declared, watermark,
+                entry["ticket_id"]?.GetValue<string>(), entry["actor_id"]?.GetValue<string>(),
+                entry["created_at"]?.GetValue<string>(), payload);
+            ledger.Entries.Add(record);
+            results.Add(new JsonObject { ["id"] = id, ["status"] = "accepted", ["sha256"] = declared, ["watermark"] = watermark });
+        }
+        Write(context.Response, 200, new JsonObject { ["results"] = results, ["head_watermark"] = ledger.Watermark });
+    }
+
+    private void HandleQueue(HttpListenerContext context, string scope, Ledger ledger)
+    {
+        var body = ReadBody(context.Request);
+        var role = body?["target_role"]?.GetValue<string>();
+        var pool = body?["target_actor_pool"]?.GetValue<string>();
+        if ((role is null) == (pool is null))
+        {
+            Write(context.Response, 400, new JsonObject
+            {
+                ["code"] = "invalid_request",
+                ["detail"] = "Exactly one of target_role or target_actor_pool is required.",
+                ["status"] = "error"
+            });
+            return;
+        }
+        var id = body?["entry_id"]?.GetValue<string>() ?? Guid.NewGuid().ToString("D");
+        var existing = ledger.Entries.FirstOrDefault(entry => entry.Id == id);
+        if (existing is not null)
+        {
+            Write(context.Response, 200, new JsonObject
+            {
+                ["head_watermark"] = ledger.Watermark,
+                ["results"] = new JsonArray
+                {
+                    new JsonObject { ["id"] = id, ["status"] = "duplicate", ["sha256"] = existing.Sha256, ["watermark"] = existing.Watermark }
+                }
+            });
+            return;
+        }
+        var payload = new JsonObject();
+        if (role is not null) payload["target_role"] = role; else payload["target_actor_pool"] = pool;
+        var digest = CanonicalDigest(payload);
+        var watermark = ++ledger.Watermark;
+        var ticketId = body?["ticket_id"]?.GetValue<string>();
+        var domain = ticketId is not null && ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain)
+            ? ticketDomain : RootDomain;
+        if (domain is not null && !IsInScopeDomain(domain, scope))
+        {
+            Write(context.Response, 200, new JsonObject
+            {
+                ["head_watermark"] = ledger.Watermark,
+                ["results"] = new JsonArray
+                {
+                    new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "out_of_scope", ["detail"] = "The domain of the entry is outside the writing scope of the issuing node." }
+                }
+            });
+            return;
+        }
+        if (domain is not null && FrozenDomains.Contains(domain))
+        {
+            Write(context.Response, 200, new JsonObject
+            {
+                ["head_watermark"] = ledger.Watermark,
+                ["results"] = new JsonArray
+                {
+                    new JsonObject { ["id"] = id, ["status"] = "rejected", ["reason"] = "domain_frozen", ["detail"] = "The domain is frozen for a transfer." }
+                }
+            });
+            return;
+        }
+        var record = new StubEntry(id, "queue-item", domain, digest, watermark,
+            ticketId, "actor:operator:kk", "2026-12-14T02:00:00.000Z", payload);
+        ledger.Entries.Add(record);
+        Write(context.Response, 200, new JsonObject
+        {
+            ["head_watermark"] = watermark,
+            ["results"] = new JsonArray
+            {
+                new JsonObject { ["id"] = id, ["status"] = "accepted", ["sha256"] = digest, ["watermark"] = watermark }
+            }
+        });
+    }
+
+    private void HandleDequeue(HttpListenerContext context, string scope, Ledger ledger)
+    {
+        var actor = ActorOf(context);
+        // A lease that has expired returns to the queue automatically.
+        ReclaimExpired(ledger);
+        // A repeated dequeue by the actor that holds the lease returns the same lease.
+        var held = _defect == "lease" ? null : ledger.Entries.FirstOrDefault(entry =>
+            entry.Kind == "queue-item" && entry.Claim is not null && entry.ClaimActor == actor &&
+            IsVisible(ledger, entry, scope));
+        if (held is not null)
+        {
+            Write(context.Response, 200, new JsonObject
+            {
+                ["claim"] = ToWire(held.Claim!),
+                ["head_watermark"] = ledger.Watermark,
+                ["item"] = ToWire(held),
+                ["lease"] = LeaseOf(held)
+            });
+            return;
+        }
+        var candidate = ledger.Entries
+            .Where(entry => entry.Kind == "queue-item" && entry.Claim is null && IsVisible(ledger, entry, scope))
+            .OrderBy(entry => entry.Watermark)
+            .FirstOrDefault();
+        if (candidate is null)
+        {
+            Write(context.Response, 200, new JsonObject
+            {
+                ["claim"] = null, ["head_watermark"] = ledger.Watermark, ["item"] = null, ["lease"] = null
+            });
+            return;
+        }
+        var epoch = _defect == "epoch" ? ledger.ClaimEpoch : ++ledger.ClaimEpoch;
+        var payload = new JsonObject { ["claim_epoch"] = epoch, ["queue_item_id"] = candidate.Id };
+        var digest = CanonicalDigest(payload);
+        var watermark = ++ledger.Watermark;
+        var claim = new StubEntry(Guid.NewGuid().ToString("D"), "claim", candidate.Domain, digest, watermark,
+            candidate.TicketId, actor, "2026-12-14T03:00:00.000Z", payload) { ClaimEpoch = epoch };
+        ledger.Entries.Add(claim);
+        candidate.Claim = claim;
+        candidate.ClaimActor = actor;
+        if (candidate.TicketId is not null) ledger.TicketEpochs[candidate.TicketId] = epoch;
+        candidate.LeaseExpiresAt = ledger.Clock.AddSeconds(LeaseSeconds);
+        Write(context.Response, 200, new JsonObject
+        {
+            ["claim"] = ToWire(claim),
+            ["head_watermark"] = watermark,
+            ["item"] = ToWire(candidate),
+            ["lease"] = LeaseOf(candidate)
+        });
+    }
+
+    /// <summary>Returns the leases that have expired to the queue.</summary>
+    private static void ReclaimExpired(Ledger ledger)
+    {
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "queue-item" && entry.Claim is not null))
+        {
+            if (entry.LeaseExpiresAt is not { } expiry || expiry > ledger.Clock) continue;
+            entry.Claim = null;
+            entry.ClaimActor = null;
+            entry.LeaseExpiresAt = null;
+        }
+    }
+
+    private JsonObject LeaseOf(StubEntry entry) => new()
+    {
+        ["claim_epoch"] = entry.Claim?.ClaimEpoch ?? 0,
+        ["claimed_by"] = entry.ClaimActor ?? "",
+        ["duration_seconds"] = LeaseSeconds,
+        ["expires_at"] = entry.LeaseExpiresAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "",
+        ["queue_item_id"] = entry.Id
+    };
+
+    /// <summary>The actor the request is made with. The token names the actor in the reference tower.</summary>
+    private static string ActorOf(HttpListenerContext context)
+    {
+        var token = context.Request.Headers["Authorization"]?.Replace("Bearer ", "") ?? "";
+        return token switch
+        {
+            "token-emulator" => "actor:worker:mc",
+            "token-sound" => "actor:worker:cue",
+            "token-external" => "actor:worker:tetra",
+            _ => "actor:worker:mc"
+        };
+    }
+
+    /// <summary>Expires the leases of a repository. It is the test hook the lease expiry case needs.</summary>
+    internal void ExpireLeases(string repository)
+    {
+        var ledger = LedgerFor(repository);
+        ledger.Clock = ledger.Clock.AddSeconds(LeaseSeconds + 60);
+        ReclaimExpired(ledger);
+    }
+
+    private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)
+    {
+        var query = context.Request.Url?.Query.TrimStart('?') ?? "";
+        var parts = query.Split('&')
+            .Select(part => part.Split('=', 2))
+            .ToDictionary(part => Uri.UnescapeDataString(part[0]), part => part.Length > 1 ? Uri.UnescapeDataString(part[1]) : "");
+
+        var rules = new List<(string Type, string Value, string Result)>(ledger.VisibilityRules);
+        if (parts.TryGetValue("rules", out var raw) && !string.IsNullOrEmpty(raw))
+        {
+            if (JsonNode.Parse(raw) is JsonArray array)
+            {
+                foreach (var node in array)
+                {
+                    if (node is not JsonObject rule) continue;
+                    var type = rule["subject"]?["type"]?.GetValue<string>() ?? "";
+                    var value = rule["subject"]?["value"]?.GetValue<string>() ?? "";
+                    var result = rule["value"]?.GetValue<string>() ?? "private";
+                    rules.Add((type, value, result));
+                }
+            }
+        }
+
+        // The subject context tells the tower which ticket, label, milestone and domain the
+        // evaluation is about, so the tower can walk the evaluation order itself.
+        var subjectType = "domain";
+        var subjectValue = "";
+        string? domainId = null, label = null, milestone = null;
+        if (parts.TryGetValue("subject", out var subjectRaw) && !string.IsNullOrEmpty(subjectRaw))
+        {
+            if (JsonNode.Parse(subjectRaw) is JsonObject subject)
+            {
+                subjectType = subject["type"]?.GetValue<string>() ?? "domain";
+                subjectValue = subject["value"]?.GetValue<string>() ?? "";
+                domainId = subject["domain_id"]?.GetValue<string>();
+                label = subject["label"]?.GetValue<string>();
+                milestone = subject["milestone"]?.GetValue<string>();
+            }
+        }
+        else
+        {
+            subjectType = parts.GetValueOrDefault("subject_type", "domain");
+            subjectValue = parts.GetValueOrDefault("value", "");
+        }
+
+        var (evaluated, visible) = EvaluateVisibility(subjectType, subjectValue, domainId, label, milestone, rules, _defect);
+        Write(context.Response, 200, new JsonObject { ["value"] = evaluated, ["visible"] = visible });
+    }
+
+    /// <summary>
+    /// Evaluation order: ticket &gt; label &gt; milestone &gt; domain &gt; repository default.
+    /// The first matching level wins. On a conflict inside a level, private wins.
+    /// </summary>
+    internal static (string Value, bool Visible) EvaluateVisibility(string subjectType, string subjectValue,
+        string? domainId, string? label, string? milestone,
+        IReadOnlyList<(string Type, string Value, string Result)> rules, string? defect = null)
+    {
+        // Each level matches a rule whose subject is the subject of that level.
+        var candidates = new List<(string Type, string Value)>();
+        if (subjectType == "ticket" && subjectValue.Length > 0)
+            candidates.Add(("ticket", subjectValue));
+        if (label is not null) candidates.Add(("label", label));
+        if (milestone is not null) candidates.Add(("milestone", milestone));
+        if (domainId is not null) candidates.Add(("domain", domainId));
+
+        var levels = defect == "visibility"
+            ? new[] { "domain", "milestone", "label", "ticket" }
+            : new[] { "ticket", "label", "milestone", "domain" };
+        foreach (var level in levels)
+        {
+            var value = candidates.FirstOrDefault(candidate => candidate.Type == level).Value;
+            if (value is null) continue;
+            var matches = rules.Where(rule => rule.Type == level && rule.Value == value).ToArray();
+            if (matches.Length == 0) continue;
+            return matches.Any(rule => rule.Result == "private") ? ("private", false) : ("public", true);
+        }
+
+        // Inheritance: a node without a domain rule falls back to the closest ancestor domain.
+        if (domainId is not null)
+        {
+            var ancestor = AncestorDomain(domainId);
+            if (ancestor is not null)
+            {
+                var matches = rules.Where(rule => rule.Type == "domain" && rule.Value == ancestor).ToArray();
+                if (matches.Length > 0)
+                    return matches.Any(rule => rule.Result == "private") ? ("private", false) : ("public", true);
+            }
+        }
+        return ("private", false);
+    }
+
+    /// <summary>The parent domain id of a domain in the reference tree.</summary>
+    internal static string? AncestorDomain(string domainId) => domainId switch
+    {
+        "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61" => "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+        "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61" => "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        _ => null
+    };
+
+    /// <summary>The domain that holds the authority of a domain in the reference tree.</summary>
+    internal static string? AuthorityOf(string? domainId) => domainId switch
+    {
+        "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61" => "external.mewmew",
+        "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61" => "sound.mewmew",
+        _ => null
+    };
+
+    /// <summary>The slug grammar of the domain design: ^[a-z0-9][a-z0-9-]*$.</summary>
+    internal static readonly System.Text.RegularExpressions.Regex SlugGrammar =
+        new("^[a-z0-9][a-z0-9-]*$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>Whether the domain is frozen for a transfer.</summary>
+    private static bool IsFrozen(Ledger ledger, string domain) =>
+        ledger.DomainStates.TryGetValue(domain, out var state) && state == "frozen";
+
+    /// <summary>The domains that are frozen for a transfer in the reference tree.</summary>
+    internal static readonly HashSet<string> FrozenDomains = new(StringComparer.Ordinal)
+    {
+        "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61"
+    };
+
+    private bool NameConflicts(Ledger ledger, string parent, string slug, string kind, string? domainId)
+    {
+        // The reserved word cannot be used at all.
+        if (slug == "api") return true;
+        foreach (var entry in ledger.Entries)
+        {
+            if (entry.Payload is not JsonObject payload) continue;
+            var otherSlug = payload["slug"]?.GetValue<string>() ?? "";
+            if (otherSlug != slug) continue;
+            if (entry.Kind == "milestone")
+            {
+                // A milestone under a node blocks a child domain with the same slug.
+                var milestoneDomain = payload["domain_id"]?.GetValue<string>() ?? "";
+                if (milestoneDomain == parent) return true;
+            }
+            else if (entry.Kind == "domain")
+            {
+                // Two child domains of the same parent cannot share a slug.
+                var otherParent = payload["parent_domain_id"]?.GetValue<string>() ?? "";
+                if (otherParent == parent) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The domain an entry belongs to. The entries of a ticket take the domain of the ticket.</summary>
+    private string? DomainOf(Ledger ledger, string kind, JsonNode? payload, string? ticketId)
+    {
+        if (payload is JsonObject map && map["domain_id"] is { } domain) return domain.GetValue<string>();
+        if (ticketId is not null && ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain)) return ticketDomain;
+        return null;
+    }
+
+    private bool IsVisible(Ledger ledger, StubEntry entry, string scope)
+    {
+        if (entry.Domain is null) return true;
+        if (IsFrozen(ledger, entry.Domain)) return false;
+        if (scope == "full") return true;
+        if (entry.Domain == RootDomain) return true;
+        var scoped = Scopes[scope];
+        if (entry.Domain == scoped) return true;
+        // The ancestor domain entries are delivered so the node can rebuild the tree skeleton.
+        // The content of an ancestor domain is not delivered.
+        if (entry.Kind == "domain" && IsAncestorOf(entry.Domain, scoped)) return true;
+        return false;
+    }
+
+    /// <summary>Whether the first domain is an ancestor of the second.</summary>
+    private static bool IsAncestorOf(string candidate, string domain)
+    {
+        var current = domain;
+        while (true)
+        {
+            var parent = AncestorDomain(current);
+            if (parent is null) return false;
+            if (parent == candidate) return true;
+            current = parent;
+        }
+    }
+
+    private static bool IsInScopeDomain(string domain, string scope)
+    {
+        if (scope == "full") return true;
+        if (domain == RootDomain) return true;
+        return domain == Scopes[scope];
+    }
+
+    private JsonObject ToWire(StubEntry entry)
+    {
+        var wire = new JsonObject
+        {
+            ["id"] = entry.Id,
+            ["kind"] = entry.Kind,
+            ["payload"] = entry.Payload?.DeepClone(),
+            ["sha256"] = entry.Sha256,
+            ["watermark"] = entry.Watermark
+        };
+        if (entry.TicketId is not null) wire["ticket_id"] = entry.TicketId;
+        if (entry.ActorId is not null) wire["actor_id"] = entry.ActorId;
+        if (entry.CreatedAt is not null) wire["created_at"] = entry.CreatedAt;
+        return wire;
+    }
+
+    private static JsonObject? ReadBody(HttpListenerRequest request)
+    {
+        using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
+        var text = reader.ReadToEnd();
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try { return JsonNode.Parse(text) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
+
+    internal static string CanonicalDigest(JsonNode? payload) =>
+        CanonicalJson.Sha256(payload?.ToJsonString() ?? "null");
+
+    /// <summary>The repository name is the first segment of the path.</summary>
+    private static string RepositoryOf(string path)
+    {
+        var segment = path.TrimStart('/').Split('/', 2)[0];
+        return segment.EndsWith(".mewmew", StringComparison.Ordinal)
+            ? segment[..^".mewmew".Length] : segment;
+    }
+
+    private static void Write(HttpListenerResponse response, int status, JsonNode body)
+    {
+        var bytes = Encoding.UTF8.GetBytes(body.ToJsonString());
+        response.StatusCode = status;
+        response.ContentType = "application/json";
+        response.ContentLength64 = bytes.Length;
+        response.OutputStream.Write(bytes, 0, bytes.Length);
+        response.OutputStream.Close();
+    }
+
+    private sealed class StubEntry(string id, string kind, string? domain, string sha256, long watermark,
+        string? ticketId, string? actorId, string? createdAt, JsonNode? payload)
+    {
+        public string Id { get; } = id;
+        public string Kind { get; } = kind;
+        public string? Domain { get; } = domain;
+        public string Sha256 { get; } = sha256;
+        public long Watermark { get; } = watermark;
+        public string? TicketId { get; } = ticketId;
+        public string? ActorId { get; } = actorId;
+        public string? CreatedAt { get; } = createdAt;
+        public JsonNode? Payload { get; } = payload;
+        public StubEntry? Claim { get; set; }
+        public string? ClaimActor { get; set; }
+        public DateTimeOffset? LeaseExpiresAt { get; set; }
+        public long ClaimEpoch { get; set; }
+    }
+
+    /// <summary>The lease duration in seconds.</summary>
+    private const int LeaseSeconds = 900;
+
+    private const string RootDomain = "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61";
+
+    internal static readonly Dictionary<string, string> Scopes = new(StringComparer.Ordinal)
+    {
+        ["emulator"] = "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+        ["sound"] = "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+        ["external"] = "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
+        ["frozen"] = "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61"
+    };
+}
