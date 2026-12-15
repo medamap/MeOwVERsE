@@ -95,7 +95,68 @@ interface ILedgerRepository
     /** The slugs of the milestones that belong to the given domain. */
     public function milestoneSlugsOf(string $domainId): array;
 
-    /** The visibility rules the ledger holds. */
+    /**
+     * The milestones of the ledger, ordered by watermark.
+     *
+     * The front shows the milestones below a target, so it needs to know which milestone belongs
+     * to which domain and what its display name is.
+     *
+     * @return Entry[]
+     */
+    public function milestones(): array;
+
+    /**
+     * The milestone of a domain that carries the given slug, or null when there is none.
+     *
+     * Two milestones of one node may carry the same slug (domain design 3.3), so the first one
+     * the ledger holds is the one the front shows.
+     */
+    public function milestoneOf(string $domainId, string $slug): ?Entry;
+
+    /**
+     * The domain a milestone belongs to, or null when the milestone is not known.
+     */
+    public function domainOfMilestone(string $milestoneEntryId): ?string;
+
+    /**
+     * The ticket entries of the ledger, ordered by watermark.
+     *
+     * The front shows the tickets below a target, so it needs the state and the title of each
+     * ticket. The state of a ticket is the state of its newest entry, because the tower is the
+     * authority of the state transitions (spec 4.1).
+     *
+     * @return Entry[]
+     */
+    public function tickets(): array;
+
+    /**
+     * The state a ticket holds, or an empty string when the ticket carries none.
+     *
+     * The state is read from the payload of the ticket entry and of the transitions of the
+     * ticket. The transition that the tower accepted last wins, because it is the newest one.
+     */
+    public function stateOfTicket(string $ticketId): string;
+
+    /**
+     * The milestone a ticket belongs to, or null when it belongs to none.
+     *
+     * The milestone of a ticket is named by the slug in the payload of the ticket entry or of
+     * its transitions.
+     */
+    public function milestoneOfTicket(string $ticketId): ?string;
+
+    /**
+     * The labels of a ticket, or an empty list when it carries none.
+     *
+     * The labels are named in the payload of the ticket entry and of its transitions.
+     *
+     * @return array<int, string>
+     */
+    public function labelsOfTicket(string $ticketId): array;
+
+    /**
+     * The visibility rules the ledger holds.
+     */
     public function visibilityRules(): array;
 
     /**

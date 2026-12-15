@@ -156,7 +156,47 @@ DECISIONS = {
             "decided_in": DECIDED_REF,
         },
     ],
+    "front.golden.json": [
+        {
+            "id": "tower-front-projection-endpoint-v1",
+            "item": "The endpoint of the projection: GET /{repository}.mewmew/{path}. The answer "
+                    "is the JSON document when the query carries format=json, and the HTML "
+                    "document otherwise.",
+            "decided_in": "conformance.md#第7章-74",
+        },
+        {
+            "id": "tower-front-sign-in-endpoint-v1",
+            "item": "The endpoint of the sign in of a human front user: POST "
+                    "{repository}.mewmew/sign-in. The answer carries the token of the session.",
+            "decided_in": "conformance.md#第7章-74",
+        },
+        {
+            "id": "tower-front-credential-v1",
+            "item": "The credential of the front is the token of the session of the authentication "
+                    "provider. It travels in the authorization header, and the front uses the "
+                    "public view when the provider cannot resolve it.",
+            "decided_in": "conformance.md#第7章-74",
+        },
+        {
+            "id": "tower-visibility-permission-v1",
+            "item": "Only the boss and the top audit may set the visibility. A visibility rule "
+                    "entry of another actor is rejected with the reason permission_denied.",
+            "decided_in": "conformance.md#第7章-74",
+        },
+    ],
 }
+
+# The files of the fixture set that the manifest records, in the order they appear in it.
+MANIFEST_FILES = [
+    ("entries.canonical.json", "entries.canonical"),
+    ("push.golden.json", "push.golden"),
+    ("pull.golden.json", "pull.golden"),
+    ("queue.golden.json", "queue.golden"),
+    ("dequeue.golden.json", "dequeue.golden"),
+    ("rules.cases.json", "rules.cases"),
+    ("lease.golden.json", "lease.golden"),
+    ("front.golden.json", "front.golden"),
+]
 
 
 def main() -> int:
@@ -195,6 +235,25 @@ def main() -> int:
         path = FIXTURES / entry["name"]
         entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
         print(f"digest {entry['name']}: {entry['sha256']}")
+
+    # The manifest records every file of the set. A file that is not recorded yet is added, so
+    # that a new fixture file never stays outside the digest of the manifest.
+    recorded = {entry["name"] for entry in manifest["files"]}
+    for name, fixture_id in MANIFEST_FILES:
+        if name in recorded:
+            continue
+        path = FIXTURES / name
+        if not path.is_file():
+            continue
+        document = json.loads(path.read_text(encoding="utf-8"))
+        cases = len(document.get("cases", [])) + len(document.get("domain_frozen_cases", []))
+        manifest["files"].append({
+            "name": name,
+            "fixture_id": fixture_id,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "cases": cases,
+        })
+        print(f"added {name} to the manifest")
 
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

@@ -339,6 +339,157 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $slugs;
     }
 
+    public function milestones(): array
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':kind' => EntryKind::MILESTONE]);
+        $milestones = [];
+        foreach ($statement->fetchAll() as $row) {
+            $milestones[] = self::toEntry($row);
+        }
+        return $milestones;
+    }
+
+    public function milestoneOf(string $domainId, string $slug): ?Entry
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':kind' => EntryKind::MILESTONE]);
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            if ($entry->declaredDomainId() !== $domainId) {
+                continue;
+            }
+            if ($entry->declaredSlug() !== $slug) {
+                continue;
+            }
+            return $entry;
+        }
+        return null;
+    }
+
+    public function domainOfMilestone(string $milestoneEntryId): ?string
+    {
+        $entry = $this->findById($milestoneEntryId);
+        if ($entry === null || $entry->kind !== EntryKind::MILESTONE) {
+            return null;
+        }
+        return $entry->declaredDomainId();
+    }
+
+    public function tickets(): array
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':kind' => EntryKind::TICKET]);
+        $tickets = [];
+        foreach ($statement->fetchAll() as $row) {
+            $tickets[] = self::toEntry($row);
+        }
+        return $tickets;
+    }
+
+    public function stateOfTicket(string $ticketId): string
+    {
+        // The state of a ticket is the state of the newest entry that carries one. The tower is
+        // the authority of the state transitions (spec 4.1), so the newest transition is the
+        // current one, and the ticket entry is the fallback when no transition came.
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND ticket_id = :ticket ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':ticket' => $ticketId]);
+        $state = '';
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            $candidate = self::stateOf($entry);
+            if ($candidate !== null) {
+                $state = $candidate;
+            }
+        }
+        return $state;
+    }
+
+    public function milestoneOfTicket(string $ticketId): ?string
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND ticket_id = :ticket ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':ticket' => $ticketId]);
+        $milestone = null;
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            $candidate = self::milestoneSlugOf($entry);
+            if ($candidate !== null) {
+                $milestone = $candidate;
+            }
+        }
+        return $milestone;
+    }
+
+    public function labelsOfTicket(string $ticketId): array
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND ticket_id = :ticket ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':ticket' => $ticketId]);
+        $labels = [];
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            foreach (self::labelsOf($entry) as $label) {
+                $labels[$label] = true;
+            }
+        }
+        return array_keys($labels);
+    }
+
+    /**
+     * The state an entry declares, or null when it declares none.
+     *
+     * @param Entry $entry The entry.
+     */
+    private static function stateOf(Entry $entry): ?string
+    {
+        $value = $entry->payload['status'] ?? $entry->payload['state'] ?? null;
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The milestone slug an entry declares, or null when it declares none.
+     *
+     * @param Entry $entry The entry.
+     */
+    private static function milestoneSlugOf(Entry $entry): ?string
+    {
+        $value = $entry->payload['milestone'] ?? $entry->payload['milestone_slug'] ?? null;
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The labels an entry declares.
+     *
+     * @param Entry $entry The entry.
+     *
+     * @return array<int, string>
+     */
+    private static function labelsOf(Entry $entry): array
+    {
+        $value = $entry->payload['labels'] ?? null;
+        if (!is_array($value)) {
+            return [];
+        }
+        $labels = [];
+        foreach ($value as $label) {
+            if (is_string($label) && $label !== '') {
+                $labels[] = $label;
+            }
+        }
+        return $labels;
+    }
+
     public function visibilityRules(): array
     {
         $statement = $this->database->connection()->prepare(

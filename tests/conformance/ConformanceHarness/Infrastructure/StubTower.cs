@@ -44,10 +44,15 @@ public sealed class StubTower : IDisposable
         public Dictionary<string, long> TicketEpochs { get; } = new(StringComparer.Ordinal);
         public List<(string Type, string Value, string Result)> VisibilityRules { get; } = [];
         public Dictionary<string, string> DomainStates { get; } = new(StringComparer.Ordinal);
+        /// <summary>The nodes of the domain tree: domain id, parent domain id, slug and name.</summary>
+        public List<StubDomain> Domains { get; } = [];
         public long Watermark { get; set; }
         public long ClaimEpoch { get; set; }
         public DateTimeOffset Clock { get; set; } = new(2026, 12, 14, 3, 0, 0, TimeSpan.Zero);
     }
+
+    /// <summary>A node of the domain tree of the reference tower.</summary>
+    private sealed record StubDomain(string DomainId, string? ParentDomainId, string Slug, string DisplayName, string Authority);
 
     private Ledger LedgerFor(string repository) =>
         _ledgers.TryGetValue(repository, out var ledger) ? ledger : _ledgers[repository] = new Ledger();
@@ -118,8 +123,14 @@ public sealed class StubTower : IDisposable
                 Write(response, 200, new JsonObject { ["expired"] = true, ["repository"] = repository });
                 return;
             }
+            if (path.Contains("/api/", StringComparison.Ordinal))
+            {
+                Write(response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
 
-            Write(response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+            // Everything else below the repository is the front (spec 9.2).
+            HandleFront(context, scope, ledger, repository, path);
         }
         catch (Exception exception)
         {
@@ -283,6 +294,21 @@ public sealed class StubTower : IDisposable
                 }
             }
 
+            // Only the boss and the top audit may set the visibility (spec 4.2 and 9.3). The
+            // refusal is per entry, like every other refusal of the push.
+            if (kind == "visibility-rule" && !MaySetVisibility(ActorOf(context)))
+            {
+                results.Add(new JsonObject
+                {
+                    ["id"] = id,
+                    ["status"] = "rejected",
+                    ["reason"] = "permission_denied",
+                    ["detail"] = "Only the boss and the top audit may set the visibility.",
+                    ["sha256"] = declared
+                });
+                continue;
+            }
+
             // The domain of a ticket is remembered so the entries that belong to it inherit it.
             if (kind == "ticket" && ticketId is not null && domain is not null)
                 ledger.TicketDomains[ticketId] = domain;
@@ -293,6 +319,21 @@ public sealed class StubTower : IDisposable
                 domainPayload["domain_id"] is { } domainIdValue &&
                 domainPayload["state"] is { } stateValue)
                 ledger.DomainStates[domainIdValue.GetValue<string>()] = stateValue.GetValue<string>();
+
+            // The domain entry registers the node in the tree, so that the front can walk it.
+            if (kind == "domain" && payload is JsonObject treePayload &&
+                treePayload["domain_id"] is { } treeDomainId)
+            {
+                var treeNode = new StubDomain(
+                    treeDomainId.GetValue<string>(),
+                    treePayload["parent_domain_id"]?.GetValue<string>(),
+                    treePayload["slug"]?.GetValue<string>() ?? "",
+                    treePayload["display_name"]?.GetValue<string>() ?? "",
+                    treePayload["authority_repository"]?.GetValue<string>() ?? "");
+                var known = ledger.Domains.FindIndex(candidate => candidate.DomainId == treeNode.DomainId);
+                if (known >= 0) ledger.Domains[known] = treeNode;
+                else ledger.Domains.Add(treeNode);
+            }
 
             if (kind == "visibility-rule" && payload is JsonObject rule)
             {
@@ -685,8 +726,23 @@ public sealed class StubTower : IDisposable
             "token-emulator" => "actor:worker:mc",
             "token-sound" => "actor:worker:cue",
             "token-external" => "actor:worker:tetra",
+            "token-boss" => "actor:boss",
+            "token-auditor" => "actor:auditor:top",
             _ => "actor:worker:mc"
         };
+    }
+
+    /// <summary>
+    /// Whether the actor may set the visibility (spec 4.2 and 9.3).
+    ///
+    /// The actor identity of the tower has the form actor:{role}:{name}, so the role is the
+    /// second part of it.
+    /// </summary>
+    private static bool MaySetVisibility(string actorId)
+    {
+        if (!actorId.StartsWith("actor:", StringComparison.Ordinal)) return false;
+        var role = actorId["actor:".Length..].Split(':', 2)[0];
+        return role is "boss" or "top-auditor" or "top_auditor";
     }
 
     /// <summary>Expires the leases of a repository. It is the test hook the lease expiry case needs.</summary>
@@ -703,6 +759,276 @@ public sealed class StubTower : IDisposable
             entry.ClaimActor = null;
             entry.LeaseExpiresAt = null;
         }
+    }
+
+    /// <summary>
+    /// Answers a request that addresses the front of a repository (spec 9.2).
+    ///
+    /// The front of the reference tower answers the same shape of the view as the tower under
+    /// test: the repository top, a domain or a milestone, cut by the visibility rules when the
+    /// request carries no credential of the human front.
+    /// </summary>
+    private void HandleFront(HttpListenerContext context, string scope, Ledger ledger, string repository, string path)
+    {
+        var segments = path.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0) return;
+        var name = segments[0];
+        if (!name.EndsWith(".mewmew", StringComparison.Ordinal)) return;
+        var repositoryName = name[..^".mewmew".Length];
+        var below = segments.Skip(1).ToArray();
+
+        // The resolution of the path: the tree is walked greedily and a milestone resolves as the
+        // last segment only (domain design 3.2).
+        var target = ResolveTarget(ledger, repositoryName, below);
+        if (target is null)
+        {
+            Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+            return;
+        }
+
+        // The credential of the human front decides whether the answer is the public projection
+        // or the full view. The reference tower knows one session token.
+        var token = context.Request.Headers["Authorization"]?.Replace("Bearer ", "") ?? "";
+        var complete = token == FrontSessionToken;
+
+        var projection = new JsonObject
+        {
+            ["repository"] = repositoryName,
+            ["target"] = new JsonObject
+            {
+                ["kind"] = target.Kind,
+                ["path"] = target.Path,
+                ["domain_id"] = target.DomainId,
+                ["domain_path"] = target.DomainPath,
+                ["milestone"] = target.Milestone
+            },
+            ["complete"] = complete,
+            ["domains"] = new JsonArray(),
+            ["milestones"] = new JsonArray(),
+            ["items"] = new JsonArray()
+        };
+
+        var domains = (JsonArray)projection["domains"]!;
+        var milestones = (JsonArray)projection["milestones"]!;
+        var items = (JsonArray)projection["items"]!;
+
+        foreach (var node in ledger.Domains)
+        {
+            if (!IsBelowTarget(ledger, node, target)) continue;
+            var published = complete || IsPublished(ledger, node.DomainId, null, null, null);
+            if (!complete && !published) continue;
+            var wire = new JsonObject
+            {
+                ["domain_id"] = node.DomainId,
+                ["slug"] = node.Slug,
+                ["display_name"] = node.DisplayName,
+                ["path"] = PathOf(ledger, node),
+                ["state"] = ledger.DomainStates.TryGetValue(node.DomainId, out var state) ? state : "active"
+            };
+            if (node.ParentDomainId is not null) wire["parent_domain_id"] = node.ParentDomainId;
+            if (ledger.DomainStates.TryGetValue(node.DomainId, out var nodeState) && nodeState == "mounted")
+                wire["mount_repository"] = node.Authority;
+            domains.Add(wire);
+        }
+
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "milestone"))
+        {
+            var domainId = entry.Payload?["domain_id"]?.GetValue<string>() ?? "";
+            var slug = entry.Payload?["slug"]?.GetValue<string>() ?? "";
+            if (slug.Length == 0) continue;
+            var node = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
+            if (node is null || !IsBelowTarget(ledger, node, target)) continue;
+            if (target.Kind == "milestone" && (slug != target.Milestone || domainId != target.DomainId)) continue;
+            var published = complete || IsPublished(ledger, domainId, null, null, slug);
+            if (!complete && !published) continue;
+            var wire = new JsonObject
+            {
+                ["slug"] = slug,
+                ["display_name"] = entry.Payload?["display_name"]?.GetValue<string>() ?? slug,
+                ["domain_id"] = domainId,
+                ["path"] = PathOf(ledger, node) + "/" + slug
+            };
+            if (entry.Payload?["title"] is { } title) wire["title"] = title.GetValue<string>();
+            milestones.Add(wire);
+        }
+
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "ticket"))
+        {
+            var ticketId = entry.TicketId;
+            if (ticketId is null) continue;
+            var domainId = entry.Payload?["domain_id"]?.GetValue<string>()
+                ?? (ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain) ? ticketDomain : null);
+            var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
+            if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
+
+            var labels = LabelsOf(ledger, ticketId);
+            var milestone = MilestoneOf(ledger, ticketId);
+            var published = complete || IsPublished(ledger, domainId, ticketId, labels, milestone);
+            if (!complete && !published) continue;
+            if (target.Kind == "milestone" && milestone != target.Milestone) continue;
+
+            var wire = new JsonObject
+            {
+                ["id"] = entry.Id,
+                ["kind"] = entry.Kind,
+                ["title"] = entry.Payload?["title"]?.GetValue<string>() ?? "",
+                ["watermark"] = entry.Watermark,
+                ["ticket_id"] = ticketId
+            };
+            if (domainId is not null) wire["domain_id"] = domainId;
+            if (node is not null) wire["domain_path"] = PathOf(ledger, node);
+            if (milestone is not null) wire["milestone"] = milestone;
+            if (entry.CreatedAt is not null) wire["created_at"] = entry.CreatedAt;
+            var state = StateOf(ledger, ticketId);
+            if (state.Length > 0) wire["state"] = state;
+            if (labels.Count > 0) wire["labels"] = new JsonArray(labels.Select(label => (JsonNode)label!).ToArray());
+            items.Add(wire);
+        }
+
+        Write(context.Response, 200, projection);
+    }
+
+    /// <summary>The token of the session of the human front that the reference tower knows.</summary>
+    private const string FrontSessionToken = "front-session-boss";
+
+    /// <summary>The resolved target of a front request.</summary>
+    private sealed record FrontTarget(string Kind, string Repository, string Path, string? DomainId, string? DomainPath, string? Milestone);
+
+    /// <summary>
+    /// Resolves a path into a target, walking the registered tree greedily (domain design 3.2).
+    /// </summary>
+    private FrontTarget? ResolveTarget(Ledger ledger, string repository, string[] segments)
+    {
+        if (segments.Length == 0) return new FrontTarget("repository", repository, "", null, null, null);
+        if (segments[0] == "api") return null;
+
+        var root = ledger.Domains.FirstOrDefault(node => node.ParentDomainId is null);
+        if (root is null) return null;
+
+        var node = root;
+        var path = new List<string>();
+        var remaining = segments.ToList();
+        while (remaining.Count > 0)
+        {
+            var segment = remaining[0];
+            remaining.RemoveAt(0);
+
+            var child = ledger.Domains.FirstOrDefault(candidate =>
+                candidate.ParentDomainId == node.DomainId && candidate.Slug == segment);
+            if (child is not null)
+            {
+                node = child;
+                path.Add(segment);
+                continue;
+            }
+
+            if (remaining.Count == 0)
+            {
+                var milestone = ledger.Entries.FirstOrDefault(entry =>
+                    entry.Kind == "milestone" &&
+                    entry.Payload?["domain_id"]?.GetValue<string>() == node.DomainId &&
+                    entry.Payload?["slug"]?.GetValue<string>() == segment);
+                if (milestone is not null)
+                    return new FrontTarget("milestone", repository,
+                        string.Join('/', path.Append(segment)), node.DomainId, string.Join('/', path), segment);
+            }
+            // The defect "routing" resolves a milestone even when the path continues below it,
+            // so that the suite can prove that it detects a tower that hangs a domain below a
+            // milestone.
+            if (_defect == "routing" && remaining.Count > 0)
+            {
+                var milestone = ledger.Entries.FirstOrDefault(entry =>
+                    entry.Kind == "milestone" &&
+                    entry.Payload?["domain_id"]?.GetValue<string>() == node.DomainId &&
+                    entry.Payload?["slug"]?.GetValue<string>() == segment);
+                if (milestone is not null)
+                    return new FrontTarget("milestone", repository,
+                        string.Join('/', path.Append(segment)), node.DomainId, string.Join('/', path), segment);
+            }
+            return null;
+        }
+        return new FrontTarget("domain", repository, string.Join('/', path), node.DomainId, string.Join('/', path), null);
+    }
+
+    /// <summary>Whether the node is at or below the target of the front request.</summary>
+    private static bool IsBelowTarget(Ledger ledger, StubDomain node, FrontTarget target)
+    {
+        if (target.Kind == "repository") return true;
+        if (target.DomainId is null) return false;
+        if (node.DomainId == target.DomainId) return true;
+        // The target is an ancestor of the node.
+        var current = node.ParentDomainId;
+        while (current is not null)
+        {
+            if (current == target.DomainId) return true;
+            current = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == current)?.ParentDomainId;
+        }
+        return false;
+    }
+
+    /// <summary>The slug path of a node, from the root down.</summary>
+    private static string PathOf(Ledger ledger, StubDomain node)
+    {
+        var segments = new List<string>();
+        var current = node;
+        while (current.Slug.Length > 0)
+        {
+            segments.Insert(0, current.Slug);
+            current = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == current.ParentDomainId)!;
+            if (current is null) break;
+        }
+        return string.Join('/', segments);
+    }
+
+    /// <summary>Whether the subject is published by the rules of the ledger.</summary>
+    private bool IsPublished(Ledger ledger, string? domainId, string? ticketId, List<string>? labels, string? milestone)
+    {
+        if (_defect == "front") return true;
+        var (value, visible) = EvaluateVisibility(
+            ticketId is null ? "domain" : "ticket", ticketId ?? domainId ?? "",
+            domainId, labels is { Count: > 0 } ? labels[0] : null, milestone,
+            ledger.VisibilityRules, null);
+        return visible;
+    }
+
+    /// <summary>The labels of a ticket.</summary>
+    private static List<string> LabelsOf(Ledger ledger, string ticketId)
+    {
+        var labels = new List<string>();
+        foreach (var entry in ledger.Entries.Where(entry => entry.TicketId == ticketId))
+        {
+            if (entry.Payload?["labels"] is not JsonArray array) continue;
+            foreach (var label in array)
+            {
+                var text = label?.GetValue<string>();
+                if (!string.IsNullOrEmpty(text) && !labels.Contains(text)) labels.Add(text);
+            }
+        }
+        return labels;
+    }
+
+    /// <summary>The milestone of a ticket.</summary>
+    private static string? MilestoneOf(Ledger ledger, string ticketId)
+    {
+        string? milestone = null;
+        foreach (var entry in ledger.Entries.Where(entry => entry.TicketId == ticketId))
+        {
+            var candidate = entry.Payload?["milestone"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(candidate)) milestone = candidate;
+        }
+        return milestone;
+    }
+
+    /// <summary>The state of a ticket.</summary>
+    private static string StateOf(Ledger ledger, string ticketId)
+    {
+        var state = "";
+        foreach (var entry in ledger.Entries.Where(entry => entry.TicketId == ticketId))
+        {
+            var candidate = entry.Payload?["status"]?.GetValue<string>() ?? entry.Payload?["state"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(candidate)) state = candidate;
+        }
+        return state;
     }
 
     private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)
@@ -863,7 +1189,9 @@ public sealed class StubTower : IDisposable
     {
         if (entry.Domain is null) return true;
         if (IsFrozen(ledger, entry.Domain)) return false;
-        if (scope == "full") return true;
+        // The boss and the top audit hold the whole repository, so their scope covers every
+        // domain of it (spec 4.2 and 9.3).
+        if (scope is "full" or "boss" or "auditor") return true;
         if (entry.Domain == RootDomain) return true;
         var scoped = Scopes[scope];
         if (entry.Domain == scoped) return true;
@@ -888,7 +1216,9 @@ public sealed class StubTower : IDisposable
 
     private static bool IsInScopeDomain(string domain, string scope)
     {
-        if (scope == "full") return true;
+        // The boss and the top audit hold the whole repository, so their scope covers every
+        // domain of it (spec 4.2 and 9.3).
+        if (scope is "full" or "boss" or "auditor") return true;
         if (domain == RootDomain) return true;
         return domain == Scopes[scope];
     }
@@ -968,5 +1298,4 @@ public sealed class StubTower : IDisposable
         ["sound"] = "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
         ["external"] = "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61",
         ["frozen"] = "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61"
-    };
-}
+    };}

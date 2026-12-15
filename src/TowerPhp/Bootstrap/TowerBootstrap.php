@@ -6,18 +6,26 @@ namespace MeOwVERsE\TowerPhp\Bootstrap;
 
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
 use MeOwVERsE\TowerPhp\Application\Push\PushService;
 use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
 use MeOwVERsE\TowerPhp\Application\Registry\NodeRegistrationService;
+use MeOwVERsE\TowerPhp\Domain\Front\FrontAuthProvider;
 use MeOwVERsE\TowerPhp\Domain\Time\IClock;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountProvider;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpKernel;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteNodeRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteTokenRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
 use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontController;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontRenderer;
+use MeOwVERsE\TowerPhp\Presentation\Front\PlainHtmlRenderer;
 use MeOwVERsE\TowerPhp\Presentation\TowerController;
 
 /**
@@ -41,6 +49,7 @@ final class TowerBootstrap
     private SqliteRepositoryRegistry $repositories;
     private SqliteTokenRegistry $tokens;
     private SqliteNodeRegistry $nodes;
+    private LocalAccountStore $accounts;
     private IClock $clock;
 
     /**
@@ -64,6 +73,7 @@ final class TowerBootstrap
         $this->repositories = new SqliteRepositoryRegistry($this->database, $this->clock);
         $this->tokens = new SqliteTokenRegistry($this->database);
         $this->nodes = new SqliteNodeRegistry($this->database);
+        $this->accounts = new LocalAccountStore($this->database);
 
         $authentication = new AuthenticationService($this->tokens, $this->nodes, $this->clock);
         $pull = new PullService();
@@ -83,7 +93,43 @@ final class TowerBootstrap
             $this->clock,
         );
 
-        return new HttpKernel($controller);
+        // The front of the tower (spec 9). The authentication provider of the human users is
+        // replaceable: the local accounts are the first implementation of the boundary, and an
+        // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
+        $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
+        $front = new FrontController(
+            $this->repositories,
+            new ProjectionService(),
+            $frontAuthentication,
+            $this->frontRenderer(),
+        );
+
+        return new HttpKernel($controller, $front);
+    }
+
+    /**
+     * The authentication provider of the human front users (spec 5.5).
+     *
+     * The provider is the boundary that lets an identity provider of a company take the place
+     * of the local accounts. The tower holds no password either way.
+     */
+    public function frontAuthProvider(): FrontAuthProvider
+    {
+        if (!isset($this->accounts)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the provider is used.');
+        }
+        return new LocalAccountProvider($this->accounts);
+    }
+
+    /**
+     * The renderer of the front (the scope item 5 of the instruction).
+     *
+     * The design of the front is not decided yet, so the renderer is plain HTML and it is
+     * replaceable: another implementation of FrontRenderer takes its place here.
+     */
+    public function frontRenderer(): FrontRenderer
+    {
+        return new PlainHtmlRenderer();
     }
 
     /**
@@ -117,6 +163,17 @@ final class TowerBootstrap
             throw new \RuntimeException('The bootstrap must build the tower before the registry is used.');
         }
         return $this->nodes;
+    }
+
+    /**
+     * The store of the local accounts of the front, for the seeding of the tower.
+     */
+    public function accountStore(): LocalAccountStore
+    {
+        if (!isset($this->accounts)) {
+            throw new \RuntimeException('The bootstrap must build the tower before the store is used.');
+        }
+        return $this->accounts;
     }
 
     /**

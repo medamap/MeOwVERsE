@@ -17,7 +17,9 @@ tests/conformance/
     pull.golden.json                   Pull の要求・応答
     queue.golden.json                  Queue の要求・応答
     dequeue.golden.json                Dequeue の要求・応答
+    lease.golden.json                  リースの要求・応答
     rules.cases.json                   規則ケース集
+    front.golden.json                  フロントのルーティング・公開射影・認証
   ConformanceHarness/                  実行器（C# / .NET 10）
 ```
 
