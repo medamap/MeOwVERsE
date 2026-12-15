@@ -70,7 +70,7 @@ final class LoginPageRenderer
         $lines[] = '</head>';
         $lines[] = '<body>';
         $lines[] = '<div class="page page-narrow">';
-        $lines = array_merge($lines, $this->headerBand($repository));
+        $lines = array_merge($lines, $this->headerBand($repository, $context->viewer));
 
         $lines[] = '<section class="form-card">';
         if ($failed) {
@@ -110,25 +110,32 @@ final class LoginPageRenderer
     /**
      * The header band of the page.
      *
+     * The band of the page of the sign in is the band of the front: the logo is a link to the top
+     * of the repository, and the account of the visitor is drawn from the credential of the
+     * request. An anonymous visitor sees the sign in, a signed in one sees the sign out and the
+     * avatar.
+     *
      * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param FrontViewer|null $viewer The viewer of the page, or null when the visitor is anonymous.
      *
      * @return array<int, string>
      */
-    private function headerBand(string $repository): array
+    private function headerBand(string $repository, ?FrontViewer $viewer = null): array
     {
         $fullName = $repository . '.mewmew';
-        return [
-            '<header class="header">',
-            '<div class="header-main">',
-            '<div class="header-logo">' . FrontLogo::markup($repository) . '</div>',
-            '<div class="header-text">',
-            '<h1 class="header-title">' . self::escape($fullName) . '</h1>',
-            '</div>',
-            '</div>',
-            '<p class="header-subtitle">サインインすると認証ビュー（全量）が見えます。</p>',
-            '<div class="header-rule"></div>',
-            '</header>',
-        ];
+        $lines = [];
+        $lines[] = '<header class="header">';
+        $lines[] = '<div class="header-main">';
+        $lines = array_merge($lines, FrontHeader::logo($repository));
+        $lines[] = '<div class="header-text">';
+        $lines[] = '<h1 class="header-title">' . self::escape($fullName) . '</h1>';
+        $lines[] = '</div>';
+        $lines = array_merge($lines, FrontHeader::account($repository, $viewer));
+        $lines[] = '</div>';
+        $lines[] = '<p class="header-subtitle">サインインすると認証ビュー（全量）が見えます。</p>';
+        $lines[] = '<div class="header-rule"></div>';
+        $lines[] = '</header>';
+        return $lines;
     }
 
     /**

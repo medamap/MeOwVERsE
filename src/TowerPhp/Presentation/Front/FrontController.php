@@ -151,6 +151,7 @@ final class FrontController
             $resolution->consent,
             $request->path,
             true,
+            $user === null ? null : FrontViewer::of($user),
         );
 
         return new HttpResponse(
@@ -406,11 +407,20 @@ final class FrontController
         $resolution = $request === null
             ? new FrontResolution(FrontOptions::defaults(), FrontOptionsCookie::CONSENT_UNKNOWN, [])
             : $this->resolveOptions($request);
+
+        // The page of the sign in is the page of an anonymous visitor, but a visitor who is
+        // already signed in may reach it anyway. The header of the page is drawn from the
+        // credential of the request, so that the header never shows a stale state.
+        $user = $request === null
+            ? null
+            : $this->authentication->authenticate($this->credentialOf($request));
+
         $context = new FrontRenderContext(
             $resolution->options,
             $resolution->consent,
             $request === null ? '/' . $repository . '.mewmew/login' : $request->path,
             false,
+            $user === null ? null : FrontViewer::of($user),
         );
 
         return new HttpResponse(

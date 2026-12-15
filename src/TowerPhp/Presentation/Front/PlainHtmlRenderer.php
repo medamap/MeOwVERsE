@@ -122,7 +122,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<body>';
         $lines[] = '<div class="page" data-level="' . self::escape($level->name) . '">';
 
-        $lines = array_merge($lines, $this->headerBand($repository, $complete, $domains, $milestones));
+        $lines = array_merge($lines, $this->headerBand($repository, $complete, $domains, $milestones, $context->viewer));
 
         if ($kind === 'ticket') {
             $lines = array_merge($lines, self::ticketPage($repository, $target, $milestones, $domains, $items, $history, $totals));
@@ -157,6 +157,7 @@ final class PlainHtmlRenderer implements FrontRenderer
      * @param bool $complete Whether the view is the complete one.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param FrontViewer|null $viewer The viewer of the page, or null when the visitor is anonymous.
      *
      * @return array<int, string>
      */
@@ -165,8 +166,9 @@ final class PlainHtmlRenderer implements FrontRenderer
         bool $complete,
         array $domains,
         array $milestones,
+        ?FrontViewer $viewer = null,
     ): array {
-        return self::header($repository, $complete, $domains, $milestones);
+        return self::header($repository, $complete, $domains, $milestones, $viewer);
     }
 
     /**
@@ -192,8 +194,13 @@ final class PlainHtmlRenderer implements FrontRenderer
      * The band names the repository, says whether the page is the public cut or the complete
      * view, and describes the shape of the repository in one line.
      *
+     * The logo of the tower is a link to the top of the repository, and the band carries the
+     * account of the visitor at its right: the sign in for an anonymous visitor, the sign out and
+     * the avatar of the viewer for a signed in one.
+     *
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param FrontViewer|null $viewer The viewer of the page, or null when the visitor is anonymous.
      *
      * @return array<int, string>
      */
@@ -202,16 +209,18 @@ final class PlainHtmlRenderer implements FrontRenderer
         bool $complete,
         array $domains,
         array $milestones,
+        ?FrontViewer $viewer = null,
     ): array {
         $lines = [];
         $lines[] = '<header class="header">';
         $lines[] = '<div class="header-main">';
-        $lines[] = '<div class="header-logo">' . FrontLogo::markup($repository) . '</div>';
+        $lines = array_merge($lines, FrontHeader::logo($repository));
         $lines[] = '<div class="header-text">';
         $lines[] = '<h1 class="header-title">' . self::escape($repository . '.mewmew') . '</h1>';
         $lines[] = '<span class="badge badge-' . ($complete ? 'full' : 'public') . '">'
             . ($complete ? '認証ビュー' : '公開ビュー') . '</span>';
         $lines[] = '</div>';
+        $lines = array_merge($lines, FrontHeader::account($repository, $viewer));
         $lines[] = '</div>';
         $lines[] = '<p class="header-subtitle">'
             . 'ドメイン ' . count($domains) . ' 件 · マイルストーン ' . count($milestones) . ' 件'
