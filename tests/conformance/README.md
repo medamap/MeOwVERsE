@@ -20,6 +20,7 @@ tests/conformance/
     lease.golden.json                  リースの要求・応答
     rules.cases.json                   規則ケース集
     front.golden.json                  フロントのルーティング・公開射影・認証
+    front.levels.golden.json           フロントの開示レベル（vitals・率・一覧・全文）
   ConformanceHarness/                  実行器（C# / .NET 10）
 ```
 

@@ -115,20 +115,20 @@ final class FrontController
         // the full view. An absent credential is the public projection, and the public projection
         // is the safe side: the default is private (spec 9.3).
         //
-        // A fully published repository shows the same thing to an anonymous visitor and to a
-        // signed in one: the rules cut nothing out of it, so the public view is the complete view.
-        // The completeness of a projection is therefore a property of the rules and not of the
-        // credential. The authenticated projection is always complete.
+        // The completeness of a projection is a property of the rules and of the level of every
+        // node, not of the credential alone: a view that withholds something is not complete.
+        // The authenticated projection is the full view: it holds every node of the repository.
         $user = $this->authentication->authenticate($this->credentialOf($request));
-        $complete = $user !== null || $this->projection->cutsNothing($repository, $target);
+        $authenticated = $user !== null;
 
-        $projection = $this->projection->project($repository, $target, $complete);
+        $projection = $this->projection->project($repository, $target, $authenticated);
         if ($projection === null) {
             // The target addresses a node the rules do not publish, or the combination of the
             // sigils contradicts itself. The front answers a 404 and not a 403, so that it never
             // tells that the node exists.
             return HttpResponse::error(404, 'not_found', 'The path addresses nothing in the tower.');
         }
+        $complete = $projection->complete;
 
         if ($this->wantsJson($request)) {
             // The JSON answer is the answer of the protocol: the display options touch the HTML

@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+#
+# The smoke test of the disclosure levels of the front (MCT-0030, TOWER-7-DISCLOSURE).
+#
+# The test:
+#
+#   1. boots the PHP tower with the conformance seed on a local port, in a throwaway database,
+#   2. pushes the seed of the levels into it, so that the front holds one domain per level
+#      (`full_closed`, `progress_open`, `summary_open` and `full_open`),
+#   3. checks with curl:
+#        - the page of a domain at `full_closed` shows the vitals only, and no rate, no list and
+#          no text,
+#        - the page of a domain at `progress_open` shows the vitals and the rate, and no list,
+#        - the page of a domain at `summary_open` shows the lists,
+#        - the page of a ticket below `summary_open` answers a 404,
+#        - the instruction and the note appear only on the pages of the nodes at `full_open`,
+#          and only for the authenticated viewer,
+#        - the marker string inside the instruction and the note appears nowhere in the
+#          anonymous HTML and in the anonymous JSON of any page,
+#        - the legacy value `public` still means `summary_open`.
+#
+# Every artifact of the test goes under tools/out/, which is gitignored.
+#
+#     bash tools/test_front_levels.sh
+#
+set -eu
+
+REPOSITORY_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="${REPOSITORY_ROOT}/tools/out/front-levels-test"
+PORT="${TOWER_FRONT_LEVELS_PORT:-8200}"
+HOST="127.0.0.1"
+REPOSITORY="front"
+
+# The marker string inside the instruction and the note of the seed. The test greps for it.
+MARKER="LEVELMARKER-7b3f9c2a"
+
+rm -rf "${OUT}"
+mkdir -p "${OUT}"
+
+DB="${OUT}/tower.sqlite"
+SERVER_PID=""
+
+cleanup() {
+    if [ -n "${SERVER_PID:-}" ]; then
+        kill "${SERVER_PID}" 2>/dev/null || true
+        wait "${SERVER_PID}" 2>/dev/null || true
+        SERVER_PID=""
+    fi
+}
+trap cleanup EXIT
+
+FAILURES=0
+
+note() {
+    printf '%s\n' "$*"
+}
+
+check() {
+    # check <name> <expected> <observed>
+    local name="$1"
+    local expected="$2"
+    local observed="$3"
+    if [ "${expected}" = "${observed}" ]; then
+        printf 'PASS  %-52s %s\n' "${name}" "${observed}"
+    else
+        printf 'FAIL  %-52s expected %s, observed %s\n' "${name}" "${expected}" "${observed}"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+contains() {
+    # contains <name> <needle> <file>
+    local name="$1"
+    local needle="$2"
+    local file="$3"
+    if grep -q -- "${needle}" "${file}"; then
+        printf 'PASS  %-52s found\n' "${name}"
+    else
+        printf 'FAIL  %-52s %s was not found\n' "${name}" "${needle}"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+absent() {
+    # absent <name> <needle> <file>
+    local name="$1"
+    local needle="$2"
+    local file="$3"
+    if grep -q -- "${needle}" "${file}"; then
+        printf 'FAIL  %-52s %s was found\n' "${name}" "${needle}"
+        FAILURES=$((FAILURES + 1))
+    else
+        printf 'PASS  %-52s absent\n' "${name}"
+    fi
+}
+
+note "== booting the tower =="
+note "port ${PORT}, database ${DB}"
+
+TOWER_DATABASE_PATH="${DB}" TOWER_SEED=1 \
+    php -S "${HOST}:${PORT}" "${REPOSITORY_ROOT}/src/TowerPhp/public/router.php" \
+    > "${OUT}/server.log" 2>&1 &
+SERVER_PID=$!
+
+# The tower is up when it answers.
+attempt=0
+until curl -s -o /dev/null "http://${HOST}:${PORT}/${REPOSITORY}.mewmew"; do
+    attempt=$((attempt + 1))
+    if [ "${attempt}" -ge 50 ]; then
+        note "the tower did not come up:"
+        cat "${OUT}/server.log"
+        exit 2
+    fi
+    sleep 0.2
+done
+note "the tower is up"
+note ""
+
+# The seed of the levels, so that the front holds one domain per level.
+SETUP="${OUT}/setup.json"
+php "${REPOSITORY_ROOT}/tools/build_front_levels_seed.php" > "${SETUP}"
+
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${SETUP}")"
+REJECTED="$(printf '%s' "${PUSH}" | grep -c '"rejected"' || true)"
+check "the seed was accepted" "0" "${REJECTED}"
+note ""
+
+BASE="http://${HOST}:${PORT}/${REPOSITORY}.mewmew"
+AUTH=(-H "Authorization: Bearer front-session-boss")
+
+# The level of a page is written in the attribute of the page element.
+level_of() {
+    # level_of <file>
+    grep -o 'data-level="[^"]*"' "$1" | head -1 | sed 's/.*="//; s/"$//'
+}
+
+note "== 1. the domain at full_closed =="
+curl -s -o "${OUT}/closed.html" "${BASE}/closed"
+check "the level of the page" "full_closed" "$(level_of "${OUT}/closed.html")"
+contains "the page holds the overview" 'data-overview="totals"' "${OUT}/closed.html"
+contains "the page holds the vitals" 'data-vital="completed"' "${OUT}/closed.html"
+contains "the page holds the cancelled count" 'data-vital="cancelled"' "${OUT}/closed.html"
+absent "the page holds no rate" 'class="bar"' "${OUT}/closed.html"
+absent "the page holds no group counts" 'data-group="moving"' "${OUT}/closed.html"
+absent "the page holds no status counts" 'data-status="new"' "${OUT}/closed.html"
+absent "the page holds no story" '<p class="story-text">' "${OUT}/closed.html"
+absent "the page holds no milestone index" 'data-index="milestones"' "${OUT}/closed.html"
+absent "the page holds no domain index" 'data-index="domains"' "${OUT}/closed.html"
+absent "the page holds no ticket" "LEVELS-0001" "${OUT}/closed.html"
+curl -s -o "${OUT}/closed.json" "${BASE}/closed?format=json"
+check "the aggregates count the ticket of the closed domain" "1" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/closed.json'))['totals']['total'])")"
+check "the items of the closed domain are not listed" "0" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/closed.json'))['items']))")"
+note ""
+
+note "== 2. the domain at progress_open =="
+curl -s -o "${OUT}/progress.html" "${BASE}/progress"
+check "the level of the page" "progress_open" "$(level_of "${OUT}/progress.html")"
+contains "the page holds the vitals" 'data-vital="completed"' "${OUT}/progress.html"
+contains "the page holds the rate" 'class="bar"' "${OUT}/progress.html"
+contains "the page holds the percent" 'bar-label"' "${OUT}/progress.html"
+absent "the page holds no ticket" "LEVELS-0002" "${OUT}/progress.html"
+absent "the page holds no milestone index" 'data-index="milestones"' "${OUT}/progress.html"
+note ""
+
+note "== 3. the domain at summary_open =="
+curl -s -o "${OUT}/summary.html" "${BASE}/summary"
+check "the level of the page" "summary_open" "$(level_of "${OUT}/summary.html")"
+contains "the page holds the rate" 'class="bar"' "${OUT}/summary.html"
+contains "the page holds the milestone index" 'data-index="milestones"' "${OUT}/summary.html"
+contains "the page holds the story" '<p class="story-text">' "${OUT}/summary.html"
+curl -s -o "${OUT}/summary-milestone.html" "${BASE}/summary@sm1"
+check "the level of the milestone page" "summary_open" "$(level_of "${OUT}/summary-milestone.html")"
+contains "the milestone page lists the ticket" "LEVELS-0003" "${OUT}/summary-milestone.html"
+contains "the milestone page holds the status of the ticket" "未着手" "${OUT}/summary-milestone.html"
+note ""
+
+note "== 4. the domain at full_open =="
+curl -s -o "${OUT}/full.html" "${BASE}/full"
+check "the level of the page for the anonymous viewer" "summary_open" \
+    "$(level_of "${OUT}/full.html")"
+curl -s -o "${OUT}/full-auth.html" "${AUTH[@]}" "${BASE}/full"
+check "the level of the page for the authenticated viewer" "full_open" \
+    "$(level_of "${OUT}/full-auth.html")"
+contains "the authenticated page holds the milestone index" 'data-index="milestones"' \
+    "${OUT}/full-auth.html"
+note ""
+
+note "== 5. the ticket below summary_open =="
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/closed!1" > "${OUT}/closed-ticket.status"
+check "the ticket at full_closed answers a 404" "404" "$(cat "${OUT}/closed-ticket.status")"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/progress!2" > "${OUT}/progress-ticket.status"
+check "the ticket at progress_open answers a 404" "404" "$(cat "${OUT}/progress-ticket.status")"
+curl -s -o /dev/null -w "%{http_code}" "${AUTH[@]}" "${BASE}/closed!1" \
+    > "${OUT}/closed-ticket-auth.status"
+check "the ticket at full_closed answers a 404 for the authenticated viewer" "404" \
+    "$(cat "${OUT}/closed-ticket-auth.status")"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/summary!3" > "${OUT}/summary-ticket.status"
+check "the ticket at summary_open answers a 200" "200" "$(cat "${OUT}/summary-ticket.status")"
+note ""
+
+note "== 6. the instruction and the note =="
+curl -s -o "${OUT}/full-milestone.html" "${AUTH[@]}" "${BASE}/full@fm1"
+contains "the milestone page of the authenticated viewer holds the note" "${MARKER}" \
+    "${OUT}/full-milestone.html"
+contains "the milestone page holds the section of the note" 'data-note="milestone"' \
+    "${OUT}/full-milestone.html"
+curl -s -o "${OUT}/full-milestone-anon.html" "${BASE}/full@fm1"
+absent "the milestone page of the anonymous viewer holds no note" "${MARKER}" \
+    "${OUT}/full-milestone-anon.html"
+absent "the milestone page of the anonymous viewer holds no section of the note" \
+    'data-note="milestone"' "${OUT}/full-milestone-anon.html"
+curl -s -o "${OUT}/full-ticket.html" "${AUTH[@]}" "${BASE}/full@fm1!4"
+contains "the ticket page of the authenticated viewer holds the instruction" "${MARKER}" \
+    "${OUT}/full-ticket.html"
+contains "the ticket page holds the section of the instruction" 'data-instruction="ticket"' \
+    "${OUT}/full-ticket.html"
+curl -s -o "${OUT}/full-ticket-anon.html" "${BASE}/full@fm1!4"
+absent "the ticket page of the anonymous viewer holds no instruction" "${MARKER}" \
+    "${OUT}/full-ticket-anon.html"
+absent "the ticket page of the anonymous viewer holds no section of the instruction" \
+    'data-instruction="ticket"' "${OUT}/full-ticket-anon.html"
+curl -s -o "${OUT}/summary-ticket-auth.html" "${AUTH[@]}" "${BASE}/summary@sm1!3"
+absent "the ticket at summary_open holds no instruction" "${MARKER}" \
+    "${OUT}/summary-ticket-auth.html"
+absent "the ticket at summary_open holds no section of the instruction" \
+    'data-instruction="ticket"' "${OUT}/summary-ticket-auth.html"
+note ""
+
+note "== 7. no trace of the full text in the anonymous view =="
+TRACE=0
+for path in "" "closed" "progress" "summary" "full" "closed@cm1" "summary@sm1" "full@fm1" \
+    "summary!3" "full!4" "full@fm1!4"; do
+    curl -s -o "${OUT}/trace.html" "${BASE}/${path}"
+    if grep -q -- "${MARKER}" "${OUT}/trace.html"; then
+        note "the HTML of ${path} holds the marker"
+        TRACE=$((TRACE + 1))
+    fi
+    curl -s -o "${OUT}/trace.json" "${BASE}/${path}?format=json"
+    if grep -q -- "${MARKER}" "${OUT}/trace.json"; then
+        note "the JSON of ${path} holds the marker"
+        TRACE=$((TRACE + 1))
+    fi
+done
+check "no anonymous page holds the marker" "0" "${TRACE}"
+note ""
+
+note "== 8. the legacy values =="
+curl -s -o "${OUT}/probe.json" -H "Authorization: Bearer token-boss" \
+    "${BASE}/api/v1/visibility?subject=%7B%22type%22%3A%22domain%22%2C%22value%22%3A%22018f4c30-3333-7a3e-9c55-2b8e1f0d3c61%22%2C%22domain_id%22%3A%22018f4c30-3333-7a3e-9c55-2b8e1f0d3c61%22%7D"
+check "the legacy value public answers the legacy name" "public" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/probe.json'))['value'])")"
+check "the legacy value public answers the level summary_open" "summary_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/probe.json'))['level'])")"
+curl -s -o "${OUT}/probe-full.json" -H "Authorization: Bearer token-boss" \
+    "${BASE}/api/v1/visibility?subject=%7B%22type%22%3A%22domain%22%2C%22value%22%3A%22018f4c30-4444-7a3e-9c55-2b8e1f0d3c61%22%2C%22domain_id%22%3A%22018f4c30-4444-7a3e-9c55-2b8e1f0d3c61%22%7D"
+check "the level of the domain at full_open" "full_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/probe-full.json'))['level'])")"
+note ""
+
+note "== 9. the complete flag =="
+check "the anonymous view of the closed domain is not complete" "False" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/closed.json'))['complete'])")"
+curl -s -o "${OUT}/full-auth.json" "${AUTH[@]}" "${BASE}/full?format=json"
+check "the authenticated view of the full domain is complete" "True" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/full-auth.json'))['complete'])")"
+note ""
+
+note "== summary =="
+if [ "${FAILURES}" -eq 0 ]; then
+    note "all checks passed"
+    exit 0
+fi
+note "${FAILURES} check(s) failed"
+exit 1

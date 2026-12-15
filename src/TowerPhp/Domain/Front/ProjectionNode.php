@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Domain\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
+
 /**
  * One node of the domain tree as the front shows it (spec 9.2, domain design 3.4).
  *
@@ -11,6 +13,10 @@ namespace MeOwVERsE\TowerPhp\Domain\Front;
  * repository it was delegated from. The front shows that reference and nothing else: following
  * the mount into an integrated view is the work of TOWER-M2, which is out of the scope of this
  * ticket (the scope item 4 of the instruction).
+ *
+ * The node carries the disclosure level of its own domain, for the viewer. The level decides how
+ * much of the subtree the front shows: a subtree whose level is `full_closed` contributes the
+ * vitals only.
  */
 final class ProjectionNode
 {
@@ -24,6 +30,7 @@ final class ProjectionNode
      * @param string|null $mountRepository The repository the domain was delegated to, when it was
      *                                     delegated.
      * @param bool $visible Whether the front may show the domain in the unauthenticated view.
+     * @param DisclosureLevel|null $level The disclosure level of the domain, for the viewer.
      */
     public function __construct(
         public readonly string $domainId,
@@ -34,6 +41,7 @@ final class ProjectionNode
         public readonly string $state,
         public readonly ?string $mountRepository = null,
         public readonly bool $visible = false,
+        public readonly ?DisclosureLevel $level = null,
     ) {
     }
 
@@ -64,6 +72,9 @@ final class ProjectionNode
             // The reference to the destination of the transfer, and nothing more: the front does
             // not follow the mount (the scope item 4 of the instruction).
             $wire['mount_repository'] = $this->mountRepository;
+        }
+        if ($this->level !== null) {
+            $wire['level'] = $this->level->name;
         }
         return $wire;
     }

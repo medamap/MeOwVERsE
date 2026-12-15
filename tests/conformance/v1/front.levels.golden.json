@@ -1,0 +1,938 @@
+{
+  "conformance_version": "1.5.0",
+  "fixture_id": "front.levels.golden",
+  "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
+  "spec_refs": [
+    "TOWER_spec.md#第9章-93",
+    "TOWER_domain_design.md#第5章"
+  ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-front-disclosure-levels-v1",
+        "item": "The disclosure levels of a node: `full_closed` (the aggregates only), `progress_open` (the aggregates and the rates), `summary_open` (the aggregates, the rates and the lists) and `full_open` (the instruction of the ticket and the note of the milestone). An anonymous viewer never sees more than `summary_open`.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-disclosure-conflict-v1",
+        "item": "On a conflict at the winning level of the specificity ladder, the more closed side wins: private beats full_closed, full_closed beats progress_open, progress_open beats summary_open and summary_open beats full_open.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-disclosure-legacy-v1",
+        "item": "The legacy values keep working: `public` means `summary_open` and `private` means that the node does not appear at all, not even in the aggregates.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-disclosure-text-v1",
+        "item": "The instruction of a ticket and the note of a milestone are carried only at `full_open` and only for an authenticated viewer. They appear in no other projection, JSON or HTML, and they are never carried beside a count of their length.",
+        "decided_in": "conformance.md#第7章"
+      }
+    ]
+  },
+  "purpose": "The disclosure levels of the front: what a viewer sees of a node at each level, and what the authentication adds. The security condition of the levels is that the full text of a node appears only where the model allows it, and nowhere else.",
+  "repository": "levels",
+  "setup": {
+    "note": "The state the level cases run against. The harness pushes the setup entries before the probes. The entries are the domain tree, the milestones, the tickets and the visibility rules the cases refer to. The setup is pushed by the boss, because only the boss and the top audit may set the visibility (spec 4.2).",
+    "scope": "boss",
+    "method": "POST",
+    "path": "/levels.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d01",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Levels",
+            "domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "bb925ac214271c5d4dd1b821b547b6a3f222a1dc9c33517bc9d14aa180250de1"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d02",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Closed",
+            "domain_id": "018f4c40-1111-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "closed",
+            "state": "active"
+          },
+          "sha256": "cce9ad89d801518e7b952ccb33a78389ee91e6218b5c8234159ce464960adc8f"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d03",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Progress",
+            "domain_id": "018f4c40-2222-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "progress",
+            "state": "active"
+          },
+          "sha256": "271b687add489f70316603dfa6767e6ac6279411c2d4f7ecc6c2b8d4139995cb"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d04",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Summary",
+            "domain_id": "018f4c40-3333-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "summary",
+            "state": "active"
+          },
+          "sha256": "4870dec430242799582cfe00b2050e2e69686b91672872c21ccb7757b4a5996c"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d05",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Full",
+            "domain_id": "018f4c40-4444-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "full",
+            "state": "active"
+          },
+          "sha256": "0c7b7362aa085b4e2410791d3bef76738f87575be03791ffbb9df1e7c6746ad9"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d06",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Conflict",
+            "domain_id": "018f4c40-5555-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "conflict",
+            "state": "active"
+          },
+          "sha256": "52d6340dc1498eb7656379dfa1103eb00cc8aa55d59897644b45996d2abf432f"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d07",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "display_name": "Full milestone",
+            "domain_id": "018f4c40-4444-7a3e-9c55-2b8e1f0d3d61",
+            "note": "The note of the milestone: FIXTURELEVELMARKER-4c1e7a",
+            "slug": "fm1",
+            "title": "Full milestone"
+          },
+          "sha256": "2115514af3eee1b20db2baa717468a31b3f73728b1807ced5c3d008f2675dac4"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d08",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "display_name": "Summary milestone",
+            "domain_id": "018f4c40-3333-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "sm1",
+            "title": "Summary milestone"
+          },
+          "sha256": "a1afe4d1fe84975d506334ad0b2a6e8481077ddbcae9b21afadd77e3e7857763"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d09",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "display_name": "Closed milestone",
+            "domain_id": "018f4c40-1111-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "cm1",
+            "title": "Closed milestone"
+          },
+          "sha256": "e39728605e1106a46ce975913e53c8ed7da094802b667054b67962929de81c58"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d10",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-1111-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the closed ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "closed"
+            ],
+            "status": "new",
+            "title": "The ticket of the closed domain",
+            "milestone": "cm1"
+          },
+          "sha256": "0247f17c8d1da538cd996e0b8313fcee7472c2e0edbb5c1f7f889eb6c89e46fd",
+          "ticket_id": "LEVELS-0001"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d11",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-2222-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the progress ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "progress"
+            ],
+            "status": "in_progress",
+            "title": "The ticket of the progress domain"
+          },
+          "sha256": "80d0e86b5e7e2b97c6fe9ba14ec4cdd0b5c4a094503f77445b123cfc3ed3a063",
+          "ticket_id": "LEVELS-0002"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d12",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-3333-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the summary ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "summary"
+            ],
+            "status": "new",
+            "title": "The ticket of the summary milestone",
+            "milestone": "sm1"
+          },
+          "sha256": "c21edf8a788df9519953e0fcae9fbd873f07ba331161e4002d2d1dc8434714be",
+          "ticket_id": "LEVELS-0003"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d13",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-4444-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the full ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "full"
+            ],
+            "status": "accepted",
+            "title": "The ticket of the full milestone",
+            "milestone": "fm1"
+          },
+          "sha256": "7273a71f5a777da652cfdf89dd86e00c6c936df1f2ceb0928b3b9846e34e76c1",
+          "ticket_id": "LEVELS-0004"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d14",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-5555-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the conflicting ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "conflict"
+            ],
+            "status": "new",
+            "title": "The ticket of the conflicting domain"
+          },
+          "sha256": "307188177b4070f3bc40ebd53512fe2027ac51e43e091d179fa99b15f02bd427",
+          "ticket_id": "LEVELS-0005"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d20",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-1111-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_closed"
+          },
+          "sha256": "55adfb51c9ef124af86710539f74bf2a149c7eb23d0356e7c99c8656bc593718"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d21",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-2222-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "progress_open"
+          },
+          "sha256": "7889d735d4e0f3d145ad9f6fa2e180983592f65a36428e95654250b7df4d9fd3"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d22",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-3333-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "public"
+          },
+          "sha256": "4254042ff0e6b5d5d037364899ff35f611b884b6ad0a67db23ce7b11a465bc6a"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d23",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-4444-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "c12bb88f15db732235e591cdfffbc1ded4c33effdb0b4a3fb8b180444e992a1a"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d24",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-5555-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "summary_open"
+          },
+          "sha256": "d1066359344d354c924537fa8c89a5eb3666b1dc082fb45588e62e3f9e43aab4"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d25",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-5555-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_closed"
+          },
+          "sha256": "531cbe296fba67ac02a74dc672a2aa8c256ebc7fdf05eb46380b1808a045f723"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case_id": "front.levels.full_closed.shows_the_vitals_only",
+      "case_type": "levels",
+      "note": "A node at `full_closed` shows the aggregates only: the total, the completed count and the cancelled count. It shows no list of tickets, no rate and no text.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/closed?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0001"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "cm1"
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.full_closed.hides_the_ticket_of_the_milestone",
+      "case_type": "levels",
+      "note": "The ticket of a milestone at `full_closed` is not listed: it contributes its counts to the aggregates of its subtree and nothing else.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/closed@cm1?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0001"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": "0"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.progress_open.shows_the_rates",
+      "case_type": "levels",
+      "note": "A node at `progress_open` shows the aggregates and the progress rate, and it shows no ticket list.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/progress?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "progress_open"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0002"
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.summary_open.shows_the_lists",
+      "case_type": "levels",
+      "note": "A node at `summary_open` shows the ticket lists with the current state of the tickets.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary@sm1?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "summary_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0003"
+          },
+          {
+            "path": "$.items[0].title",
+            "op": "equals",
+            "value": "The ticket of the summary milestone"
+          },
+          {
+            "path": "$.items[0].state",
+            "op": "equals",
+            "value": "new"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.summary_open.is_the_legacy_public",
+      "case_type": "levels",
+      "note": "The legacy value `public` means `summary_open`: the domain whose rule carries it shows the ticket lists.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "summary_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0003"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.full_open.is_capped_for_the_anonymous_viewer",
+      "case_type": "levels",
+      "note": "An anonymous viewer never sees more than `summary_open`, whatever the level says: the node at `full_open` shows the lists and nothing more.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "summary_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0004"
+          },
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.full_open.is_at_its_level_for_the_authenticated_viewer",
+      "case_type": "levels",
+      "note": "An authenticated viewer sees every node at its own level: the node at `full_open` keeps its level.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0004"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.full_closed.is_at_its_level_for_the_authenticated_viewer",
+      "case_type": "levels",
+      "note": "The authentication lifts the cap of the anonymous viewer, and it does not lift the level of a node: the node at `full_closed` stays at `full_closed`.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/closed?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0001"
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.ticket_below_summary_open_is_not_found",
+      "case_type": "levels",
+      "note": "A ticket addressed directly by URL follows its own level: below `summary_open` it answers a 404, so that the front does not show a ticket the viewer may not read.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/closed!1?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.ticket_at_summary_open_is_answered",
+      "case_type": "levels",
+      "note": "A ticket at `summary_open` answers its summary page.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary!3?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "ticket"
+          },
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "summary_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0003"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.conflict.resolves_to_the_more_closed_side",
+      "case_type": "conflicts",
+      "note": "Two rules of the same domain and the same level contradict each other. The more closed side wins, so the domain is at `full_closed` and not at `summary_open`.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/conflict?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0005"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.conflict.resolves_to_the_more_closed_side_for_the_authenticated_viewer",
+      "case_type": "conflicts",
+      "note": "The conflict resolves the same way for the authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/conflict?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0005"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_note_is_carried_at_full_open",
+      "case_type": "text",
+      "note": "The progress note of a milestone is carried at `full_open` and only for an authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full@fm1?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones[0].note",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_note_is_not_carried_for_the_anonymous_viewer",
+      "case_type": "text",
+      "note": "The anonymous viewer never sees the note, and the milestone carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full@fm1?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones[0].note",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_instruction_is_carried_at_full_open",
+      "case_type": "text",
+      "note": "The instruction of a ticket is carried at `full_open` and only for an authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full@fm1!4?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_instruction_is_not_carried_for_the_anonymous_viewer",
+      "case_type": "text",
+      "note": "The anonymous viewer never sees the instruction of the ticket, and the ticket carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full@fm1!4?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_instruction_is_not_carried_at_summary_open",
+      "case_type": "text",
+      "note": "The instruction is carried only on a node whose level is `full_open`: the ticket of the domain at `summary_open` carries none, even for the authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary@sm1!3?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.nothing_leaks_into_the_repository_top",
+      "case_type": "text",
+      "note": "The top of the repository carries no instruction and no note: the full text belongs to the page of its own node, and a list of tickets carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          },
+          {
+            "path": "$.items[1].instruction",
+            "op": "absent"
+          },
+          {
+            "path": "$.milestones[0].note",
+            "op": "absent"
+          },
+          {
+            "path": "$.milestones[1].note",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.legacy.private_is_not_published",
+      "case_type": "legacy",
+      "note": "The legacy value `private` means that the node does not appear at all, not even in the aggregates. The probe of the visibility answers it for a domain no rule names.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/api/v1/visibility?subject=%7B%22type%22%3A%22domain%22%2C%22value%22%3A%22018f4c40-9999-7a3e-9c55-2b8e1f0d3d61%22%2C%22domain_id%22%3A%22018f4c40-9999-7a3e-9c55-2b8e1f0d3d61%22%7D"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.value",
+            "op": "equals",
+            "value": "private"
+          },
+          {
+            "path": "$.visible",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.legacy.public_is_summary_open",
+      "case_type": "legacy",
+      "note": "The legacy value `public` means `summary_open`: the probe of the visibility answers the level of the domain whose rule carries it.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/api/v1/visibility?subject=%7B%22type%22%3A%22domain%22%2C%22value%22%3A%22018f4c40-3333-7a3e-9c55-2b8e1f0d3d61%22%2C%22domain_id%22%3A%22018f4c40-3333-7a3e-9c55-2b8e1f0d3d61%22%7D"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.value",
+            "op": "equals",
+            "value": "public"
+          },
+          {
+            "path": "$.visible",
+            "op": "equals",
+            "value": "true"
+          },
+          {
+            "path": "$.level",
+            "op": "equals",
+            "value": "summary_open"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.legacy.the_probe_answers_the_level",
+      "case_type": "legacy",
+      "note": "The probe of the visibility answers the level of the subject beside the legacy value, so that a client may know how much of the subject it may show.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/api/v1/visibility?subject=%7B%22type%22%3A%22domain%22%2C%22value%22%3A%22018f4c40-4444-7a3e-9c55-2b8e1f0d3d61%22%2C%22domain_id%22%3A%22018f4c40-4444-7a3e-9c55-2b8e1f0d3d61%22%7D"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.level",
+            "op": "equals",
+            "value": "full_open"
+          },
+          {
+            "path": "$.visible",
+            "op": "equals",
+            "value": "true"
+          }
+        ]
+      }
+    }
+  ],
+  "disclosure_levels": [
+    "private",
+    "full_closed",
+    "progress_open",
+    "summary_open",
+    "full_open"
+  ],
+  "disclosure_levels_note": "The ladder of the levels, from the most closed to the most open. On a conflict the more closed side wins. The anonymous viewer is capped at `summary_open`."
+}

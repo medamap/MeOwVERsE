@@ -1,0 +1,292 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The builder of the seed of the smoke test of the disclosure levels (MCT-0030, TOWER-7).
+ *
+ * The script writes the setup of the smoke test as a JSON document, so that the smoke test may
+ * push it into a throwaway tower the same way the other smoke tests push their setup.
+ *
+ * The tower of the smoke test holds a repository whose tree carries one node per level:
+ *
+ * - the domain `closed` is at `full_closed`: it shows the vitals only,
+ * - the domain `progress` is at `progress_open`: it shows the vitals and the rates,
+ * - the domain `summary` is at `summary_open`: it shows the lists, and it is what `public`
+ *   means,
+ * - the domain `full` is at `full_open`: an authenticated viewer sees the instruction of its
+ *   ticket and the note of its milestone, and an anonymous viewer sees neither.
+ *
+ * The rule of the `summary` domain carries the legacy value `public`, so that the smoke test
+ * also proves that `public` still means `summary_open`.
+ *
+ * The instruction and the note carry a marker string, so that the smoke test may grep the
+ * anonymous HTML and the anonymous JSON for it and prove that it is nowhere.
+ *
+ *     php tools/build_front_levels_seed.php > tools/out/front-levels-setup.json
+ */
+
+use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
+
+$repositoryRoot = dirname(__DIR__);
+$sourceRoot = $repositoryRoot . '/src/TowerPhp';
+
+require_once $sourceRoot . '/Bootstrap/Autoloader.php';
+require_once $sourceRoot . '/Domain/Entries/CanonicalJson.php';
+
+(new MeOwVERsE\TowerPhp\Bootstrap\Autoloader($sourceRoot))->register();
+
+/** The domain of the root of the tree. */
+const LEVELS_ROOT_DOMAIN = '018f4c30-0000-7a3e-9c55-2b8e1f0d3c61';
+/** The domain at the level `full_closed`. */
+const LEVELS_CLOSED_DOMAIN = '018f4c30-1111-7a3e-9c55-2b8e1f0d3c61';
+/** The domain at the level `progress_open`. */
+const LEVELS_PROGRESS_DOMAIN = '018f4c30-2222-7a3e-9c55-2b8e1f0d3c61';
+/** The domain at the level `summary_open`. */
+const LEVELS_SUMMARY_DOMAIN = '018f4c30-3333-7a3e-9c55-2b8e1f0d3c61';
+/** The domain at the level `full_open`. */
+const LEVELS_FULL_DOMAIN = '018f4c30-4444-7a3e-9c55-2b8e1f0d3c61';
+
+/** The marker string of the instruction and of the note. The smoke test greps for it. */
+const LEVELS_MARKER = 'LEVELMARKER-7b3f9c2a';
+
+/**
+ * Builds an entry of the seed.
+ *
+ * @param array<string, mixed> $payload The payload of the entry.
+ */
+function levelsEntry(string $id, string $kind, array $payload, ?string $ticketId, string $actorId, string $createdAt): array
+{
+    return [
+        'id' => $id,
+        'kind' => $kind,
+        'actor_id' => $actorId,
+        'created_at' => $createdAt,
+        'ticket_id' => $ticketId,
+        'payload' => $payload,
+        'sha256' => CanonicalJson::sha256($payload),
+    ];
+}
+
+$at = '2026-12-15T00:00:00.000Z';
+
+$entries = [
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c01',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Levels',
+            'domain_id' => LEVELS_ROOT_DOMAIN,
+            'parent_domain_id' => null,
+            'slug' => '',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c02',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Closed',
+            'domain_id' => LEVELS_CLOSED_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'closed',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c03',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Progress',
+            'domain_id' => LEVELS_PROGRESS_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'progress',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c04',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Summary',
+            'domain_id' => LEVELS_SUMMARY_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'summary',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c05',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Full',
+            'domain_id' => LEVELS_FULL_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'full',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    // The milestone of the domain at `full_open`. It carries the progress note.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c06',
+        'milestone',
+        [
+            'display_name' => 'Full milestone',
+            'domain_id' => LEVELS_FULL_DOMAIN,
+            'note' => 'The note of the milestone: ' . LEVELS_MARKER,
+            'slug' => 'fm1',
+            'title' => 'Full milestone',
+        ],
+        null,
+        'actor:auditor:tetra',
+        $at,
+    ),
+    // The milestone of the domain at `summary_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c07',
+        'milestone',
+        [
+            'display_name' => 'Summary milestone',
+            'domain_id' => LEVELS_SUMMARY_DOMAIN,
+            'slug' => 'sm1',
+            'title' => 'Summary milestone',
+        ],
+        null,
+        'actor:auditor:tetra',
+        $at,
+    ),
+    // The ticket of the domain at `full_closed`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c08',
+        'ticket',
+        [
+            'domain_id' => LEVELS_CLOSED_DOMAIN,
+            'instruction' => 'The instruction of the closed ticket: ' . LEVELS_MARKER,
+            'kind' => 'implement',
+            'labels' => ['closed'],
+            'status' => 'new',
+            'title' => 'The ticket of the closed domain',
+        ],
+        'LEVELS-0001',
+        'actor:operator:kk',
+        $at,
+    ),
+    // The ticket of the domain at `progress_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c09',
+        'ticket',
+        [
+            'domain_id' => LEVELS_PROGRESS_DOMAIN,
+            'instruction' => 'The instruction of the progress ticket: ' . LEVELS_MARKER,
+            'kind' => 'implement',
+            'labels' => ['progress'],
+            'status' => 'in_progress',
+            'title' => 'The ticket of the progress domain',
+        ],
+        'LEVELS-0002',
+        'actor:operator:kk',
+        $at,
+    ),
+    // The ticket of the milestone of the domain at `summary_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0a',
+        'ticket',
+        [
+            'domain_id' => LEVELS_SUMMARY_DOMAIN,
+            'instruction' => 'The instruction of the summary ticket: ' . LEVELS_MARKER,
+            'kind' => 'implement',
+            'labels' => ['summary'],
+            'milestone' => 'sm1',
+            'status' => 'new',
+            'title' => 'The ticket of the summary milestone',
+        ],
+        'LEVELS-0003',
+        'actor:operator:kk',
+        $at,
+    ),
+    // The ticket of the milestone of the domain at `full_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0b',
+        'ticket',
+        [
+            'domain_id' => LEVELS_FULL_DOMAIN,
+            'instruction' => 'The instruction of the full ticket: ' . LEVELS_MARKER,
+            'kind' => 'implement',
+            'labels' => ['full'],
+            'milestone' => 'fm1',
+            'status' => 'accepted',
+            'title' => 'The ticket of the full milestone',
+        ],
+        'LEVELS-0004',
+        'actor:operator:kk',
+        $at,
+    ),
+    // The rules. The domain of the summary level carries the legacy value `public`, so that the
+    // smoke test proves that `public` still means `summary_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0c',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_CLOSED_DOMAIN],
+            'value' => 'full_closed',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0d',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_PROGRESS_DOMAIN],
+            'value' => 'progress_open',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0e',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_SUMMARY_DOMAIN],
+            'value' => 'public',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c0f',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_FULL_DOMAIN],
+            'value' => 'full_open',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+];
+
+echo json_encode(['entries' => $entries], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), PHP_EOL;

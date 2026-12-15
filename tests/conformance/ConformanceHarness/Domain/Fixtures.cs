@@ -87,7 +87,8 @@ public static class GoldenFixtureFiles
         "queue.golden.json",
         "dequeue.golden.json",
         "lease.golden.json",
-        "front.golden.json"
+        "front.golden.json",
+        "front.levels.golden.json"
     ];
 }
 

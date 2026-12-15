@@ -360,6 +360,7 @@ final class TowerController
         return HttpResponse::ok([
             'value' => $outcome['value'],
             'visible' => $outcome['visible'],
+            'level' => $outcome['level']->name,
         ]);
     }
 

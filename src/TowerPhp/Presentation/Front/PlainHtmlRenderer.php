@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Presentation\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
+
 /**
  * The HTML renderer of the front (the scope item 5 of the instruction).
  *
@@ -102,6 +104,8 @@ final class PlainHtmlRenderer implements FrontRenderer
         $items = self::listOf($projection['items'] ?? null);
         $history = self::listOf($projection['history'] ?? null);
         $kind = (string) ($target['kind'] ?? '');
+        $totals = is_array($projection['totals'] ?? null) ? $projection['totals'] : [];
+        $level = self::levelOf($target);
 
         $context = $context ?? FrontRenderContext::defaults('/' . $repository . '.mewmew');
         $theme = $this->themes->find($context->options->theme);
@@ -116,18 +120,18 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<style>' . FrontStyles::sheetWithOptions($theme, $context->options) . '</style>';
         $lines[] = '</head>';
         $lines[] = '<body>';
-        $lines[] = '<div class="page">';
+        $lines[] = '<div class="page" data-level="' . self::escape($level->name) . '">';
 
         $lines = array_merge($lines, $this->headerBand($repository, $complete, $domains, $milestones));
 
         if ($kind === 'ticket') {
-            $lines = array_merge($lines, self::ticketPage($repository, $target, $milestones, $domains, $items, $history));
+            $lines = array_merge($lines, self::ticketPage($repository, $target, $milestones, $domains, $items, $history, $totals));
         } elseif ($kind === 'milestone') {
-            $lines = array_merge($lines, self::milestonePage($repository, $target, $milestones, $domains, $items));
+            $lines = array_merge($lines, self::milestonePage($repository, $target, $milestones, $domains, $items, $totals));
         } elseif ($kind === 'domain') {
-            $lines = array_merge($lines, self::domainPage($repository, $target, $domains, $milestones, $items));
+            $lines = array_merge($lines, self::domainPage($repository, $target, $domains, $milestones, $items, $totals));
         } else {
-            $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items));
+            $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items, $totals));
         }
 
         $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
@@ -237,14 +241,18 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $domains,
         array $milestones,
         array $items,
+        array $totals,
     ): array {
+        $level = self::levelOf($target);
         $lines = [];
 
         $lines = array_merge($lines, self::breadcrumbs($repository, []));
 
-        $lines = array_merge($lines, self::overviewSection($items));
-        $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items));
-        $lines = array_merge($lines, self::rootDomains($repository, $domains, $items));
+        $lines = array_merge($lines, self::overviewSection($items, $totals, $level));
+        if ($level->showsLists()) {
+            $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
+            $lines = array_merge($lines, self::rootDomains($repository, $domains, $items, $totals));
+        }
 
         return $lines;
     }
@@ -255,18 +263,28 @@ final class PlainHtmlRenderer implements FrontRenderer
      * The section holds the number of the tickets, the counts of the four groups, the counts of
      * every status, the progress of the whole work and the story of the repository.
      *
+     * The disclosure level decides how much of the overview the page shows (the boss ruling of
+     * 2026-12-15):
+     *
+     * - at `full_closed` the page shows the vitals only: the total, the completed and the
+     *   cancelled counts. No rate, no list and no text,
+     * - at `progress_open` the page adds the rate (the percent and the bar),
+     * - at `summary_open` and above the page is the overview as it has always been.
+     *
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     * @param DisclosureLevel $level The disclosure level of the target.
      *
      * @return array<int, string>
      */
-    private static function overviewSection(array $items): array
+    private static function overviewSection(array $items, array $totals, DisclosureLevel $level): array
     {
         $counts = self::countsByStatus($items);
         $groups = self::countsByGroup($items);
-        $total = count($items);
-        $cancelled = $counts['cancelled'] ?? 0;
+        $total = self::totalOf($totals, $items);
+        $cancelled = self::cancelledOf($totals, $items);
         $living = $total - $cancelled;
-        $accepted = $counts['accepted'] ?? 0;
+        $accepted = self::completedOf($totals, $items);
         $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
 
         $lines = [];
@@ -276,11 +294,28 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<div class="overview-head">';
         $lines[] = '<p class="overview-total"><span class="overview-number">' . $total . '</span>'
             . '<span class="overview-unit">件のチケット</span></p>';
-        $lines[] = '<div class="chapter-progress">';
-        $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
-        $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+        if ($level->showsRates()) {
+            $lines[] = '<div class="chapter-progress">';
+            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+            $lines[] = '</div>';
+        }
         $lines[] = '</div>';
-        $lines[] = '</div>';
+
+        if (!$level->showsLists()) {
+            // The vitals only: the total, the completed count and the cancelled count. No list of
+            // groups, no list of statuses and no text.
+            $lines[] = '<ul class="vitals">';
+            $lines[] = '<li class="vital" data-vital="completed">'
+                . '<span class="vital-name">完了</span>'
+                . '<span class="vital-value">' . $accepted . '</span></li>';
+            $lines[] = '<li class="vital" data-vital="cancelled">'
+                . '<span class="vital-name">中止</span>'
+                . '<span class="vital-value">' . $cancelled . '</span></li>';
+            $lines[] = '</ul>';
+            $lines[] = '</section>';
+            return $lines;
+        }
 
         $lines[] = '<ul class="group-counts">';
         foreach (self::GROUPS as $group) {
@@ -304,7 +339,7 @@ final class PlainHtmlRenderer implements FrontRenderer
             $lines[] = '</ul>';
         }
 
-        $lines[] = '<p class="story-text">' . self::escape(self::storyOf($items)) . '</p>';
+        $lines[] = '<p class="story-text">' . self::escape(self::storyOf($items, $totals)) . '</p>';
         $lines[] = '</section>';
         return $lines;
     }
@@ -315,16 +350,22 @@ final class PlainHtmlRenderer implements FrontRenderer
      * @param string $repository The name of the repository.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      *
      * @return array<int, string>
      */
-    private static function milestoneIndex(string $repository, array $milestones, array $items): array
-    {
+    private static function milestoneIndex(
+        string $repository,
+        array $milestones,
+        array $items,
+        array $totals,
+    ): array {
         if ($milestones === []) {
             return [];
         }
 
         $byMilestone = self::groupByMilestone($items);
+        $totalsByMilestone = self::groupOfTotals($totals, 'by_milestone');
 
         $lines = [];
         $lines[] = '<section class="index" data-index="milestones">';
@@ -333,14 +374,20 @@ final class PlainHtmlRenderer implements FrontRenderer
         foreach ($milestones as $milestone) {
             $slug = (string) ($milestone['slug'] ?? '');
             $tickets = $byMilestone[$slug] ?? [];
-            $counts = self::countsByStatus($tickets);
-            $living = count($tickets) - ($counts['cancelled'] ?? 0);
-            $accepted = $counts['accepted'] ?? 0;
+            $aggregate = is_array($totalsByMilestone[$slug] ?? null) ? $totalsByMilestone[$slug] : [];
+            $total = self::totalOf($aggregate, $tickets);
+            $cancelled = self::cancelledOf($aggregate, $tickets);
+            $living = $total - $cancelled;
+            $accepted = self::completedOf($aggregate, $tickets);
             $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
             $groups = self::countsByGroup($tickets);
 
             $domainPath = self::domainPathOfMilestone($milestone);
             $link = self::milestoneUrl($repository, $domainPath, $slug);
+
+            // The level of the milestone decides how much of it the card shows. A milestone
+            // whose level is below `summary_open` contributes the vitals only.
+            $milestoneLevel = self::levelOf($milestone);
 
             $lines[] = '<article class="index-card" data-slug="' . self::escape($slug) . '">';
             $lines[] = '<header class="index-card-head">';
@@ -349,20 +396,39 @@ final class PlainHtmlRenderer implements FrontRenderer
                 . self::escape(self::milestoneTitle($milestone)) . '</a></h3>';
             $lines[] = '<span class="chapter-slug">' . self::escape($slug) . '</span>';
             $lines[] = '</header>';
-            $lines[] = '<p class="index-card-name">' . self::escape((string) ($milestone['display_name'] ?? $slug)) . '</p>';
-            $lines[] = '<div class="chapter-progress">';
-            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
-            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
-            $lines[] = '</div>';
-            $lines[] = '<ul class="group-counts">';
-            foreach (self::GROUPS as $group) {
-                $key = $group['group'];
-                $lines[] = '<li class="group-count" data-group="' . self::escape($key) . '">'
-                    . '<span class="group-count-name">' . self::escape($group['heading']) . '</span>'
-                    . '<span class="group-count-value">' . ($groups[$key] ?? 0) . '</span></li>';
+            if ($milestoneLevel->showsLists()) {
+                $lines[] = '<p class="index-card-name">'
+                    . self::escape((string) ($milestone['display_name'] ?? $slug)) . '</p>';
             }
-            $lines[] = '</ul>';
-            $lines[] = '<p class="chapter-story">' . self::escape(self::storyOf($tickets)) . '</p>';
+            if ($milestoneLevel->showsRates()) {
+                $lines[] = '<div class="chapter-progress">';
+                $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+                $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+                $lines[] = '</div>';
+            }
+            if ($milestoneLevel->showsLists()) {
+                $lines[] = '<ul class="group-counts">';
+                foreach (self::GROUPS as $group) {
+                    $key = $group['group'];
+                    $lines[] = '<li class="group-count" data-group="' . self::escape($key) . '">'
+                        . '<span class="group-count-name">' . self::escape($group['heading']) . '</span>'
+                        . '<span class="group-count-value">' . ($groups[$key] ?? 0) . '</span></li>';
+                }
+                $lines[] = '</ul>';
+                $lines[] = '<p class="chapter-story">' . self::escape(self::storyOf($tickets, $aggregate)) . '</p>';
+            } else {
+                $lines[] = '<ul class="vitals">';
+                $lines[] = '<li class="vital" data-vital="total">'
+                    . '<span class="vital-name">チケット</span>'
+                    . '<span class="vital-value">' . $total . '</span></li>';
+                $lines[] = '<li class="vital" data-vital="completed">'
+                    . '<span class="vital-name">完了</span>'
+                    . '<span class="vital-value">' . $accepted . '</span></li>';
+                $lines[] = '<li class="vital" data-vital="cancelled">'
+                    . '<span class="vital-name">中止</span>'
+                    . '<span class="vital-value">' . $cancelled . '</span></li>';
+                $lines[] = '</ul>';
+            }
             $lines[] = '<p class="index-card-link-line"><a class="index-card-more" href="'
                 . self::escape($link) . '">マイルストーンを開く</a></p>';
             $lines[] = '</article>';
@@ -378,11 +444,16 @@ final class PlainHtmlRenderer implements FrontRenderer
      * @param string $repository The name of the repository.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      *
      * @return array<int, string>
      */
-    private static function rootDomains(string $repository, array $domains, array $items): array
-    {
+    private static function rootDomains(
+        string $repository,
+        array $domains,
+        array $items,
+        array $totals,
+    ): array {
         $shown = [];
         foreach ($domains as $domain) {
             $path = (string) ($domain['path'] ?? '');
@@ -397,6 +468,8 @@ final class PlainHtmlRenderer implements FrontRenderer
             return [];
         }
 
+        $totalsByDomain = self::groupOfTotals($totals, 'by_domain');
+
         $lines = [];
         $lines[] = '<section class="index" data-index="domains">';
         $lines[] = '<h2 class="section-heading">ドメイン</h2>';
@@ -404,18 +477,22 @@ final class PlainHtmlRenderer implements FrontRenderer
         foreach ($shown as $domain) {
             $path = (string) ($domain['path'] ?? '');
             $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
-            $total = self::ticketsOfDomain($items, $path);
+            $aggregate = is_array($totalsByDomain[$path] ?? null) ? $totalsByDomain[$path] : [];
+            $total = self::totalOf($aggregate, self::ticketsOfDomain($items, $path));
             $state = (string) ($domain['state'] ?? '');
             $mount = $domain['mount_repository'] ?? null;
+            $domainLevel = self::levelOf($domain);
 
             $lines[] = '<li class="domain-card" data-path="' . self::escape($path) . '">';
-            $lines[] = '<p class="domain-name"><a class="domain-link" href="'
-                . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
-            $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
-            if ($state !== '') {
+            if ($domainLevel->showsLists()) {
+                $lines[] = '<p class="domain-name"><a class="domain-link" href="'
+                    . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
+                $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
+            }
+            if ($state !== '' && $domainLevel->showsLists()) {
                 $lines[] = '<p class="domain-state">' . self::escape(self::domainStateLabel($state)) . '</p>';
             }
-            if (is_string($mount) && $mount !== '') {
+            if (is_string($mount) && $mount !== '' && $domainLevel->showsLists()) {
                 // A delegated domain shows the reference to the destination of the transfer. The
                 // front does not follow the mount: that is the work of TOWER-M2.
                 $lines[] = '<p class="domain-mount">委譲先 ' . self::escape($mount) . '</p>';
@@ -431,11 +508,15 @@ final class PlainHtmlRenderer implements FrontRenderer
     /**
      * The page of a domain.
      *
+     * The domain page and the repository top aggregate the same way: a subtree whose level is
+     * `full_closed` contributes the vitals only (the boss ruling of 2026-12-15).
+     *
      * @param string $repository The name of the repository.
      * @param array<string, mixed> $target The target of the projection.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      *
      * @return array<int, string>
      */
@@ -445,8 +526,10 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $domains,
         array $milestones,
         array $items,
+        array $totals,
     ): array {
         $domainPath = (string) ($target['domain_path'] ?? '');
+        $level = self::levelOf($target);
         $lines = [];
 
         $lines = array_merge($lines, self::breadcrumbs($repository, self::domainChain($domainPath)));
@@ -457,9 +540,13 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<span class="chapter-slug">' . self::escape($domainPath) . '</span>';
         $lines[] = '</header>';
 
-        $lines = array_merge($lines, self::subdomainSection($repository, $domains, $items, $domainPath));
-        $lines = array_merge($lines, self::overviewSection($items));
-        $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items));
+        if ($level->showsLists()) {
+            $lines = array_merge($lines, self::subdomainSection($repository, $domains, $items, $totals, $domainPath));
+        }
+        $lines = array_merge($lines, self::overviewSection($items, $totals, $level));
+        if ($level->showsLists()) {
+            $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
+        }
 
         return $lines;
     }
@@ -470,6 +557,7 @@ final class PlainHtmlRenderer implements FrontRenderer
      * @param string $repository The name of the repository.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      * @param string $domainPath The slug path of the domain.
      *
      * @return array<int, string>
@@ -478,6 +566,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         string $repository,
         array $domains,
         array $items,
+        array $totals,
         string $domainPath,
     ): array {
         $shown = [];
@@ -497,6 +586,8 @@ final class PlainHtmlRenderer implements FrontRenderer
             return [];
         }
 
+        $totalsByDomain = self::groupOfTotals($totals, 'by_domain');
+
         $lines = [];
         $lines[] = '<section class="index" data-index="subdomains">';
         $lines[] = '<h3 class="section-heading">配下のドメイン</h3>';
@@ -504,12 +595,17 @@ final class PlainHtmlRenderer implements FrontRenderer
         foreach ($shown as $domain) {
             $path = (string) ($domain['path'] ?? '');
             $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
+            $aggregate = is_array($totalsByDomain[$path] ?? null) ? $totalsByDomain[$path] : [];
+            $total = self::totalOf($aggregate, self::ticketsOfDomain($items, $path));
+            $domainLevel = self::levelOf($domain);
+
             $lines[] = '<li class="domain-card" data-path="' . self::escape($path) . '">';
-            $lines[] = '<p class="domain-name"><a class="domain-link" href="'
-                . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
-            $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
-            $lines[] = '<p class="domain-total">チケット '
-                . self::ticketsOfDomain($items, $path) . ' 件</p>';
+            if ($domainLevel->showsLists()) {
+                $lines[] = '<p class="domain-name"><a class="domain-link" href="'
+                    . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
+                $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
+            }
+            $lines[] = '<p class="domain-total">チケット ' . $total . ' 件</p>';
             $lines[] = '</li>';
         }
         $lines[] = '</ul>';
@@ -520,11 +616,21 @@ final class PlainHtmlRenderer implements FrontRenderer
     /**
      * The page of a milestone.
      *
+     * The level of the milestone decides how much of it the page shows (the boss ruling of
+     * 2026-12-15):
+     *
+     * - at `full_closed` the page holds the header and the vitals only,
+     * - at `progress_open` the page adds the progress rate and the bar, and the story strip
+     *   without the ticket rows,
+     * - at `summary_open` the page is the page of the milestone as it has always been,
+     * - at `full_open` an authenticated viewer also sees the progress note (所感).
+     *
      * @param string $repository The name of the repository.
      * @param array<string, mixed> $target The target of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      *
      * @return array<int, string>
      */
@@ -534,10 +640,12 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $milestones,
         array $domains,
         array $items,
+        array $totals,
     ): array {
         $slug = (string) ($target['milestone'] ?? '');
         $domainPath = (string) ($target['domain_path'] ?? '');
         $milestone = $milestones[0] ?? null;
+        $level = self::levelOf($target);
 
         $lines = [];
         $lines = array_merge($lines, self::breadcrumbs(
@@ -557,9 +665,43 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<span class="chapter-slug">' . self::escape($slug) . '</span>';
         $lines[] = '</header>';
 
-        $lines = array_merge($lines, self::overviewSection($items));
-        $lines = array_merge($lines, self::ticketChapters($repository, $items));
+        $lines = array_merge($lines, self::overviewSection($items, $totals, $level));
+        if ($level->showsLists()) {
+            $lines = array_merge($lines, self::ticketChapters($repository, $items));
+        } elseif ($level->showsRates()) {
+            // The story strip without the ticket rows.
+            $lines[] = '<p class="story-text">' . self::escape(self::storyOf($items, $totals)) . '</p>';
+        }
+        $lines = array_merge($lines, self::noteSection($milestone));
 
+        return $lines;
+    }
+
+    /**
+     * The progress note (所感) of a milestone, when the model allows it.
+     *
+     * The note is carried by the projection only at `full_open` and only for an authenticated
+     * viewer, so the renderer shows it when the projection carries it and shows nothing else
+     * when it does not.
+     *
+     * @param array<string, mixed>|null $milestone The milestone of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function noteSection(?array $milestone): array
+    {
+        if ($milestone === null) {
+            return [];
+        }
+        $note = $milestone['note'] ?? null;
+        if (!is_string($note) || $note === '') {
+            return [];
+        }
+        $lines = [];
+        $lines[] = '<section class="note" data-note="milestone">';
+        $lines[] = '<h2 class="section-heading">所感</h2>';
+        $lines[] = '<p class="note-text">' . self::escape($note) . '</p>';
+        $lines[] = '</section>';
         return $lines;
     }
 
@@ -615,6 +757,7 @@ final class PlainHtmlRenderer implements FrontRenderer
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
      * @param array<int, array<string, mixed>> $history The history of the ticket.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      *
      * @return array<int, string>
      */
@@ -625,6 +768,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $domains,
         array $items,
         array $history,
+        array $totals,
     ): array {
         $ticketId = (string) ($target['ticket_id'] ?? '');
         $ticket = $items[0] ?? null;
@@ -691,8 +835,37 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '</ul>';
         $lines[] = '</section>';
 
+        $lines = array_merge($lines, self::instructionSection($ticket));
         $lines = array_merge($lines, self::historySection($history));
 
+        return $lines;
+    }
+
+    /**
+     * The instruction of a ticket, when the model allows it.
+     *
+     * The instruction is carried by the projection only at `full_open` and only for an
+     * authenticated viewer, so the renderer shows it in a clearly marked section when the
+     * projection carries it, and shows nothing at all when it does not.
+     *
+     * @param array<string, mixed>|null $ticket The ticket of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function instructionSection(?array $ticket): array
+    {
+        if ($ticket === null) {
+            return [];
+        }
+        $instruction = $ticket['instruction'] ?? null;
+        if (!is_string($instruction) || $instruction === '') {
+            return [];
+        }
+        $lines = [];
+        $lines[] = '<section class="instruction" data-instruction="ticket">';
+        $lines[] = '<h2 class="section-heading">指示</h2>';
+        $lines[] = '<div class="instruction-text">' . self::escape($instruction) . '</div>';
+        $lines[] = '</section>';
         return $lines;
     }
 
@@ -1022,19 +1195,24 @@ final class PlainHtmlRenderer implements FrontRenderer
     /**
      * The story of a set of items: the sentence that tells where the work stands.
      *
+     * The vitals of the sentence (the total, the completed count and the cancelled count) come
+     * from the aggregates of the subtree, so that the sentence counts the tickets the viewer may
+     * not read. The rest of the sentence is made of the items the projection lists.
+     *
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      */
-    private static function storyOf(array $items): string
+    private static function storyOf(array $items, array $totals = []): string
     {
         $counts = self::countsByStatus($items);
-        $total = count($items);
+        $total = self::totalOf($totals, $items);
         if ($total === 0) {
             return 'まだ何もありません。最初のチケットが登録されると、この場所で進捗が語られます。';
         }
 
-        $cancelled = $counts['cancelled'] ?? 0;
+        $cancelled = self::cancelledOf($totals, $items);
         $living = $total - $cancelled;
-        $accepted = $counts['accepted'] ?? 0;
+        $accepted = self::completedOf($totals, $items);
 
         $parts = [];
         foreach (self::STATUS_LABELS as $status => $label) {
@@ -1058,6 +1236,82 @@ final class PlainHtmlRenderer implements FrontRenderer
         }
 
         return $sentence . '。';
+    }
+
+    /**
+     * The disclosure level of a member of the projection.
+     *
+     * A member that carries no level is at the summary level: the projection of a tower that
+     * knows no levels yet behaves as it always did.
+     *
+     * @param array<string, mixed> $member The member of the projection.
+     */
+    private static function levelOf(array $member): DisclosureLevel
+    {
+        $name = $member['level'] ?? null;
+        if (!is_string($name) || $name === '') {
+            return DisclosureLevel::of(DisclosureLevel::SUMMARY_OPEN);
+        }
+        return DisclosureLevel::of($name);
+    }
+
+    /**
+     * The total of the tickets of a subtree.
+     *
+     * The aggregate of the projection counts the whole subtree, whatever the levels below it are.
+     * When the projection carries no aggregate, the number of the listed items is used.
+     *
+     * @param array<string, mixed> $totals The aggregate of the subtree.
+     * @param array<int, array<string, mixed>>|int $items The listed items, or their number.
+     */
+    private static function totalOf(array $totals, array|int $items): int
+    {
+        if (isset($totals['total']) && is_int($totals['total'])) {
+            return $totals['total'];
+        }
+        return is_int($items) ? $items : count($items);
+    }
+
+    /**
+     * The completed count of the tickets of a subtree.
+     *
+     * @param array<string, mixed> $totals The aggregate of the subtree.
+     * @param array<int, array<string, mixed>> $items The listed items.
+     */
+    private static function completedOf(array $totals, array $items): int
+    {
+        if (isset($totals['completed']) && is_int($totals['completed'])) {
+            return $totals['completed'];
+        }
+        return self::countsByStatus($items)['accepted'] ?? 0;
+    }
+
+    /**
+     * The cancelled count of the tickets of a subtree.
+     *
+     * @param array<string, mixed> $totals The aggregate of the subtree.
+     * @param array<int, array<string, mixed>> $items The listed items.
+     */
+    private static function cancelledOf(array $totals, array $items): int
+    {
+        if (isset($totals['cancelled']) && is_int($totals['cancelled'])) {
+            return $totals['cancelled'];
+        }
+        return self::countsByStatus($items)['cancelled'] ?? 0;
+    }
+
+    /**
+     * A group of the aggregates of the projection.
+     *
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     * @param string $name The name of the group.
+     *
+     * @return array<string, mixed>
+     */
+    private static function groupOfTotals(array $totals, string $name): array
+    {
+        $group = $totals[$name] ?? null;
+        return is_array($group) ? $group : [];
     }
 
     /**

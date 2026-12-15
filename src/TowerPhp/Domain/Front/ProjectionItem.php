@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Domain\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
+
 /**
  * One item of the projection of a repository (spec 9.1).
  *
@@ -14,6 +16,14 @@ namespace MeOwVERsE\TowerPhp\Domain\Front;
  * The projection holds no raw entry. The unauthenticated front must never see the payload of an
  * entry, because the payload may hold material the visibility rules do not classify. This is the
  * hard security condition of the ticket: nothing private may appear in the unauthenticated view.
+ *
+ * The item carries the disclosure level of the ticket it was cut from. The level decides what
+ * the front may show of it: below `summary_open` the item is not listed at all and only counts
+ * towards the aggregates of its subtree.
+ *
+ * The instruction of the ticket is carried only when the model allows it: the level of the
+ * ticket is `full_open` and the viewer is authenticated. It never appears in any other
+ * projection, JSON or HTML.
  */
 final class ProjectionItem
 {
@@ -29,6 +39,9 @@ final class ProjectionItem
      * @param int $watermark The watermark of the entry in the ledger.
      * @param string $state The state of the ticket, when the item knows one.
      * @param array<int, string> $labels The labels of the item.
+     * @param DisclosureLevel|null $level The disclosure level of the ticket, for the viewer.
+     * @param string|null $instruction The instruction of the ticket. It is carried only at
+     *                                  `full_open` and only for an authenticated viewer.
      */
     public function __construct(
         public readonly string $id,
@@ -42,6 +55,8 @@ final class ProjectionItem
         public readonly int $watermark = 0,
         public readonly string $state = '',
         public readonly array $labels = [],
+        public readonly ?DisclosureLevel $level = null,
+        public readonly ?string $instruction = null,
     ) {
     }
 
@@ -78,6 +93,14 @@ final class ProjectionItem
         }
         if ($this->labels !== []) {
             $wire['labels'] = $this->labels;
+        }
+        if ($this->level !== null) {
+            $wire['level'] = $this->level->name;
+        }
+        if ($this->instruction !== null) {
+            // The instruction is carried only where the model allows it. It is never carried
+            // beside a count of its length, and it appears in no other projection.
+            $wire['instruction'] = $this->instruction;
         }
         return $wire;
     }

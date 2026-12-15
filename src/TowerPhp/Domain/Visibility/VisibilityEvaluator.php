@@ -11,13 +11,18 @@ use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
  *
  * The evaluation order is by specificity: an individual ticket beats a label, a label beats a
  * milestone, a milestone beats a domain, and the default of the repository beats nothing. The
- * first matching level wins. When several rules match at the winning level, private wins: that
- * is the safe side. The default of the repository is private.
+ * first matching level wins. When several rules match at the winning level, the more closed side
+ * wins: private beats full_closed, full_closed beats progress_open, progress_open beats
+ * summary_open and summary_open beats full_open. The default of the repository is private.
  *
  * A node without a domain rule inherits the rule of the closest ancestor domain. This is how
  * the publication flag of a domain is realized (domain design 5). The inheritance is the
  * evaluation order itself: the domain is one step of the specificity ladder, so the closest
  * ancestor is the one that matches first.
+ *
+ * The value of a rule is a disclosure level (the boss ruling of 2026-12-15). The evaluation
+ * answers with the level of the subject, and with the legacy value of that level, so that the
+ * visibility probe keeps answering `public` and `private` as it did before the levels existed.
  */
 final class VisibilityEvaluator
 {
@@ -51,8 +56,11 @@ final class VisibilityEvaluator
      * @param VisibilityRule[] $rules The rules the evaluation considers.
      * @param DomainTree $tree The domain tree, used for the inheritance from the ancestors.
      *
-     * @return array{value: string, visible: bool} The evaluated value and whether the subject is
-     *                                             published.
+     * @return array{value: string, visible: bool, level: DisclosureLevel} The evaluated value,
+     *                                                                       whether the subject is
+     *                                                                       published, and the
+     *                                                                       disclosure level of
+     *                                                                       the subject.
      */
     public function evaluate(array $rules, DomainTree $tree): array
     {
@@ -79,7 +87,7 @@ final class VisibilityEvaluator
             }
         }
 
-        return ['value' => VisibilityRule::VALUE_PRIVATE, 'visible' => false];
+        return $this->outcome(DisclosureLevel::hidden());
     }
 
     /**
@@ -117,19 +125,45 @@ final class VisibilityEvaluator
     }
 
     /**
-     * Decides the outcome of the matching rules. Private wins on a conflict.
+     * Decides the outcome of the matching rules. The more closed side wins on a conflict.
      *
      * @param array<int, VisibilityRule> $matches The matching rules.
      *
-     * @return array{value: string, visible: bool}
+     * @return array{value: string, visible: bool, level: DisclosureLevel}
      */
     private function decide(array $matches): array
     {
+        $level = null;
         foreach ($matches as $rule) {
-            if ($rule->isPrivate()) {
-                return ['value' => VisibilityRule::VALUE_PRIVATE, 'visible' => false];
+            $candidate = $rule->level();
+            if ($level === null) {
+                $level = $candidate;
+                continue;
+            }
+            if ($candidate->isMoreClosedThan($level)) {
+                $level = $candidate;
             }
         }
-        return ['value' => VisibilityRule::VALUE_PUBLIC, 'visible' => true];
+        return $this->outcome($level ?? DisclosureLevel::hidden());
+    }
+
+    /**
+     * The outcome of an evaluation.
+     *
+     * The legacy value of the level is the value the probe answered before the levels existed:
+     * `public` for a published subject and `private` for a hidden one. The level itself is
+     * answered beside it, so that a caller may know how much of the subject it may show.
+     *
+     * @param DisclosureLevel $level The level of the subject.
+     *
+     * @return array{value: string, visible: bool, level: DisclosureLevel}
+     */
+    private function outcome(DisclosureLevel $level): array
+    {
+        return [
+            'value' => $level->isHidden() ? VisibilityRule::VALUE_PRIVATE : VisibilityRule::VALUE_PUBLIC,
+            'visible' => !$level->isHidden(),
+            'level' => $level,
+        ];
     }
 }
