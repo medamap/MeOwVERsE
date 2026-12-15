@@ -1,0 +1,136 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The static sample render of the front (MCT-0027, TOWER-4-DESIGN, completion condition 3).
+ *
+ * The script builds the tower in a throwaway database, pushes the setup of the front fixture of
+ * the conformance suite into it, and renders the repository view of the front with the designed
+ * renderer. The result is written to tools/out/front-sample.html, so that the design can be looked
+ * at without a server.
+ *
+ *     php tools/render_front_sample.php
+ *
+ * The script drives the tower through the same kernel that serves the requests, so that the
+ * sample is the document a browser would get, and not a rendering of a hand made projection.
+ *
+ * Every artifact of the script goes under tools/out/, which is gitignored. The script creates the
+ * database it uses there too, so that it never touches the database of the tower.
+ */
+
+use MeOwVERsE\TowerPhp\Bootstrap\Autoloader;
+use MeOwVERsE\TowerPhp\Bootstrap\Seed\ConformanceSeed;
+use MeOwVERsE\TowerPhp\Bootstrap\Seed\FrontSeedPlan;
+use MeOwVERsE\TowerPhp\Bootstrap\Seed\SeedPlan;
+use MeOwVERsE\TowerPhp\Bootstrap\TowerBootstrap;
+use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
+
+$repositoryRoot = dirname(__DIR__);
+$sourceRoot = $repositoryRoot . '/src/TowerPhp';
+
+require_once $sourceRoot . '/Bootstrap/Autoloader.php';
+require_once $sourceRoot . '/Bootstrap/TowerBootstrap.php';
+require_once $sourceRoot . '/Bootstrap/Seed/ConformanceSeed.php';
+require_once $sourceRoot . '/Bootstrap/Seed/SeedPlan.php';
+require_once $sourceRoot . '/Bootstrap/Seed/FrontSeedPlan.php';
+
+(new Autoloader($sourceRoot))->register();
+
+$outDirectory = $repositoryRoot . '/tools/out';
+if (!is_dir($outDirectory) && !mkdir($outDirectory, 0o755, true) && !is_dir($outDirectory)) {
+    fwrite(STDERR, "The directory tools/out could not be created.\n");
+    exit(1);
+}
+
+$databasePath = $outDirectory . '/front-sample.sqlite';
+if (is_file($databasePath)) {
+    unlink($databasePath);
+}
+
+$bootstrap = new TowerBootstrap($sourceRoot);
+$kernel = $bootstrap->kernel($databasePath);
+
+ConformanceSeed::apply($bootstrap, SeedPlan::conformance());
+FrontSeedPlan::apply($bootstrap);
+
+// The setup of the front fixture of the conformance suite: the domain tree, the milestones, the
+// tickets and the visibility rules. It is read out of the fixture, so that the sample shows the
+// same data the conformance suite drives the front with.
+$fixturePath = $repositoryRoot . '/tests/conformance/v1/front.golden.json';
+$fixture = json_decode((string) file_get_contents($fixturePath), true);
+if (!is_array($fixture) || !isset($fixture['setup']['body']['entries'])) {
+    fwrite(STDERR, "The setup of the front fixture could not be read.\n");
+    exit(1);
+}
+
+$repositoryName = (string) $fixture['repository'];
+
+/**
+ * Sends a request to the tower and returns the response.
+ */
+$send = static function (string $method, string $path, array $body = [], array $headers = []) {
+    $encoded = $body === [] ? '' : (string) json_encode($body);
+    if ($encoded !== '') {
+        $headers['Content-Type'] = 'application/json';
+    }
+    return HttpRequestFactory::make($method, $path, $encoded, $headers);
+};
+
+/**
+ * The factory of the requests of the script. It builds the request object of the tower out of the
+ * parts of a request, without the superglobals.
+ */
+final class HttpRequestFactory
+{
+    public static function make(string $method, string $path, string $body, array $headers): HttpRequest
+    {
+        return new HttpRequest($method, $path, [], $headers, $body);
+    }
+}
+
+// The setup of the fixture is pushed as the boss, because only the boss and the top audit may set
+// the visibility (spec 4.2).
+$push = $send(
+    'POST',
+    '/' . $repositoryName . '.mewmew/api/v1/push',
+    $fixture['setup']['body'],
+    ['authorization' => 'Bearer token-boss'],
+);
+$answer = $kernel->answer($push);
+if ($answer->status !== 200) {
+    fwrite(STDERR, 'The setup of the fixture was not accepted: status ' . $answer->status . PHP_EOL);
+    exit(1);
+}
+
+// The repository view of the front, with the credential of the seeded boss: the full view, which
+// shows the whole story of the work.
+$view = $send('GET', '/' . $repositoryName . '.mewmew', [], [
+    'authorization' => 'Bearer ' . FrontSeedPlan::BOSS_SESSION_TOKEN,
+]);
+$answer = $kernel->answer($view);
+if ($answer->status !== 200 || !isset($answer->body['html'])) {
+    fwrite(STDERR, 'The view of the front was not rendered: status ' . $answer->status . PHP_EOL);
+    exit(1);
+}
+if (($answer->headers['X-Tower-Front-View'] ?? '') !== 'full') {
+    fwrite(STDERR, 'The view of the front is not the full view.' . PHP_EOL);
+    exit(1);
+}
+
+$samplePath = $outDirectory . '/front-sample.html';
+file_put_contents($samplePath, (string) $answer->body['html']);
+
+// The page of the sign in, so that the design of the login can be looked at as well.
+$login = $send('GET', '/' . $repositoryName . '.mewmew/login');
+$answer = $kernel->answer($login);
+if ($answer->status !== 200 || !isset($answer->body['html'])) {
+    fwrite(STDERR, 'The page of the sign in was not rendered: status ' . $answer->status . PHP_EOL);
+    exit(1);
+}
+$loginPath = $outDirectory . '/front-login-sample.html';
+file_put_contents($loginPath, (string) $answer->body['html']);
+
+echo 'sample: ' . $samplePath . PHP_EOL;
+echo 'login:  ' . $loginPath . PHP_EOL;
+echo 'bytes:  ' . filesize($samplePath) . PHP_EOL;

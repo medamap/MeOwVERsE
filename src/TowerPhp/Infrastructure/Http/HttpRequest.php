@@ -73,6 +73,66 @@ final class HttpRequest
     }
 
     /**
+     * The value of a cookie of the request, or null when the request carries no such cookie.
+     *
+     * The cookies travel in the header of the request, so the request reads them out of it. The
+     * name of the cookie is matched exactly, apart from the surrounding spaces.
+     *
+     * @param string $name The name of the cookie.
+     */
+    public function cookie(string $name): ?string
+    {
+        $header = $this->headers['cookie'] ?? null;
+        if ($header === null || $header === '') {
+            return null;
+        }
+        foreach (explode(';', $header) as $part) {
+            $part = trim($part);
+            if ($part === '') {
+                continue;
+            }
+            $separator = strpos($part, '=');
+            if ($separator === false) {
+                continue;
+            }
+            if (substr($part, 0, $separator) !== $name) {
+                continue;
+            }
+            $value = trim(substr($part, $separator + 1));
+            return $value === '' ? null : $value;
+        }
+        return null;
+    }
+
+    /**
+     * The decoded form body, or null when the body is empty or is not a form.
+     *
+     * The body of a form is a list of name and value pairs, encoded as a query string. The
+     * password of a user travels in such a body.
+     *
+     * @return array<string, string>|null
+     */
+    public function formBody(): ?array
+    {
+        $contentType = $this->headers['content-type'] ?? '';
+        if (!str_contains(strtolower($contentType), 'application/x-www-form-urlencoded')) {
+            return null;
+        }
+        if (trim($this->body) === '') {
+            return null;
+        }
+        $fields = [];
+        parse_str($this->body, $parsed);
+        if (!is_array($parsed)) {
+            return null;
+        }
+        foreach ($parsed as $name => $value) {
+            $fields[(string) $name] = is_array($value) ? (string) reset($value) : (string) $value;
+        }
+        return $fields;
+    }
+
+    /**
      * The decoded JSON body, or null when the body is empty or is not a JSON object.
      *
      * @return array<string, mixed>|null
