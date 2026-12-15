@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Bootstrap\Seed;
+
+use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccount;
+
+/**
+ * The plan of the front accounts of the tower.
+ *
+ * The plan names the human accounts of the front and the token of the session that the
+ * conformance harness uses. The token of the session is fixed by the plan, so that the harness
+ * can drive the front without a sign in of its own. The tower still keeps only the hash of the
+ * token, exactly as it does for the token of a node.
+ *
+ * The account is the first provider of the front authentication. When a company deploys the
+ * tower, an OIDC, SAML or LDAP provider takes its place, and the plan is not used at all
+ * (spec 5.5).
+ */
+final class FrontSeedPlan
+{
+    /**
+     * The account of the boss. It is the only account that may set the visibility in the plan.
+     */
+    public const BOSS_USER_NAME = 'boss';
+
+    /** The password of the seeded account. The account of the conformance run only. */
+    public const BOSS_PASSWORD = 'tower-boss';
+
+    /**
+     * The token of the session of the seeded boss. The conformance harness uses it as the front
+     * credential of the authenticated cases.
+     */
+    public const BOSS_SESSION_TOKEN = 'front-session-boss';
+
+    /**
+     * The account of a viewer. It may read the front, but it may not set the visibility.
+     */
+    public const VIEWER_USER_NAME = 'viewer';
+
+    /** The password of the seeded viewer. */
+    public const VIEWER_PASSWORD = 'tower-viewer';
+
+    /**
+     * The identity of the boss inside the tower.
+     */
+    public const BOSS_USER_ID = 'user:boss';
+
+    /**
+     * The identity of the viewer inside the tower.
+     */
+    public const VIEWER_USER_ID = 'user:viewer';
+
+    /**
+     * Applies the plan to the tower.
+     *
+     * The seeding is idempotent: it may be run against a database that is already seeded.
+     */
+    public static function apply(\MeOwVERsE\TowerPhp\Bootstrap\TowerBootstrap $bootstrap): void
+    {
+        $store = $bootstrap->accountStore();
+
+        $store->save(new LocalAccount(
+            self::BOSS_USER_ID,
+            self::BOSS_USER_NAME,
+            self::fixedHash(self::BOSS_PASSWORD),
+            'Boss',
+            FrontUser::ROLE_BOSS,
+            [],
+        ));
+        $store->save(new LocalAccount(
+            self::VIEWER_USER_ID,
+            self::VIEWER_USER_NAME,
+            self::fixedHash(self::VIEWER_PASSWORD),
+            'Viewer',
+            FrontUser::ROLE_VIEWER,
+            [],
+        ));
+
+        // The session of the conformance run. The tower keeps only the hash of the token, so the
+        // session is opened with the fixed value and the store keeps its hash.
+        $store->openSessionWithToken(self::BOSS_USER_ID, self::BOSS_SESSION_TOKEN);
+    }
+
+    /**
+     * The hash of a password, in the form the accounts store.
+     *
+     * The salt of the seeded accounts is fixed, so that the seeding of the tower is idempotent:
+     * running it twice does not change the hash of the password and the account keeps working.
+     *
+     * @param string $password The password.
+     */
+    private static function fixedHash(string $password): string
+    {
+        $salt = 'towerseed00000000';
+        return $salt . ':' . hash('sha256', $salt . $password . $salt);
+    }
+}

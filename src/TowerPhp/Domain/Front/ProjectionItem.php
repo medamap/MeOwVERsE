@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Domain\Front;
+
+/**
+ * One item of the projection of a repository (spec 9.1).
+ *
+ * The projection is a read only view. It is cut from the ledger by the visibility rules, and it
+ * holds only what the front needs to show: the identity of the item, its kind, its title, the
+ * domain and the milestone it belongs to, and the moment it was made.
+ *
+ * The projection holds no raw entry. The unauthenticated front must never see the payload of an
+ * entry, because the payload may hold material the visibility rules do not classify. This is the
+ * hard security condition of the ticket: nothing private may appear in the unauthenticated view.
+ */
+final class ProjectionItem
+{
+    /**
+     * @param string $id The identity of the entry the item was cut from.
+     * @param string $kind The kind of the entry.
+     * @param string $title The title of the item. It is empty when the entry has none.
+     * @param string|null $ticketId The ticket the item belongs to.
+     * @param string|null $domainId The domain the item belongs to.
+     * @param string|null $domainPath The slug path of the domain, from the root down.
+     * @param string|null $milestoneSlug The slug of the milestone the item belongs to.
+     * @param string|null $createdAt The moment the entry was made at.
+     * @param int $watermark The watermark of the entry in the ledger.
+     * @param string $state The state of the ticket, when the item knows one.
+     * @param array<int, string> $labels The labels of the item.
+     */
+    public function __construct(
+        public readonly string $id,
+        public readonly string $kind,
+        public readonly string $title,
+        public readonly ?string $ticketId = null,
+        public readonly ?string $domainId = null,
+        public readonly ?string $domainPath = null,
+        public readonly ?string $milestoneSlug = null,
+        public readonly ?string $createdAt = null,
+        public readonly int $watermark = 0,
+        public readonly string $state = '',
+        public readonly array $labels = [],
+    ) {
+    }
+
+    /**
+     * The wire form of the item.
+     *
+     * @return array<string, mixed>
+     */
+    public function toWire(): array
+    {
+        $wire = [
+            'id' => $this->id,
+            'kind' => $this->kind,
+            'title' => $this->title,
+            'watermark' => $this->watermark,
+        ];
+        if ($this->ticketId !== null) {
+            $wire['ticket_id'] = $this->ticketId;
+        }
+        if ($this->domainId !== null) {
+            $wire['domain_id'] = $this->domainId;
+        }
+        if ($this->domainPath !== null) {
+            $wire['domain_path'] = $this->domainPath;
+        }
+        if ($this->milestoneSlug !== null) {
+            $wire['milestone'] = $this->milestoneSlug;
+        }
+        if ($this->createdAt !== null) {
+            $wire['created_at'] = $this->createdAt;
+        }
+        if ($this->state !== '') {
+            $wire['state'] = $this->state;
+        }
+        if ($this->labels !== []) {
+            $wire['labels'] = $this->labels;
+        }
+        return $wire;
+    }
+}

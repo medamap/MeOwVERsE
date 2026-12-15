@@ -109,6 +109,18 @@ public sealed class AssertionEvaluator
             case "array_excludes_entry":
                 return MembershipAssertion(caseId, assertion, body, state, expectPresent: false);
 
+            case "array_contains_ticket":
+                return TicketMembershipAssertion(caseId, assertion, body, state, expectPresent: true);
+
+            case "array_excludes_ticket":
+                return TicketMembershipAssertion(caseId, assertion, body, state, expectPresent: false);
+
+            case "array_contains_slug":
+                return SlugMembershipAssertion(caseId, assertion, body, state, expectPresent: true);
+
+            case "array_excludes_slug":
+                return SlugMembershipAssertion(caseId, assertion, body, state, expectPresent: false);
+
             case "entries_ordered_by_watermark":
                 return OrderedByWatermarkAssertion(caseId, assertion, body, state);
 
@@ -338,6 +350,47 @@ public sealed class AssertionEvaluator
             previous = value;
         }
         return ComparisonResult.Pass(caseId);
+    }
+
+    /// <summary>
+    /// Membership of a ticket in an array of projection items.
+    ///
+    /// The items of the projection carry the identity of the entry they were cut from and the
+    /// ticket the entry belongs to. The projection is what the front shows, so the membership of
+    /// a ticket in it is the question the security condition of the front asks: a private ticket
+    /// must be absent from the unauthenticated view.
+    /// </summary>
+    private ComparisonResult TicketMembershipAssertion(string caseId, FixtureAssertion assertion, JsonElement body, SequenceState state, bool expectPresent)
+    {
+        var observed = Resolve(assertion, body, state);
+        if (observed.ValueKind != JsonValueKind.Array)
+            return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: an array is required.");
+        var wanted = Text(assertion.Value) ?? "";
+        var present = observed.EnumerateArray().Any(entry =>
+            entry.TryGetProperty("ticket_id", out var ticket) &&
+            string.Equals(ticket.GetString(), wanted, StringComparison.Ordinal));
+        return present == expectPresent
+            ? ComparisonResult.Pass(caseId)
+            : ComparisonResult.Fail(caseId, "membership_mismatch",
+                $"{assertion.Path}: the ticket {wanted} is {(present ? "present" : "absent")} but the expectation is the opposite.");
+    }
+
+    /// <summary>
+    /// Membership of a slug in an array of projection nodes or milestones.
+    /// </summary>
+    private ComparisonResult SlugMembershipAssertion(string caseId, FixtureAssertion assertion, JsonElement body, SequenceState state, bool expectPresent)
+    {
+        var observed = Resolve(assertion, body, state);
+        if (observed.ValueKind != JsonValueKind.Array)
+            return ComparisonResult.Fail(caseId, "value_mismatch", $"{assertion.Path}: an array is required.");
+        var wanted = Text(assertion.Value) ?? "";
+        var present = observed.EnumerateArray().Any(entry =>
+            entry.TryGetProperty("slug", out var slug) &&
+            string.Equals(slug.GetString(), wanted, StringComparison.Ordinal));
+        return present == expectPresent
+            ? ComparisonResult.Pass(caseId)
+            : ComparisonResult.Fail(caseId, "membership_mismatch",
+                $"{assertion.Path}: the slug {wanted} is {(present ? "present" : "absent")} but the expectation is the opposite.");
     }
 
     /// <summary>Resolves the value at the assertion path. Undefined means the path is absent.</summary>

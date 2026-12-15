@@ -79,6 +79,25 @@ final class SeedPlan
                 'token' => 'token-frozen',
                 'domains' => ['018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61'],
             ],
+            [
+                // The node of the boss. The boss sets the visibility and administers the tower
+                // (spec 4.2 and 9.3), so the seed has to provide a node that speaks as the boss.
+                'node' => 'node:boss',
+                'actor' => 'actor:boss',
+                'machine' => 'cue-cloud',
+                'scope' => 'boss',
+                'token' => 'token-boss',
+                'domains' => [],
+            ],
+            [
+                // The node of the top audit. The top audit sets the visibility as well.
+                'node' => 'node:auditor',
+                'actor' => 'actor:auditor:top',
+                'machine' => 'cue-cloud',
+                'scope' => 'auditor',
+                'token' => 'token-auditor',
+                'domains' => [],
+            ],
         ]);
     }
 

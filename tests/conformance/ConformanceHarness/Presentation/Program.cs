@@ -38,7 +38,9 @@ public static class Program
                     ["emulator"] = "token-emulator",
                     ["sound"] = "token-sound",
                     ["external"] = "token-external",
-                    ["frozen"] = "token-frozen"
+                    ["frozen"] = "token-frozen",
+                    ["boss"] = "token-boss",
+                    ["auditor"] = "token-auditor"
                 };
                 using var stub = new StubTower(options.StubPort, scopeTokens, options.Defect);
                 stub.Start();
@@ -89,7 +91,7 @@ public static class Program
     /// </summary>
     private static int VerifyHarness(CommandLineOptions options, FixtureSetLoader loader)
     {
-        var defects = new[] { "idempotency", "hash", "scope", "authority", "name", "version", "visibility", "lease", "epoch", "extend", "addressing" };
+        var defects = new[] { "idempotency", "hash", "scope", "authority", "name", "version", "visibility", "lease", "epoch", "extend", "addressing", "front", "routing" };
         var failures = 0;
 
         var clean = RunAgainstStub(options, defect: null, report: false);
@@ -125,7 +127,9 @@ public static class Program
             ["emulator"] = "token-emulator",
             ["sound"] = "token-sound",
             ["external"] = "token-external",
-            ["frozen"] = "token-frozen"
+            ["frozen"] = "token-frozen",
+            ["boss"] = "token-boss",
+            ["auditor"] = "token-auditor"
         };
         var port = NextFreePort();
         using var stub = new StubTower(port, scopeTokens, defect);

@@ -29,6 +29,8 @@ public sealed class FixtureConsistencyChecker(FixtureSetLoader loader)
         "integer_gt", "integer_ge", "integer_lt", "integer_le",
         "timestamp_gt", "timestamp_ge", "timestamp_lt", "timestamp_le",
         "array_length", "array_contains_entry", "array_excludes_entry",
+        "array_contains_ticket", "array_excludes_ticket",
+        "array_contains_slug", "array_excludes_slug",
         "entries_ordered_by_watermark", "watermark_increased", "watermark_unchanged", "watermark_assigned"
     };
 

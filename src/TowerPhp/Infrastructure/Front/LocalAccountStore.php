@@ -1,0 +1,174 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Infrastructure\Front;
+
+use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
+
+/**
+ * The store of the local accounts of the front and of their sessions (spec 5.5).
+ *
+ * The store is the local provider's own persistence. It is not part of the authentication
+ * provider boundary: a provider that talks to an identity provider of the company keeps its
+ * accounts and its sessions there, and the tower holds nothing.
+ *
+ * The store holds the hash of the password and never the password itself. A session holds the
+ * hash of its token and never the token itself, exactly like the actor tokens of the nodes do
+ * (spec 5.2).
+ */
+final class LocalAccountStore
+{
+    public function __construct(private readonly TowerDatabase $database)
+    {
+    }
+
+    /**
+     * The accounts of the tower, keyed by their user name.
+     *
+     * @return array<string, LocalAccount>
+     */
+    public function all(): array
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM front_accounts ORDER BY user_name'
+        );
+        $statement->execute();
+        $accounts = [];
+        foreach ($statement->fetchAll() as $row) {
+            $account = new LocalAccount(
+                (string) $row['user_id'],
+                (string) $row['user_name'],
+                (string) $row['password_hash'],
+                (string) $row['display_name'],
+                (string) $row['role'],
+                self::decodeList((string) $row['domain_ids']),
+            );
+            $accounts[$account->userName] = $account;
+        }
+        return $accounts;
+    }
+
+    /**
+     * The account of a user name, or null when the tower does not hold it.
+     */
+    public function find(string $userName): ?LocalAccount
+    {
+        return $this->all()[$userName] ?? null;
+    }
+
+    /**
+     * Adds an account, or replaces the one that carries the same user name.
+     *
+     * @param LocalAccount $account The account.
+     */
+    public function save(LocalAccount $account): void
+    {
+        $this->database->connection()->prepare(
+            'INSERT INTO front_accounts
+                (user_id, user_name, password_hash, display_name, role, domain_ids)
+             VALUES (:user_id, :user_name, :password_hash, :display_name, :role, :domain_ids)
+             ON CONFLICT (user_name) DO UPDATE SET
+                user_id = excluded.user_id,
+                password_hash = excluded.password_hash,
+                display_name = excluded.display_name,
+                role = excluded.role,
+                domain_ids = excluded.domain_ids'
+        )->execute([
+            ':user_id' => $account->userId,
+            ':user_name' => $account->userName,
+            ':password_hash' => $account->passwordHash,
+            ':display_name' => $account->displayName,
+            ':role' => $account->role,
+            ':domain_ids' => json_encode($account->domainIds),
+        ]);
+    }
+
+    /**
+     * Opens a session for a user and returns the token of the session.
+     *
+     * The token is a random value of 32 bytes. The store keeps only its hash, so that a leak of
+     * the table does not hand the sessions over. The value is returned once, to the caller that
+     * opened the session.
+     *
+     * @param string $userId The identity of the user.
+     *
+     * @return string The token of the session.
+     */
+    public function openSession(string $userId): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $this->database->connection()->prepare(
+            'INSERT INTO front_sessions (token_hash, user_id, expires_at)
+             VALUES (:token_hash, :user_id, :expires_at)'
+        )->execute([
+            ':token_hash' => hash('sha256', $token),
+            ':user_id' => $userId,
+            ':expires_at' => gmdate('Y-m-d\TH:i:s\Z', time() + LocalAccountProvider::SESSION_SECONDS),
+        ]);
+        return $token;
+    }
+
+    /**
+     * Opens a session for a user with a token the caller names.
+     *
+     * The seeding of the tower uses it, so that the conformance harness can drive the front
+     * without a sign in of its own. The tower still keeps only the hash of the token.
+     *
+     * @param string $userId The identity of the user.
+     * @param string $token The token of the session.
+     */
+    public function openSessionWithToken(string $userId, string $token): void
+    {
+        $this->database->connection()->prepare(
+            'INSERT INTO front_sessions (token_hash, user_id, expires_at)
+             VALUES (:token_hash, :user_id, :expires_at)
+             ON CONFLICT (token_hash) DO UPDATE SET
+                user_id = excluded.user_id,
+                expires_at = excluded.expires_at'
+        )->execute([
+            ':token_hash' => hash('sha256', $token),
+            ':user_id' => $userId,
+            ':expires_at' => gmdate('Y-m-d\TH:i:s\Z', time() + LocalAccountProvider::SESSION_SECONDS),
+        ]);
+    }
+
+    /**
+     * The identity of the user a session token belongs to, or null when the token is unknown or
+     * expired.
+     *
+     * @param string $token The token of the session.
+     */
+    public function userOfSession(string $token): ?string
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT user_id FROM front_sessions WHERE token_hash = :hash AND expires_at > :now'
+        );
+        $statement->execute([
+            ':hash' => hash('sha256', $token),
+            ':now' => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+        $value = $statement->fetchColumn();
+        return $value === false ? null : (string) $value;
+    }
+
+    /**
+     * Decodes a list of strings the store keeps as JSON.
+     *
+     * @return array<int, string>
+     */
+    private static function decodeList(string $json): array
+    {
+        $decoded = json_decode($json, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $values = [];
+        foreach ($decoded as $value) {
+            if (is_string($value)) {
+                $values[] = $value;
+            }
+        }
+        return $values;
+    }
+}

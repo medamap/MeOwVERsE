@@ -35,6 +35,8 @@ final class RejectionReason
     public const STALE_CLAIM_EPOCH = 'stale_claim_epoch';
     /** The entry itself is malformed. */
     public const INVALID_ENTRY = 'invalid_entry';
+    /** The actor may not perform the operation the entry asks for. */
+    public const PERMISSION_DENIED = 'permission_denied';
 
     /**
      * The reasons that name the repository that holds the authority.

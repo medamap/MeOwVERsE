@@ -1,0 +1,934 @@
+{
+  "conformance_version": "1.4.0",
+  "fixture_id": "front.golden",
+  "title": "Front routing, projection and authentication goldens",
+  "spec_refs": [
+    "TOWER_spec.md#第9章-91",
+    "TOWER_spec.md#第9章-92",
+    "TOWER_spec.md#第9章-93",
+    "TOWER_spec.md#第5章-55",
+    "TOWER_domain_design.md#第3章-32",
+    "TOWER_domain_design.md#第5章"
+  ],
+  "decided_items": {
+    "note": "The items of section 7 of docs/tower/conformance.md that this fixture carries. They are decided, not provisional.",
+    "items": [
+      {
+        "id": "tower-front-projection-endpoint-v1",
+        "item": "The endpoint of the projection: GET /{repository}.mewmew/{path}. The answer is the JSON document when the query carries format=json, and the HTML document otherwise.",
+        "decided_in": "conformance.md#第7章-74"
+      },
+      {
+        "id": "tower-front-sign-in-endpoint-v1",
+        "item": "The endpoint of the sign in of a human front user: POST {repository}.mewmew/sign-in. The answer carries the token of the session.",
+        "decided_in": "conformance.md#第7章-74"
+      },
+      {
+        "id": "tower-front-credential-v1",
+        "item": "The credential of the front is the token of the session of the authentication provider. It travels in the authorization header, and the front uses the public view when the provider cannot resolve it.",
+        "decided_in": "conformance.md#第7章-74"
+      },
+      {
+        "id": "tower-visibility-permission-v1",
+        "item": "Only the boss and the top audit may set the visibility. A visibility rule entry of another actor is rejected with the reason permission_denied.",
+        "decided_in": "conformance.md#第7章-74"
+      }
+    ]
+  },
+  "purpose": "The routing of the URLs of the front, the public projection and the authenticated full view. The security condition of the front is that nothing private may appear in the unauthenticated view, at any level of the specificity ladder.",
+  "repository": "front",
+  "setup": {
+    "note": "The state the front cases run against. The harness pushes the setup entries before the probes. The entries are the domain tree, the milestones, the tickets and the visibility rules the cases refer to. The setup is pushed by the boss, because only the boss and the top audit may set the visibility (spec 4.2).",
+    "scope": "boss",
+    "method": "POST",
+    "path": "/front.mewmew/api/v1/push",
+    "body": {
+      "entries": [
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3001",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "CSCP",
+            "domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": null,
+            "slug": "",
+            "state": "active"
+          },
+          "sha256": "de8d01d2d8b044abb21512de2e156b92d0ee787938c137d4b10bfa7da72af697"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3002",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "エミュレータ",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "emulator",
+            "state": "active"
+          },
+          "sha256": "8bf2d5058da296a87a8d34188de164657e64bbe58aa5dfd6ac7495d4f0ae2289"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3003",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "サウンド",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "sound",
+            "state": "active"
+          },
+          "sha256": "6283effad537adef6373f718d375f998e74879d46716e4e543a31071d352826d"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3004",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "sound.mewmew",
+            "display_name": "Sound (split repository)",
+            "domain_id": "018f4c2a-3333-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-0000-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "split-sound",
+            "state": "mounted"
+          },
+          "sha256": "94f5e48f52a79752b4c1628d10bb7f4b6af0e9a4350e3aa61fb06a1555b2912b"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3005",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "cscp.mewmew",
+            "display_name": "Frozen domain",
+            "domain_id": "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61",
+            "parent_domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "frozen",
+            "state": "frozen"
+          },
+          "sha256": "e3048c6c14091c3dee490c70a8068cca3af42a6cc82241dd8be1d3370d6fecfb"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3006",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M6",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m6",
+            "title": "M6"
+          },
+          "sha256": "6b32e4960bc538e9d51f9417e4e6f3ba632c35e421845f5327aeb0a46647fd6b"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3007",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M18",
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m18",
+            "title": "M18"
+          },
+          "sha256": "43d77ba5820e9d81d263c87ee4e091e05c610492fd22042eb6af0ed2f291b8fc"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3008",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "display_name": "M19 (no rule)",
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "slug": "m19",
+            "title": "M19 (no rule)"
+          },
+          "sha256": "147a5f898d2550dc24dd3688277896a6624bd1be7f69091319ca449b6bce3086"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3010",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-a"
+            ],
+            "milestone": "m6",
+            "status": "new",
+            "title": "Published by the rule of its own ticket"
+          },
+          "sha256": "96f12731a19fcd35c03ad6be05eef8f0d7e90d1f244e018428eeb8bd14d40868",
+          "ticket_id": "FRONT-0001"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3011",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-b"
+            ],
+            "milestone": "m6",
+            "status": "new",
+            "title": "Published by the rule of its label"
+          },
+          "sha256": "a55a6fa68e217ff68ae6da5f6846ac2a77b4cb848e8e41faa5681dadecec7649",
+          "ticket_id": "FRONT-0002"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3012",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-c"
+            ],
+            "milestone": "m6",
+            "status": "new",
+            "title": "Published by the rule of its milestone"
+          },
+          "sha256": "d6c0273bbd6a2e21500a9c84cb3a896df613f6f1038d73b922f381f63176377e",
+          "ticket_id": "FRONT-0003"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3013",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-d"
+            ],
+            "milestone": "m18",
+            "status": "new",
+            "title": "Published by the rule of its domain"
+          },
+          "sha256": "bc507e11fabfa3b2cb038248487c99ee79f0c6d37f1bb003db883fd26eaa485e",
+          "ticket_id": "FRONT-0004"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3014",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-e"
+            ],
+            "milestone": "m19",
+            "status": "new",
+            "title": "Published by no rule at all, so the default of the repository keeps it private"
+          },
+          "sha256": "2ce7a7b9ec25dbd771fe157609c6554df6cedb213dbc1b465f3f5b4d2e9d7d6d",
+          "ticket_id": "FRONT-0005"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3015",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+            "kind": "implement",
+            "labels": [
+              "feature-f"
+            ],
+            "milestone": "m6",
+            "status": "new",
+            "title": "Two rules of its own ticket contradict each other, so the conflict resolves to private"
+          },
+          "sha256": "1a5dcb657c9ba093cefd6fd35858addea5cc5b71c2ff4abf55fe4277d648e65c",
+          "ticket_id": "FRONT-0006"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3020",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "ticket",
+              "value": "FRONT-0001"
+            },
+            "value": "public"
+          },
+          "sha256": "9d9116cf63814918799d3b56067ce074509d38f555d6a3740402cbfe4f753f5b"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3021",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "label",
+              "value": "feature-b"
+            },
+            "value": "public"
+          },
+          "sha256": "b2e4bbf5581895d1c32971141ded43cc366c1ee6869cc14b0706b0aedb7f47e5"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3022",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "milestone",
+              "value": "m6"
+            },
+            "value": "public"
+          },
+          "sha256": "61899da9890faf795d2e9ee021be67078639fa5315b03df47e6ea97409ac3870"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3023",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+            },
+            "value": "public"
+          },
+          "sha256": "229b5f2c89c527b18a7491787ae796c15ca5e9ae7f2c4ec77d50ac9216e662d1"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3024",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "ticket",
+              "value": "FRONT-0006"
+            },
+            "value": "public"
+          },
+          "sha256": "108607bed48a945407a8a2e65f5b30a214cc6d4ffd5cb52d874fd58673b7d351"
+        },
+        {
+          "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3025",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-14T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "ticket",
+              "value": "FRONT-0006"
+            },
+            "value": "private"
+          },
+          "sha256": "7746155d209c2c5709320d9972e19b315f428ba58f4e7b9e5af71778bf3c88c8"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "case_id": "front.routing.repository_top",
+      "case_type": "routing",
+      "note": "The path of the repository alone is the top of the repository.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "repository"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": ""
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.domain",
+      "case_type": "routing",
+      "note": "One segment below the repository is a domain of the tree.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "domain"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.greedy_domain_resolution",
+      "case_type": "routing",
+      "note": "The tree is walked greedily. The sound domain is a child of the emulator domain, so the path with both segments names the sound domain and not a milestone of the emulator.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/sound?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "domain"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator/sound"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.milestone_is_the_final_segment",
+      "case_type": "routing",
+      "note": "A milestone resolves as the last segment of the path.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "milestone"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator/m6"
+          },
+          {
+            "path": "$.target.milestone",
+            "op": "equals",
+            "value": "m6"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.milestone_of_a_subdomain",
+      "case_type": "routing",
+      "note": "A milestone of a subdomain resolves as the last segment of the path of the subdomain.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/sound/m18?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "milestone"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator/sound/m18"
+          },
+          {
+            "path": "$.target.milestone",
+            "op": "equals",
+            "value": "m18"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.unknown_segment_is_not_found",
+      "case_type": "routing",
+      "note": "A segment that names neither a child domain nor a milestone addresses nothing.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/nosuchthing?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          },
+          {
+            "path": "$.status",
+            "op": "equals",
+            "value": "error"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.milestone_is_not_a_parent",
+      "case_type": "routing",
+      "note": "A milestone is only the last segment. A path that continues below a milestone addresses nothing, because nothing hangs below a milestone.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6/anything?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.api_is_not_a_domain",
+      "case_type": "routing",
+      "note": "The api segment is reserved. It is the API entry and not a domain of the tree, so the front does not answer it. The API answers it, and the API asks for a token.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/api/v1/pull?since=0",
+        "headers": {
+          "authorization": "Bearer invalid-token"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "unauthorized"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.default_is_private",
+      "case_type": "projection",
+      "note": "The default of the repository is private. A ticket no rule names does not appear in the unauthenticated view.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0005"
+          },
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.ticket_level_publishes",
+      "case_type": "projection",
+      "note": "A rule of an individual ticket publishes that ticket in the unauthenticated view.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0001"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.label_level_publishes",
+      "case_type": "projection",
+      "note": "A rule of a label publishes the ticket that carries the label.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0002"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.milestone_level_publishes",
+      "case_type": "projection",
+      "note": "A rule of a milestone publishes the ticket that belongs to the milestone.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0003"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.domain_level_publishes",
+      "case_type": "projection",
+      "note": "A rule of a domain publishes the ticket that belongs to the domain.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0004"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.conflict_resolves_to_private",
+      "case_type": "projection",
+      "note": "When two rules of the same target contradict each other, private wins. FRONT-0006 is published by the rule of its ticket and kept private by the rule of its label, so it does not appear in the unauthenticated view.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0006"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.domain_view_holds_the_tree",
+      "case_type": "projection",
+      "note": "The view of a domain holds the nodes of the tree below it that the rules publish. The sound domain is published by the rule of its domain, and the emulator domain is not published at all, because no rule names it and no rule names its ancestors.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.domains",
+            "op": "array_contains_slug",
+            "value": "sound"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
+            "value": "emulator"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
+            "value": "split-sound"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.repository_view_holds_the_published_tree",
+      "case_type": "projection",
+      "note": "The view of the repository holds the nodes of the tree that the rules publish. Only the sound domain is published, because only it has a rule of its own.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.domains",
+            "op": "array_contains_slug",
+            "value": "sound"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
+            "value": "emulator"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
+            "value": "split-sound"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.milestone_view_holds_the_milestone",
+      "case_type": "projection",
+      "note": "The view of a milestone holds the milestones of the milestone only.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "m6"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_excludes_slug",
+            "value": "m18"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0001"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0004"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.mount.shows_the_reference_only",
+      "case_type": "mount",
+      "note": "A domain that was delegated to another repository keeps a mount reference. The authenticated front shows the reference to the destination of the transfer and does not follow the mount: the destination holds its own content.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.domains",
+            "op": "array_contains_slug",
+            "value": "split-sound"
+          },
+          {
+            "path": "$.domains[3].mount_repository",
+            "op": "equals",
+            "value": "sound.mewmew"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.authentication.full_view",
+      "case_type": "authentication",
+      "note": "The authenticated front shows the full view. The ticket the default keeps private is part of it.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "true"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0005"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0006"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.authentication.full_view_of_a_domain",
+      "case_type": "authentication",
+      "note": "The authenticated front shows the full view of a domain too.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "true"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_contains_slug",
+            "value": "frozen"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.authentication.anonymous_is_the_public_view",
+      "case_type": "authentication",
+      "note": "A request without a credential is the public view, whatever else it carries.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0005"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.authentication.an_unknown_credential_is_the_public_view",
+      "case_type": "authentication",
+      "note": "A credential that the provider does not know is the public view. The front never shows the full view to a credential it could not resolve.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew?format=json",
+        "headers": {
+          "authorization": "Bearer no-such-session"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.complete",
+            "op": "equals",
+            "value": "false"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0005"
+          }
+        ]
+      }
+    }
+  ],
+  "visibility_order": [
+    "ticket",
+    "label",
+    "milestone",
+    "domain",
+    "repository_default"
+  ],
+  "visibility_order_note": "The first matching level wins. When several rules match at the winning level, private wins. The repository default is private."
+}

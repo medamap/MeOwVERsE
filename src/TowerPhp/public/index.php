@@ -18,6 +18,7 @@ declare(strict_types=1);
 
 use MeOwVERsE\TowerPhp\Bootstrap\Autoloader;
 use MeOwVERsE\TowerPhp\Bootstrap\Seed\ConformanceSeed;
+use MeOwVERsE\TowerPhp\Bootstrap\Seed\FrontSeedPlan;
 use MeOwVERsE\TowerPhp\Bootstrap\Seed\SeedPlan;
 use MeOwVERsE\TowerPhp\Bootstrap\TowerBootstrap;
 
@@ -28,6 +29,7 @@ require_once $sourceRoot . '/Bootstrap/Autoloader.php';
 require_once $sourceRoot . '/Bootstrap/TowerBootstrap.php';
 require_once $sourceRoot . '/Bootstrap/Seed/ConformanceSeed.php';
 require_once $sourceRoot . '/Bootstrap/Seed/SeedPlan.php';
+require_once $sourceRoot . '/Bootstrap/Seed/FrontSeedPlan.php';
 
 (new Autoloader($sourceRoot))->register();
 
@@ -35,10 +37,11 @@ $bootstrap = new TowerBootstrap($sourceRoot);
 $kernel = $bootstrap->kernel();
 
 // The seeding of the tower happens once, before the first request is served. It provisions the
-// nodes and the actor tokens the conformance harness uses. It is off unless it is asked for, so
-// that a production host never seeds itself.
+// nodes and the actor tokens the conformance harness uses, and the local accounts of the front.
+// It is off unless it is asked for, so that a production host never seeds itself.
 if (TowerBootstrap::seedingAsked()) {
     ConformanceSeed::apply($bootstrap, SeedPlan::fromEnvironment());
+    FrontSeedPlan::apply($bootstrap);
 }
 
 exit($kernel->run());

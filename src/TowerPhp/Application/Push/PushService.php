@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Application\Push;
 
+use MeOwVERsE\TowerPhp\Domain\Auth\ActorRole;
 use MeOwVERsE\TowerPhp\Domain\Auth\AuthenticatedCaller;
 use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
@@ -50,7 +51,7 @@ final class PushService
         $results = [];
 
         foreach ($entries as $entry) {
-            $results[] = $this->inspect($repository, $tree, $scope, $entry);
+            $results[] = $this->inspect($repository, $tree, $scope, $caller, $entry);
         }
 
         return $results;
@@ -81,6 +82,7 @@ final class PushService
         ILedgerRepository $repository,
         DomainTree $tree,
         Scope $scope,
+        AuthenticatedCaller $caller,
         Entry $entry,
     ): PushResult {
         // The shape of the entry itself. An entry that carries no id, no kind, an unknown kind or
@@ -88,6 +90,17 @@ final class PushService
         $malformation = $entry->malformation();
         if ($malformation !== null) {
             return PushResult::rejected($entry, RejectionReason::INVALID_ENTRY, $malformation);
+        }
+
+        // The permission of the actor. The visibility rules and the publication flag may be set
+        // by the boss and by the top audit only (spec 4.2 and 9.3). The check is on the kind of
+        // the entry, so that the rest of the ledger stays open to the actors that may work on it.
+        if ($entry->kind === EntryKind::VISIBILITY_RULE && !ActorRole::maySetVisibility($caller->actorId)) {
+            return PushResult::rejected(
+                $entry,
+                RejectionReason::PERMISSION_DENIED,
+                'Only the boss and the top audit may set the visibility.',
+            );
         }
 
         // 2. The duplicate of the id. The identity of an entry is the pair of its id and its

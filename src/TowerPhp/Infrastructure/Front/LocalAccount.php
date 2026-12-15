@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeOwVERsE\TowerPhp\Infrastructure\Front;
+
+/**
+ * A local account of the front (spec 5.5).
+ *
+ * The account is the first provider of the front authentication: a user name, the hash of the
+ * password, the role and the domains the user is responsible for.
+ *
+ * The account holds no plain password. It holds the hash of the password, and the comparison is
+ * made in constant time so that a probe cannot learn the hash by its timing.
+ */
+final class LocalAccount
+{
+    /**
+     * @param string $userId The identity of the user inside the tower.
+     * @param string $userName The name the user logs in with.
+     * @param string $passwordHash The hash of the password.
+     * @param string $displayName The name the front shows for the user.
+     * @param string $role The role of the user.
+     * @param array<int, string> $domainIds The domains the user is responsible for.
+     */
+    public function __construct(
+        public readonly string $userId,
+        public readonly string $userName,
+        public readonly string $passwordHash,
+        public readonly string $displayName,
+        public readonly string $role,
+        public readonly array $domainIds = [],
+    ) {
+    }
+
+    /**
+     * The hash of a password, in the form the accounts store.
+     *
+     * The form is a salted digest: the salt is a random value of 16 bytes, and the digest is the
+     * SHA-256 of the salt, the password and the salt again. The salt is stored with the digest,
+     * so that two accounts with the same password do not share a digest.
+     *
+     * @param string $password The password.
+     */
+    public static function hashPassword(string $password): string
+    {
+        $salt = bin2hex(random_bytes(16));
+        return $salt . ':' . hash('sha256', $salt . $password . $salt);
+    }
+
+    /**
+     * Whether the password is the one of the account.
+     *
+     * The comparison is in constant time, so that the answer does not depend on how many
+     * characters of the digest matched.
+     *
+     * @param string $password The password to check.
+     */
+    public function matches(string $password): bool
+    {
+        $parts = explode(':', $this->passwordHash, 2);
+        if (count($parts) !== 2) {
+            return false;
+        }
+        $expected = hash('sha256', $parts[0] . $password . $parts[0]);
+        return hash_equals($expected, $parts[1]);
+    }
+}
