@@ -59,6 +59,7 @@ final class FrontController
         private readonly FrontAuthenticationService $authentication,
         private readonly FrontRenderer $renderer,
         private readonly LoginPageRenderer $loginPage = new LoginPageRenderer(),
+        private readonly ?FrontOptionsResolver $options = null,
     ) {
     }
 
@@ -74,6 +75,12 @@ final class FrontController
         // user, and it is the only place the password of a user is handled.
         if ($route->segments === [self::SIGN_IN_SEGMENT]) {
             return $this->handleSignIn($request);
+        }
+
+        // The logo of the tower is a static asset of the front. It is answered before the path is
+        // resolved into a target of the tree, because it addresses no node of the tree.
+        if (FrontLogo::addresses($route->segments)) {
+            return $this->handleLogo($route->repository, $request);
         }
 
         // The page of the sign in and the closing of a session are the browser way of the same
@@ -107,8 +114,13 @@ final class FrontController
         // The credential of the request decides whether the answer is the public projection or
         // the full view. An absent credential is the public projection, and the public projection
         // is the safe side: the default is private (spec 9.3).
+        //
+        // A fully published repository shows the same thing to an anonymous visitor and to a
+        // signed in one: the rules cut nothing out of it, so the public view is the complete view.
+        // The completeness of a projection is therefore a property of the rules and not of the
+        // credential. The authenticated projection is always complete.
         $user = $this->authentication->authenticate($this->credentialOf($request));
-        $complete = $user !== null;
+        $complete = $user !== null || $this->projection->cutsNothing($repository, $target);
 
         $projection = $this->projection->project($repository, $target, $complete);
         if ($projection === null) {
@@ -119,6 +131,8 @@ final class FrontController
         }
 
         if ($this->wantsJson($request)) {
+            // The JSON answer is the answer of the protocol: the display options touch the HTML
+            // document only, and they are ignored here.
             return new HttpResponse(
                 200,
                 $projection->toWire(),
@@ -131,16 +145,89 @@ final class FrontController
             );
         }
 
+        $resolution = $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request->path,
+            true,
+        );
+
         return new HttpResponse(
             200,
-            ['html' => $this->renderer->render($projection->toWire(), $this->titleOf($projection->toWire()))],
+            ['html' => $this->renderer->render($projection->toWire(), $this->titleOf($projection->toWire()), $context)],
             [
                 'Content-Type' => self::HTML_CONTENT_TYPE,
                 'X-Tower-Front-View' => $complete ? 'full' : 'public',
                 'X-Tower-Front-Provider' => $this->authentication->providerName(),
                 'X-Tower-Front-Renderer' => $this->renderer->name(),
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
             ],
+            $resolution->cookies,
         );
+    }
+
+    /**
+     * Answers the request of the logo of the tower.
+     *
+     * The logo is a static asset of the tower. It is answered with its own media type and with a
+     * long cache lifetime, because the artwork hardly ever changes.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param HttpRequest $request The request.
+     */
+    private function handleLogo(string $repository, HttpRequest $request): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The logo is a GET request.');
+        }
+
+        $bytes = self::logoBytes();
+        if ($bytes === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no logo.');
+        }
+
+        return HttpResponse::binary(200, $bytes, [
+            'Content-Type' => FrontLogo::CONTENT_TYPE,
+            'Content-Length' => (string) strlen($bytes),
+            'Cache-Control' => 'public, max-age=' . FrontLogo::MAX_AGE . ', immutable',
+        ]);
+    }
+
+    /**
+     * The bytes of the logo of the tower.
+     *
+     * The artwork is an asset of the tower, and it is read out of the assets directory next to
+     * the source of the tower.
+     */
+    private static function logoBytes(): ?string
+    {
+        $path = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'assets'
+            . DIRECTORY_SEPARATOR . 'meowverse-logo.png';
+        if (!is_file($path)) {
+            return null;
+        }
+        $bytes = @file_get_contents($path);
+        return $bytes === false ? null : $bytes;
+    }
+
+    /**
+     * Resolves the display options of a request.
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function resolveOptions(HttpRequest $request): FrontResolution
+    {
+        if ($this->options === null) {
+            return new FrontResolution(
+                FrontOptions::defaults(),
+                FrontOptionsCookie::CONSENT_UNKNOWN,
+                [],
+            );
+        }
+        return $this->options->resolve($request);
     }
 
     /**
@@ -174,13 +261,25 @@ final class FrontController
             return HttpResponse::error(404, 'not_found', 'The tower holds no repository yet.');
         }
 
+        $resolution = $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request->path,
+            false,
+        );
+
         return new HttpResponse(
             200,
-            ['html' => $this->loginPage->renderPicker($names)],
+            ['html' => $this->loginPage->renderPicker($names, $context)],
             [
                 'Content-Type' => self::HTML_CONTENT_TYPE,
                 'X-Tower-Front-Renderer' => LoginPageRenderer::NAME,
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
             ],
+            $resolution->cookies,
         );
     }
 
@@ -242,7 +341,7 @@ final class FrontController
     private function handleLogin(FrontRoute $route, HttpRequest $request): HttpResponse
     {
         if ($request->method === 'GET') {
-            return $this->loginPageResponse($route->repository, 200, false);
+            return $this->loginPageResponse($route->repository, 200, false, $request);
         }
         if ($request->method !== 'POST') {
             return HttpResponse::error(405, 'method_not_allowed', 'The sign in is a POST request.');
@@ -256,7 +355,7 @@ final class FrontController
         if ($outcome === null || !$outcome->hasSession() || $outcome->token === null) {
             // The message is the same for a missing user name and for a wrong password, so that
             // the page does not tell which of the two was wrong.
-            return $this->loginPageResponse($route->repository, 401, true);
+            return $this->loginPageResponse($route->repository, 401, true, $request);
         }
         if ($outcome->hasRedirect()) {
             // A provider that delegates to an identity provider of a company sends the browser
@@ -300,16 +399,31 @@ final class FrontController
      * @param string $repository The name of the repository, without the .mewmew suffix.
      * @param int $status The status of the answer.
      * @param bool $failed Whether the last attempt failed.
+     * @param HttpRequest|null $request The request, when the answer carries the options.
      */
-    private function loginPageResponse(string $repository, int $status, bool $failed): HttpResponse
+    private function loginPageResponse(string $repository, int $status, bool $failed, ?HttpRequest $request = null): HttpResponse
     {
+        $resolution = $request === null
+            ? new FrontResolution(FrontOptions::defaults(), FrontOptionsCookie::CONSENT_UNKNOWN, [])
+            : $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request === null ? '/' . $repository . '.mewmew/login' : $request->path,
+            false,
+        );
+
         return new HttpResponse(
             $status,
-            ['html' => $this->loginPage->render($repository, $failed)],
+            ['html' => $this->loginPage->render($repository, $failed, $context)],
             [
                 'Content-Type' => self::HTML_CONTENT_TYPE,
                 'X-Tower-Front-Renderer' => LoginPageRenderer::NAME,
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
             ],
+            $resolution->cookies,
         );
     }
 

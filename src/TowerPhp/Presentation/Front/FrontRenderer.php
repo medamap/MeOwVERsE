@@ -22,10 +22,14 @@ interface FrontRenderer
      *
      * @param array<string, mixed> $projection The wire form of the projection.
      * @param string $title The title of the document.
+     * @param FrontRenderContext|null $context The context of the rendering: the options in charge,
+     *                                          the state of the consent and the address of the
+     *                                          panel of the options. When it is null the default
+     *                                          context is used.
      *
      * @return string The document.
      */
-    public function render(array $projection, string $title): string;
+    public function render(array $projection, string $title, ?FrontRenderContext $context = null): string;
 
     /**
      * The name of the renderer.

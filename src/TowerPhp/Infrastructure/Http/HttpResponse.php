@@ -16,12 +16,31 @@ final class HttpResponse
      * @param int $status The HTTP status code.
      * @param array<string, mixed> $body The body of the response.
      * @param array<string, string> $headers The headers of the response.
+     * @param array<int, string> $cookies The values of the Set-Cookie headers of the response.
+     *                                          A response may set more than one cookie, and the
+     *                                          header is written once per value.
      */
     public function __construct(
         public readonly int $status,
         public readonly array $body = [],
         public readonly array $headers = [],
+        public readonly array $cookies = [],
     ) {
+    }
+
+    /**
+     * The response of a request that answered with bytes of its own.
+     *
+     * The body of the answer is not a document and not a JSON object, but the bytes of a static
+     * asset. The bytes travel under the member `binary`, and the kernel writes them as they are.
+     *
+     * @param int $status The HTTP status code.
+     * @param string $content The bytes of the answer.
+     * @param array<string, string> $headers The headers of the response.
+     */
+    public static function binary(int $status, string $content, array $headers = []): self
+    {
+        return new self($status, ['binary' => $content], $headers);
     }
 
     /**

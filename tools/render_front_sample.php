@@ -13,7 +13,9 @@ declare(strict_types=1);
  * - front-sample.html          the top of the repository,
  * - front-login-sample.html    the page of the sign in,
  * - front-milestone-sample.html the page of a milestone,
- * - front-ticket-sample.html   the page of a ticket.
+ * - front-ticket-sample.html   the page of a ticket,
+ * - front-sample-happy.html    the top of the repository in the happy theme,
+ * - front-sample-tricolor.html the top of the repository in the tricolor theme.
  *
  *     php tools/render_front_sample.php
  *
@@ -90,7 +92,27 @@ final class HttpRequestFactory
 {
     public static function make(string $method, string $path, string $body, array $headers): HttpRequest
     {
-        return new HttpRequest($method, $path, [], $headers, $body);
+        // The path of a request may carry a query: the query is read out of it, and the path that
+        // is routed is the path alone.
+        $query = [];
+        $separator = strpos($path, '?');
+        if ($separator !== false) {
+            $rawQuery = substr($path, $separator + 1);
+            $path = substr($path, 0, $separator);
+            foreach (explode('&', $rawQuery) as $pair) {
+                if ($pair === '') {
+                    continue;
+                }
+                $equals = strpos($pair, '=');
+                if ($equals === false) {
+                    $query[rawurldecode($pair)] = '';
+                    continue;
+                }
+                $query[rawurldecode(substr($pair, 0, $equals))] = rawurldecode(substr($pair, $equals + 1));
+            }
+        }
+
+        return new HttpRequest($method, $path, $query, $headers, $body);
     }
 }
 
@@ -162,8 +184,46 @@ if ($answer->status !== 200 || !isset($answer->body['html'])) {
 $ticketPath = $outDirectory . '/front-ticket-sample.html';
 file_put_contents($ticketPath, (string) $answer->body['html']);
 
+// The samples of the themes (MCT-0029, TOWER-6-THEME): the top of the repository drawn in the
+// happy theme and in the tricolor theme, so that every look of the front can be looked at
+// without a server.
+//
+// The options of the display are asked for in the query of the request, and the request carries
+// the consent of the visitor, so that the samples are the documents a browser would get.
+$CONSENT_ACCEPTED = 'mewmew_cookie_consent=accepted';
+
+$themeSamples = [
+    'happy' => 'front-sample-happy.html',
+    'tricolor' => 'front-sample-tricolor.html',
+];
+
+$themePaths = [];
+foreach ($themeSamples as $theme => $fileName) {
+    $request = $send('GET', '/' . $repositoryName . '.mewmew?theme=' . $theme, [], [
+        'authorization' => 'Bearer ' . FrontSeedPlan::BOSS_SESSION_TOKEN,
+        'cookie' => $CONSENT_ACCEPTED,
+    ]);
+    $answer = $kernel->answer($request);
+    if ($answer->status !== 200 || !isset($answer->body['html'])) {
+        fwrite(STDERR, 'The sample of the theme ' . $theme . ' was not rendered: status '
+            . $answer->status . PHP_EOL);
+        exit(1);
+    }
+    if (($answer->headers['X-Tower-Front-Theme'] ?? '') !== $theme) {
+        fwrite(STDERR, 'The sample of the theme ' . $theme . ' does not carry the theme.'
+            . PHP_EOL);
+        exit(1);
+    }
+    $path = $outDirectory . '/' . $fileName;
+    file_put_contents($path, (string) $answer->body['html']);
+    $themePaths[$theme] = $path;
+}
+
 echo 'sample:     ' . $samplePath . PHP_EOL;
 echo 'login:      ' . $loginPath . PHP_EOL;
 echo 'milestone:  ' . $milestonePath . PHP_EOL;
 echo 'ticket:     ' . $ticketPath . PHP_EOL;
+foreach ($themePaths as $theme => $path) {
+    echo 'theme    ' . str_pad($theme, 9) . $path . PHP_EOL;
+}
 echo 'bytes:      ' . filesize($samplePath) . PHP_EOL;

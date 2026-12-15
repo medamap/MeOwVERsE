@@ -41,6 +41,23 @@ final class PlainHtmlRenderer implements FrontRenderer
     /** The name the renderer is recorded under in the answers of the front. */
     public const NAME = 'story-html';
 
+    /** @var FrontThemes The registry of the themes of the front. */
+    private readonly FrontThemes $themes;
+
+    /** @var FrontOptionsPanel The panel of the display options. */
+    private readonly FrontOptionsPanel $panel;
+
+    /**
+     * @param FrontThemes|null $themes The registry of the themes. When it is null the registry
+     *                                 next to the class is used.
+     * @param FrontOptionsPanel|null $panel The panel of the display options.
+     */
+    public function __construct(?FrontThemes $themes = null, ?FrontOptionsPanel $panel = null)
+    {
+        $this->themes = $themes ?? new FrontThemes();
+        $this->panel = $panel ?? new FrontOptionsPanel();
+    }
+
     /** The Japanese label of every status the projection may carry. */
     private const STATUS_LABELS = [
         'new' => '未着手',
@@ -75,7 +92,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         return self::NAME;
     }
 
-    public function render(array $projection, string $title): string
+    public function render(array $projection, string $title, ?FrontRenderContext $context = null): string
     {
         $repository = (string) ($projection['repository'] ?? '');
         $complete = (bool) ($projection['complete'] ?? false);
@@ -86,19 +103,22 @@ final class PlainHtmlRenderer implements FrontRenderer
         $history = self::listOf($projection['history'] ?? null);
         $kind = (string) ($target['kind'] ?? '');
 
+        $context = $context ?? FrontRenderContext::defaults('/' . $repository . '.mewmew');
+        $theme = $this->themes->find($context->options->theme);
+
         $lines = [];
         $lines[] = '<!DOCTYPE html>';
-        $lines[] = '<html lang="ja">';
+        $lines[] = '<html lang="ja" data-theme="' . self::escape($theme->slug) . '">';
         $lines[] = '<head>';
         $lines[] = '<meta charset="utf-8">';
         $lines[] = '<meta name="viewport" content="width=device-width, initial-scale=1">';
         $lines[] = '<title>' . self::escape($title) . '</title>';
-        $lines[] = '<style>' . FrontStyles::sheet() . '</style>';
+        $lines[] = '<style>' . FrontStyles::sheetWithOptions($theme, $context->options) . '</style>';
         $lines[] = '</head>';
         $lines[] = '<body>';
         $lines[] = '<div class="page">';
 
-        $lines = array_merge($lines, self::header($repository, $complete, $domains, $milestones));
+        $lines = array_merge($lines, $this->headerBand($repository, $complete, $domains, $milestones));
 
         if ($kind === 'ticket') {
             $lines = array_merge($lines, self::ticketPage($repository, $target, $milestones, $domains, $items, $history));
@@ -110,16 +130,56 @@ final class PlainHtmlRenderer implements FrontRenderer
             $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items));
         }
 
-        $lines[] = '<footer class="footer">';
-        $lines[] = '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span>'
-            . '<span class="footer-repository">' . self::escape($repository . '.mewmew') . '</span></p>';
-        $lines[] = '</footer>';
+        $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
+
+        if ($context->showsBanner()) {
+            $lines = array_merge($lines, $this->panel->consentBanner($context->action));
+        }
+
+        $lines = array_merge($lines, $this->footerBand($repository));
 
         $lines[] = '</div>';
+        $lines = array_merge($lines, $this->panel->refreshScript($context->options));
         $lines[] = '</body>';
         $lines[] = '</html>';
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * The header band of the page.
+     *
+     * @param string $repository The name of the repository.
+     * @param bool $complete Whether the view is the complete one.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     *
+     * @return array<int, string>
+     */
+    private function headerBand(
+        string $repository,
+        bool $complete,
+        array $domains,
+        array $milestones,
+    ): array {
+        return self::header($repository, $complete, $domains, $milestones);
+    }
+
+    /**
+     * The footer band of the page.
+     *
+     * @param string $repository The name of the repository.
+     *
+     * @return array<int, string>
+     */
+    private function footerBand(string $repository): array
+    {
+        return [
+            '<footer class="footer">',
+            '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span>'
+                . '<span class="footer-repository">' . self::escape($repository . '.mewmew') . '</span></p>',
+            '</footer>',
+        ];
     }
 
     /**
@@ -142,9 +202,12 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines = [];
         $lines[] = '<header class="header">';
         $lines[] = '<div class="header-main">';
+        $lines[] = '<div class="header-logo">' . FrontLogo::markup($repository) . '</div>';
+        $lines[] = '<div class="header-text">';
         $lines[] = '<h1 class="header-title">' . self::escape($repository . '.mewmew') . '</h1>';
         $lines[] = '<span class="badge badge-' . ($complete ? 'full' : 'public') . '">'
             . ($complete ? '認証ビュー' : '公開ビュー') . '</span>';
+        $lines[] = '</div>';
         $lines[] = '</div>';
         $lines[] = '<p class="header-subtitle">'
             . 'ドメイン ' . count($domains) . ' 件 · マイルストーン ' . count($milestones) . ' 件'
