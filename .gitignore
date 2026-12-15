@@ -435,3 +435,7 @@ FodyWeavers.xsd
 
 # the SQLite database of the PHP tower (the path is configurable, the default is data/tower.sqlite)
 data/
+
+# the local test artifacts of the deployment tooling (TOWER-5): throwaway databases, backups,
+# diffs, the layout simulation and the secrets of the local provisioning runs
+tools/out/
