@@ -42,6 +42,13 @@ public static class RejectionReason
     public const string InvalidEntry = "invalid_entry";
 
     /// <summary>
+    /// The actor may not do what the entry asks for.
+    /// Only the boss and the top audit may set the visibility rules and the publication flag
+    /// (spec 4.2 and 9.3). The rejection is per entry, like every other rejection of a push.
+    /// </summary>
+    public const string PermissionDenied = "permission_denied";
+
+    /// <summary>
     /// The reasons that name the repository that holds the authority.
     /// </summary>
     public static IReadOnlySet<string> NamingAuthority { get; } = new HashSet<string>(StringComparer.Ordinal)

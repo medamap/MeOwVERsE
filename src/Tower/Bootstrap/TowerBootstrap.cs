@@ -1,16 +1,20 @@
 using MeOwVERsE.Tower.Application.Auth;
 using MeOwVERsE.Tower.Application.Dequeue;
+using MeOwVERsE.Tower.Application.Front;
 using MeOwVERsE.Tower.Application.Leases;
 using MeOwVERsE.Tower.Application.Pull;
 using MeOwVERsE.Tower.Application.Push;
 using MeOwVERsE.Tower.Application.Queue;
 using MeOwVERsE.Tower.Application.Registry;
 using MeOwVERsE.Tower.Bootstrap.Seed;
+using MeOwVERsE.Tower.Domain.Front;
 using MeOwVERsE.Tower.Domain.Repositories;
 using MeOwVERsE.Tower.Domain.Time;
+using MeOwVERsE.Tower.Infrastructure.Front;
 using MeOwVERsE.Tower.Infrastructure.Persistence;
 using MeOwVERsE.Tower.Infrastructure.Time;
 using MeOwVERsE.Tower.Presentation;
+using MeOwVERsE.Tower.Presentation.Front;
 
 namespace MeOwVERsE.Tower.Bootstrap;
 
@@ -34,6 +38,7 @@ public sealed class TowerBootstrap : IDisposable
     private SqliteTokenRegistry? _tokens;
     private SqliteNodeRegistry? _nodes;
     private IClock? _clock;
+    private LocalAccountStore? _accounts;
 
     /// <summary>
     /// Builds the object graph of the tower and returns the controller that serves it.
@@ -43,11 +48,27 @@ public sealed class TowerBootstrap : IDisposable
     /// repository.</param>
     public TowerController Kernel(string? databasePath = null)
     {
+        var controller = Build(databasePath);
+        return controller.Api;
+    }
+
+    /// <summary>
+    /// Builds the object graph of the tower and returns the kernel that serves it.
+    /// The kernel answers the two kinds of paths the tower has: the paths under
+    /// /{name}.mewmew/api belong to the protocol, and every other path under /{name}.mewmew
+    /// belongs to the front (spec 9.2).
+    /// </summary>
+    /// <param name="databasePath">The path of the SQLite database file. When it is null the path
+    /// is read from the environment and falls back to the default under the data directory of the
+    /// repository.</param>
+    public TowerKernel Build(string? databasePath = null)
+    {
         _database = new TowerDatabase(databasePath ?? DatabasePath());
         _clock = new SystemClock();
         _repositories = new SqliteRepositoryRegistry(_database, _clock);
         _tokens = new SqliteTokenRegistry(_database);
         _nodes = new SqliteNodeRegistry(_database);
+        _accounts = new LocalAccountStore(_database);
 
         var authentication = new AuthenticationService(_tokens, _nodes, _clock);
         var pull = new PullService();
@@ -56,9 +77,36 @@ public sealed class TowerBootstrap : IDisposable
         var dequeue = new DequeueService(_clock);
         var leaseExtend = new LeaseExtendService(_clock);
 
-        return new TowerController(_repositories, authentication, pull, push, queue, dequeue,
+        var api = new TowerController(_repositories, authentication, pull, push, queue, dequeue,
             leaseExtend, _clock);
+
+        // The front of the tower (spec 9). The authentication provider of the human users is
+        // replaceable: the local accounts are the first implementation of the boundary, and an
+        // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
+        var frontAuthentication = new FrontAuthenticationService(FrontAuthProvider());
+        var front = new FrontController(_repositories, new ProjectionService(), frontAuthentication,
+            FrontRenderer());
+
+        return new TowerKernel(api, front);
     }
+
+    /// <summary>
+    /// The authentication provider of the human front users (spec 5.5).
+    /// The provider is the boundary that lets an identity provider of a company take the place
+    /// of the local accounts. The tower holds no password either way.
+    /// </summary>
+    public IFrontAuthProvider FrontAuthProvider()
+    {
+        RequireBuilt();
+        return new LocalAccountProvider(_accounts!, _clock!);
+    }
+
+    /// <summary>
+    /// The renderer of the front (the scope item 5 of the instruction).
+    /// The design of the front is not decided yet, so the renderer is plain HTML and it is
+    /// replaceable: another implementation of IFrontRenderer takes its place here.
+    /// </summary>
+    public IFrontRenderer FrontRenderer() => new PlainHtmlRenderer();
 
     /// <summary>
     /// The registration of the nodes, for the operations the tower performs on itself.
@@ -88,6 +136,15 @@ public sealed class TowerBootstrap : IDisposable
     }
 
     /// <summary>
+    /// The store of the local accounts of the front, for the seeding of the tower.
+    /// </summary>
+    public LocalAccountStore AccountStore()
+    {
+        RequireBuilt();
+        return _accounts!;
+    }
+
+    /// <summary>
     /// The clock of the tower, for the seeding of the tower.
     /// </summary>
     public IClock TowerClock()
@@ -104,6 +161,7 @@ public sealed class TowerBootstrap : IDisposable
         if (!SeedingAsked()) return;
         RequireBuilt();
         ConformanceSeed.Apply(_nodes!, _tokens!, _clock!, SeedPlan.FromEnvironment());
+        FrontSeedPlan.Apply(_accounts!, _clock!);
     }
 
     /// <summary>Closes the database of the tower.</summary>
@@ -112,7 +170,8 @@ public sealed class TowerBootstrap : IDisposable
     /// <summary>Fails when the tower has not been built yet.</summary>
     private void RequireBuilt()
     {
-        if (_database is null || _repositories is null || _tokens is null || _nodes is null || _clock is null)
+        if (_database is null || _repositories is null || _tokens is null || _nodes is null
+            || _accounts is null || _clock is null)
             throw new InvalidOperationException("The bootstrap must build the tower before it is used.");
     }
 

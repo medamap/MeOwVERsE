@@ -76,6 +76,42 @@ public interface ILedgerRepository
     /// <summary>The visibility rules the ledger holds.</summary>
     IReadOnlyList<VisibilityRule> VisibilityRules();
 
+    /// <summary>
+    /// The milestone entries of the ledger, ordered by watermark.
+    /// The projection of the front needs the milestones of a domain, their display names and the
+    /// domain they belong to. The reading operation is a reading one only: the front never writes
+    /// into the ledger.
+    /// </summary>
+    IReadOnlyList<Entry> Milestones();
+
+    /// <summary>
+    /// The ticket entries of the ledger, ordered by watermark.
+    /// The projection of the front needs the tickets, their display names and the domain they
+    /// declare.
+    /// </summary>
+    IReadOnlyList<Entry> Tickets();
+
+    /// <summary>
+    /// The state of a ticket, or an empty string when the ledger holds none.
+    /// The latest transition wins, because the front shows the state the work is in now.
+    /// </summary>
+    /// <param name="ticketId">The ticket.</param>
+    string StateOfTicket(string ticketId);
+
+    /// <summary>
+    /// The milestone of a ticket, or null when the ticket names none.
+    /// The latest entry that names one wins.
+    /// </summary>
+    /// <param name="ticketId">The ticket.</param>
+    string? MilestoneOfTicket(string ticketId);
+
+    /// <summary>
+    /// The labels of a ticket.
+    /// The labels are collected from every entry of the ticket, in the order they appear.
+    /// </summary>
+    /// <param name="ticketId">The ticket.</param>
+    IReadOnlyList<string> LabelsOfTicket(string ticketId);
+
     /// <summary>The queue items of the ledger, ordered by watermark.</summary>
     IReadOnlyList<Entry> QueueItems();
 

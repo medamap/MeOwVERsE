@@ -59,7 +59,14 @@ public sealed class SeedPlan
         new SeedNode("node:external", "actor:worker:tetra", "cue-cloud", "external", "token-external",
             new[] { "018f4c2a-9999-7a3e-9c55-2b8e1f0d3a61" }),
         new SeedNode("node:frozen", "actor:worker:tetra", "cue-cloud", "frozen", "token-frozen",
-            new[] { "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61" })
+            new[] { "018f4c2a-4444-7a3e-9c55-2b8e1f0d3a61" }),
+        // The node of the boss. The boss sets the visibility and administers the tower
+        // (spec 4.2 and 9.3), so the seed has to provide a node that speaks as the boss.
+        new SeedNode("node:boss", "actor:boss", "cue-cloud", "boss", "token-boss",
+            Array.Empty<string>()),
+        // The node of the top audit. The top audit sets the visibility as well.
+        new SeedNode("node:auditor", "actor:auditor:top", "cue-cloud", "auditor", "token-auditor",
+            Array.Empty<string>())
     });
 
     /// <summary>

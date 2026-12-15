@@ -207,6 +207,21 @@ public sealed class TowerDatabase : IDisposable
                 value      TEXT NOT NULL,
                 PRIMARY KEY (repository, ordinal)
             );
+
+            CREATE TABLE IF NOT EXISTS front_accounts (
+                user_id       TEXT PRIMARY KEY,
+                user_name     TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name  TEXT NOT NULL,
+                role          TEXT NOT NULL,
+                domain_ids    TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS front_sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id    TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
             """);
     }
 }

@@ -30,17 +30,18 @@ internal static class Program
         builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
 
         var bootstrap = new TowerBootstrap();
-        var controller = bootstrap.Kernel();
+        var kernel = bootstrap.Build();
 
         // The seeding of the tower happens once, before the first request is served. It provisions
-        // the nodes and the actor tokens the conformance harness uses. It is off unless it is
-        // asked for, so that a production host never seeds itself.
+        // the nodes and the actor tokens the conformance harness uses, and the local accounts of
+        // the front. It is off unless it is asked for, so that a production host never seeds
+        // itself.
         bootstrap.SeedIfAsked();
 
         var app = builder.Build();
         app.Run(async context =>
         {
-            var response = controller.Handle(
+            var response = kernel.Handle(
                 context.Request.Method,
                 context.Request.Path.Value ?? "/",
                 context.Request.Query.ToDictionary(
@@ -51,9 +52,15 @@ internal static class Program
                 await ReadBody(context).ConfigureAwait(false));
 
             context.Response.StatusCode = response.Status;
-            context.Response.ContentType = "application/json; charset=utf-8";
+            // The content type of the answer is the one the controller that answered decided. The
+            // front may answer with a document of HTML, and the API always answers with JSON.
+            var contentType = response.Headers.TryGetValue("Content-Type", out var declared)
+                ? declared
+                : "application/json; charset=utf-8";
+            context.Response.ContentType = contentType;
             foreach (var header in response.Headers)
             {
+                if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
                 context.Response.Headers[header.Key] = header.Value;
             }
             await context.Response.WriteAsync(Serialize(response.Body)).ConfigureAwait(false);
@@ -86,9 +93,18 @@ internal static class Program
     /// <summary>
     /// Writes the body of the response. The tower writes the unescaped Unicode and the unescaped
     /// slashes, so that a client of the tower and a client of the PHP tower read the same text.
+    /// The front may answer with a document of HTML: the document travels under the member html,
+    /// and the host writes it as it is instead of wrapping it into a JSON envelope.
     /// </summary>
     private static string Serialize(object body)
     {
+        if (body is Dictionary<string, object?> members
+            && members.Count == 1
+            && members.TryGetValue("html", out var html)
+            && html is string document)
+        {
+            return document;
+        }
         var options = new JsonSerializerOptions
         {
             WriteIndented = false,

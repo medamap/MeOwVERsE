@@ -351,10 +351,112 @@ public sealed class SqliteLedgerRepository : ILedgerRepository
         return rules;
     }
 
-    /// <summary>The queue items of the ledger, ordered by watermark.</summary>
-    public IReadOnlyList<Entry> QueueItems()
+    /// <summary>
+    /// The milestone entries of the ledger, ordered by watermark.
+    /// The projection of the front reads the milestones from here.
+    /// </summary>
+    public IReadOnlyList<Entry> Milestones() => EntriesOfKind(EntryKind.Milestone);
+
+    /// <summary>
+    /// The ticket entries of the ledger, ordered by watermark.
+    /// The projection of the front reads the tickets from here.
+    /// </summary>
+    public IReadOnlyList<Entry> Tickets() => EntriesOfKind(EntryKind.Ticket);
+
+    /// <summary>
+    /// The entries of the ledger of one kind, ordered by watermark.
+    /// </summary>
+    private IReadOnlyList<Entry> EntriesOfKind(string kind)
     {
         using var command = Command("""
+            SELECT * FROM entries WHERE repository = @repository AND kind = @kind ORDER BY watermark
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@kind", kind);
+        var entries = new List<Entry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) entries.Add(ToEntry(reader));
+        return entries;
+    }
+
+    /// <summary>
+    /// The state of a ticket, or an empty string when the ledger holds none.
+    /// The latest transition wins, because the front shows the state the work is in now.
+    /// </summary>
+    public string StateOfTicket(string ticketId)
+    {
+        var state = string.Empty;
+        foreach (var entry in EntriesOfTicket(ticketId))
+        {
+            var candidate = TextOf(entry, "status") ?? TextOf(entry, "state");
+            if (!string.IsNullOrEmpty(candidate)) state = candidate;
+        }
+        return state;
+    }
+
+    /// <summary>
+    /// The milestone of a ticket, or null when the ticket names none.
+    /// The latest entry that names one wins.
+    /// </summary>
+    public string? MilestoneOfTicket(string ticketId)
+    {
+        string? milestone = null;
+        foreach (var entry in EntriesOfTicket(ticketId))
+        {
+            var candidate = TextOf(entry, "milestone");
+            if (!string.IsNullOrEmpty(candidate)) milestone = candidate;
+        }
+        return milestone;
+    }
+
+    /// <summary>
+    /// The labels of a ticket.
+    /// The labels are collected from every entry of the ticket, in the order they appear.
+    /// </summary>
+    public IReadOnlyList<string> LabelsOfTicket(string ticketId)
+    {
+        var labels = new List<string>();
+        foreach (var entry in EntriesOfTicket(ticketId))
+        {
+            if (entry.Payload.ValueKind != JsonValueKind.Object) continue;
+            if (!entry.Payload.TryGetProperty("labels", out var declared)) continue;
+            if (declared.ValueKind != JsonValueKind.Array) continue;
+            foreach (var label in declared.EnumerateArray())
+            {
+                if (label.ValueKind != JsonValueKind.String) continue;
+                var value = label.GetString();
+                if (string.IsNullOrEmpty(value)) continue;
+                if (!labels.Contains(value, StringComparer.Ordinal)) labels.Add(value);
+            }
+        }
+        return labels;
+    }
+
+    /// <summary>The entries of the ledger that belong to the given ticket, ordered by watermark.</summary>
+    private IReadOnlyList<Entry> EntriesOfTicket(string ticketId)
+    {
+        using var command = Command("""
+            SELECT * FROM entries WHERE repository = @repository AND ticket_id = @ticket_id ORDER BY watermark
+            """);
+        command.Parameters.AddWithValue("@repository", _repository);
+        command.Parameters.AddWithValue("@ticket_id", ticketId);
+        var entries = new List<Entry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) entries.Add(ToEntry(reader));
+        return entries;
+    }
+
+    /// <summary>Reads a text member of the payload of an entry.</summary>
+    private static string? TextOf(Entry entry, string name)
+    {
+        if (entry.Payload.ValueKind != JsonValueKind.Object) return null;
+        if (!entry.Payload.TryGetProperty(name, out var value)) return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    /// <summary>The queue items of the ledger, ordered by watermark.</summary>
+    public IReadOnlyList<Entry> QueueItems()
+    {        using var command = Command("""
             SELECT * FROM entries WHERE repository = @repository AND kind = @kind ORDER BY watermark
             """);
         command.Parameters.AddWithValue("@repository", _repository);
