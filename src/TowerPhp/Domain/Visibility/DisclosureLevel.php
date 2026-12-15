@@ -46,8 +46,8 @@ final class DisclosureLevel
     /**
      * The ladder of the levels, from the most closed to the most open.
      *
-     * The order is the order of the conflict resolution: on a conflict at the winning level of
-     * the specificity ladder, the more closed side wins.
+     * The order is the order of what a viewer may see: a bigger rank shows more. It also decides
+     * the authentication cap: the anonymous viewer never sees more than `summary_open`.
      *
      * @var array<int, string>
      */
@@ -154,9 +154,8 @@ final class DisclosureLevel
     /**
      * The more closed of the two levels.
      *
-     * This is the rule of the conflict: on a conflict at the winning level of the specificity
-     * ladder, the more closed side wins. It is also the rule of the authentication cap: the
-     * anonymous viewer never sees more than `summary_open`.
+     * This is the rule of the authentication cap: the anonymous viewer never sees more than
+     * `summary_open`.
      */
     public function cappedBy(self $cap): self
     {

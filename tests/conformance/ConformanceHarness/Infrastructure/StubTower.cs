@@ -1347,7 +1347,8 @@ public sealed class StubTower : IDisposable
 
     /// <summary>
     /// Evaluation order: ticket &gt; label &gt; milestone &gt; domain &gt; repository default.
-    /// The first matching level wins. On a conflict inside a level, private wins.
+    /// The first matching level wins. Several rules for the same subject are a setting change,
+    /// not a conflict: the newest rule wins.
     /// </summary>
     internal static (string Value, bool Visible) EvaluateVisibility(string subjectType, string subjectValue,
         string? domainId, string? label, string? milestone,
@@ -1362,9 +1363,9 @@ public sealed class StubTower : IDisposable
     ///
     /// The evaluation order is by specificity: an individual ticket beats a label, a label beats a
     /// milestone, a milestone beats a domain, and the default of the repository beats nothing.
-    /// The first matching level wins. On a conflict at the winning level the more closed side
-    /// wins: private beats full_closed, full_closed beats progress_open, progress_open beats
-    /// summary_open and summary_open beats full_open.
+    /// The first matching level wins. The matches at the winning level share one subject, so
+    /// they are a setting change, not a conflict: the newest rule wins — the latest in ledger
+    /// order (the boss ruling of 2026-12-16).
     ///
     /// The legacy values keep working: `public` means `summary_open` and `private` means that
     /// the node does not appear at all.
@@ -1418,8 +1419,9 @@ public sealed class StubTower : IDisposable
         ["private", "full_closed", "progress_open", "summary_open", "full_open"];
 
     /// <summary>
-    /// The more closed of the levels the rules declare. The legacy value `public` is
-    /// `summary_open`.
+    /// The level of the newest of the levels the rules declare. The matches share one subject,
+    /// so they are a setting change: the latest in ledger order wins. The legacy value `public`
+    /// is `summary_open`, and a value the tower does not know fails closed to `private`.
     /// </summary>
     internal static string DecideLevel(IEnumerable<string> results)
     {
@@ -1428,8 +1430,7 @@ public sealed class StubTower : IDisposable
         {
             var level = result == "public" ? "summary_open" : result;
             if (!DisclosureLadder.Contains(level)) level = "private";
-            if (decided is null || Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, decided))
-                decided = level;
+            decided = level;
         }
         return decided ?? "private";
     }

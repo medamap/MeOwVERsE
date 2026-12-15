@@ -11,6 +11,10 @@ namespace MeOwVERsE\TowerPhp\Domain\Visibility;
  *
  * The value of a rule is a disclosure level. The two legacy values keep working: `public` means
  * `summary_open` and `private` means that the node does not appear at all.
+ *
+ * Several rules for the same subject are a setting change, not a conflict: the newest rule wins
+ * (the boss ruling of 2026-12-16). The watermark is the ledger order of the rule, so that the
+ * evaluator can pick the newest match.
  */
 final class VisibilityRule
 {
@@ -20,10 +24,14 @@ final class VisibilityRule
     /**
      * @param VisibilitySubject $subject The subject the rule is about.
      * @param string $value The value of the rule: a disclosure level or one of the legacy values.
+     * @param int|null $watermark The ledger order of the rule. A bigger number is a newer rule.
+     *                            Null means the order is unknown; such a rule loses against any
+     *                            rule whose order is known.
      */
     public function __construct(
         public readonly VisibilitySubject $subject,
         public readonly string $value,
+        public readonly ?int $watermark = null,
     ) {
     }
 

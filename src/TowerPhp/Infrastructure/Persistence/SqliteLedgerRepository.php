@@ -575,6 +575,7 @@ final class SqliteLedgerRepository implements ILedgerRepository
             $rules[] = new VisibilityRule(
                 new VisibilitySubject((string) $row['subject_type'], (string) $row['subject_value']),
                 (string) $row['value'],
+                (int) $row['ordinal'],
             );
         }
         return $rules;

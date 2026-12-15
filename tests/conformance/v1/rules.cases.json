@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.5.0",
+  "conformance_version": "1.6.0",
   "fixture_id": "rules.cases",
   "title": "Rule case set",
   "spec_refs": [
@@ -904,9 +904,9 @@
       }
     },
     {
-      "case_id": "rule.visibility.private_wins_on_conflict",
+      "case_id": "rule.visibility.newest_rule_wins_when_it_lowers",
       "case_type": "visibility_order",
-      "note": "When two rules for the same subject conflict, private wins. This is the safe side.",
+      "note": "Two rules for the same subject are a setting change, not a conflict: the newest rule wins. The older rule says public and the newer rule says private, so the subject is private. A newest rule may set private like any other value.",
       "probe": "visibility",
       "request": {
         "method": "GET",
@@ -938,6 +938,43 @@
       "expected": {
         "value": "private",
         "visible": false
+      }
+    },
+    {
+      "case_id": "rule.visibility.newest_rule_wins_when_it_raises",
+      "case_type": "visibility_order",
+      "note": "Two rules for the same subject are a setting change, not a conflict: the newest rule wins. The older rule says private and the newer rule says public, so the subject is published. A level that could never be raised would make the per-occasion setting impossible.",
+      "probe": "visibility",
+      "request": {
+        "method": "GET",
+        "path": "/rules.mewmew/api/v1/visibility",
+        "rules": [
+          {
+            "subject": {
+              "type": "ticket",
+              "value": "TOWER-0001"
+            },
+            "value": "private"
+          },
+          {
+            "subject": {
+              "type": "ticket",
+              "value": "TOWER-0001"
+            },
+            "value": "public"
+          }
+        ],
+        "subject": {
+          "type": "ticket",
+          "value": "TOWER-0001",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "label": "public-preview",
+          "milestone": "m6"
+        }
+      },
+      "expected": {
+        "value": "public",
+        "visible": true
       }
     },
     {
@@ -1070,7 +1107,7 @@
     "domain",
     "repository_default"
   ],
-  "visibility_order_note": "The first matching level wins. When several rules match at the winning level, private wins. The repository default is private.",
+  "visibility_order_note": "The first matching level wins. Several rules for the same subject at the winning level are a setting change, not a conflict: the newest rule wins. The repository default is private.",
   "domain_frozen_cases": [
     {
       "case_id": "rule.frozen.push_rejected",

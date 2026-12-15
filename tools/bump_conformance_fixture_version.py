@@ -196,10 +196,10 @@ DECISIONS = {
         },
         {
             "id": "tower-front-disclosure-conflict-v1",
-            "item": "On a conflict at the winning level of the specificity ladder, the more "
-                    "closed side wins: private beats full_closed, full_closed beats "
-                    "progress_open, progress_open beats summary_open and summary_open beats "
-                    "full_open.",
+            "item": "Several rules for the same subject (the same subject type and the "
+                    "same subject value) at the winning step of the specificity ladder "
+                    "are a setting change, not a conflict: the newest rule wins — the "
+                    "one with the highest watermark, latest in ledger order.",
             "decided_in": "conformance.md#第7章",
         },
         {
