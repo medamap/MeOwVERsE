@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.1",
+  "conformance_version": "1.6.2",
   "fixture_id": "front.levels.golden",
   "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
   "spec_refs": [
@@ -32,6 +32,11 @@
       {
         "id": "tower-front-disclosure-instruction-source-v1",
         "item": "The instruction of a ticket is the one of the newest entry of the ticket that carries one: the entries of the ticket are scanned in watermark order and the newest entry that carries a non-empty instruction wins, the same way the state is read. The entry that registered the ticket carries the identity of the page, not the instruction. The instruction is published in the shape the production ledger uses: the ticket is re-published in a second entry of the kind `ticket`, whose payload carries the whole state of the ticket plus the instruction (`domain_id`, `kind`, `status`, `title`, `labels`, `instruction`) and no milestone key.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-identity-collapse-v1",
+        "item": "The front counts identities, not entries. The ledger is append only, so a ticket that was published again holds several entries and a milestone that was published again holds several entries: the ticket appears exactly once by its ticket id and the milestone appears exactly once by its domain id and its slug. Every field of a collapsed identity is taken from the newest entry that carries it, the semantics of the state applied uniformly, and an entry that omits a field does not erase it. The counts of the vitals and of the milestones follow the identities.",
         "decided_in": "conformance.md#第7章"
       }
     ]
@@ -537,6 +542,97 @@
             "value": "full_open"
           },
           "sha256": "c3735dabf118faf1092329817e36285c5330104b5e411b0e5898c72a480fead9"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d50",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Collapsed",
+            "domain_id": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "collapsed",
+            "state": "active"
+          },
+          "sha256": "7ded4509c154c2ac88ab245a5323554f19207ef665a98a2138d2a1bb0fcfa2e0"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d51",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "display_name": "Collapsed milestone",
+            "domain_id": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "cm2",
+            "title": "Collapsed milestone"
+          },
+          "sha256": "1559da203e87beb6d8f56d1f29143a1a54f71d9dbe9df367ad3e128e5c0d0ce5"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d52",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-16T00:00:30.000Z",
+          "payload": {
+            "display_name": "Collapsed milestone",
+            "domain_id": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61",
+            "note": "The note of the republished milestone: FIXTURELEVELMARKER-4c1e7a",
+            "slug": "cm2",
+            "title": "Collapsed milestone"
+          },
+          "sha256": "affb4903c57a4936002dc9f4e9f9ee1de94ff47e9a1be7bac89e86a7f852cd11"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d53",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61",
+            "kind": "implement",
+            "labels": [
+              "collapsed"
+            ],
+            "status": "new",
+            "title": "The ticket that was published again"
+          },
+          "sha256": "cdaa8c7d286f0665a5eed6be2e6da546da943db86f7b3993ea16e0e19e40b81a",
+          "ticket_id": "LEVELS-0009"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d54",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:01:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the republished ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "collapsed"
+            ],
+            "status": "accepted",
+            "title": "The ticket that was published again"
+          },
+          "sha256": "4eacfc3d67df7d75d20bf3063032e3fd9847be34ce0247c2cc59528c4060d4ef",
+          "ticket_id": "LEVELS-0009"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d55",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-aaaa-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "ce0bcc1b37bc4301666e662a635ddf508d2b6cc0b99d03d990f305c09ae04327"
         }
       ]
     }
@@ -1285,6 +1381,175 @@
           },
           {
             "path": "$.milestones[1].note",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_ticket_is_listed_once",
+      "case_type": "identities",
+      "note": "The ticket is published in two entries. The page of the domain lists the ticket once: the identity of a ticket is its ticket id, and the ledger is append only.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 1
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0009"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_ticket_is_counted_once",
+      "case_type": "identities",
+      "note": "The vitals of the domain count the ticket once: the counts follow the identities, and a ticket that was published again is one ticket.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.completed",
+            "op": "equals",
+            "value": "1"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_ticket_shows_the_newest_state",
+      "case_type": "identities",
+      "note": "The listed ticket carries the state of the newest entry that carries one: the second entry moved the ticket to `accepted`.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].state",
+            "op": "equals",
+            "value": "accepted"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_ticket_carries_its_instruction",
+      "case_type": "identities",
+      "note": "The page of the ticket carries the instruction for the authenticated viewer, under the rules of TOWER-7-DISCLOSURE-3: the instruction is the one of the newest entry of the ticket that carries one.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed!9?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_ticket_carries_no_instruction_for_the_anonymous_viewer",
+      "case_type": "identities",
+      "note": "The anonymous viewer never sees the instruction of the republished ticket, and the ticket carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed!9?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_milestone_is_listed_once",
+      "case_type": "identities",
+      "note": "The milestone is published in two entries. The page of the domain holds one card for it: the identity of a milestone is the pair of its domain id and its slug.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_length",
+            "value": 1
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "cm2"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_milestone_carries_its_note",
+      "case_type": "identities",
+      "note": "The page of the milestone shows the note of the newest entry of the milestone that carries one, under the rules of the disclosure levels: the note is carried at `full_open` and only for an authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed@cm2?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones[0].note",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.identities.the_republished_milestone_carries_no_note_for_the_anonymous_viewer",
+      "case_type": "identities",
+      "note": "The anonymous viewer never sees the note of the republished milestone, and the milestone carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/collapsed@cm2?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones[0].note",
             "op": "absent"
           }
         ]

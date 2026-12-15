@@ -101,17 +101,41 @@ interface ILedgerRepository
      * The front shows the milestones below a target, so it needs to know which milestone belongs
      * to which domain and what its display name is.
      *
+     * The list holds every milestone entry. A milestone that was published again holds two
+     * entries, and the front shows it once: the identities of the milestones are the pairs of
+     * their domain id and their slug, and the front reads them through `milestoneIdentities()`.
+     *
      * @return Entry[]
      */
     public function milestones(): array;
 
     /**
+     * The milestones of the ledger, collapsed into one identity per milestone.
+     *
+     * The identity of a milestone is the pair of its domain id and its slug. The ledger is append
+     * only, so a milestone that was published again holds several entries; the front shows it once
+     * and takes each of its fields from the newest entry that carries it (TOWER-7-DISCLOSURE-4).
+     *
+     * @return LedgerIdentity[]
+     */
+    public function milestoneIdentities(): array;
+
+    /**
      * The milestone of a domain that carries the given slug, or null when there is none.
      *
      * Two milestones of one node may carry the same slug (domain design 3.3), so the first one
-     * the ledger holds is the one the front shows.
+     * the ledger holds is the one the front shows. The identity of the milestone is read through
+     * `milestoneIdentity()`, which collapses the entries of the milestone into one.
      */
     public function milestoneOf(string $domainId, string $slug): ?Entry;
+
+    /**
+     * The merged view of the milestone of a domain that carries the given slug.
+     *
+     * The merged view is the milestone itself, not one of its entries: every field is taken from
+     * the newest entry that carries it (TOWER-7-DISCLOSURE-4).
+     */
+    public function milestoneIdentity(string $domainId, string $slug): ?LedgerIdentity;
 
     /**
      * The domain a milestone belongs to, or null when the milestone is not known.
@@ -125,9 +149,24 @@ interface ILedgerRepository
      * ticket. The state of a ticket is the state of its newest entry, because the tower is the
      * authority of the state transitions (spec 4.1).
      *
+     * The list holds every ticket entry. A ticket that was published again holds two entries, and
+     * the front shows it once: the identity of a ticket is its ticket id, and the front reads the
+     * tickets through `ticketIdentities()`.
+     *
      * @return Entry[]
      */
     public function tickets(): array;
+
+    /**
+     * The tickets of the ledger, collapsed into one identity per ticket.
+     *
+     * The identity of a ticket is its ticket id. The ledger is append only, so a ticket that was
+     * published again holds several entries; the front shows it once and takes each of its fields
+     * from the newest entry that carries it (TOWER-7-DISCLOSURE-4).
+     *
+     * @return LedgerIdentity[]
+     */
+    public function ticketIdentities(): array;
 
     /**
      * The entry that registered a ticket, or null when the ledger holds no ticket under that
@@ -137,6 +176,14 @@ interface ILedgerRepository
      * it.
      */
     public function ticketEntryOf(string $ticketId): ?Entry;
+
+    /**
+     * The merged view of a ticket, or null when the ledger holds no ticket under that identity.
+     *
+     * The merged view is the ticket itself, not one of its entries: every field is taken from the
+     * newest entry that carries it (TOWER-7-DISCLOSURE-4).
+     */
+    public function ticketIdentity(string $ticketId): ?LedgerIdentity;
 
     /**
      * The entries of the ledger that belong to a ticket, ordered by watermark.

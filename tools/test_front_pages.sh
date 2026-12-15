@@ -17,6 +17,8 @@
 #        - an unknown @slug answers a 404, and an unknown !number answers a 404,
 #        - a private ticket answers a 404 for the anonymous view and a 200 for the authenticated
 #          one.
+#   4. counts the identities (TOWER-7-DISCLOSURE-4): the seed holds a ticket that is published in
+#      two entries, so the front shows it once and counts it once.
 #
 # Every artifact of the test goes under tools/out/, which is gitignored.
 #
@@ -134,7 +136,11 @@ STATUS="$(awk 'NR==1 {print $2}' "${OUT}/top.headers")"
 check "status of the top page" "200" "${STATUS}"
 contains "the top page holds the total overview" 'data-overview="totals"' "${OUT}/top.html"
 contains "the top page holds the milestone index" 'data-index="milestones"' "${OUT}/top.html"
-contains "the top page holds the number of the tickets" '4</span>' "${OUT}/top.html"
+# The seed holds four ticket entries, but only three distinct tickets: the ticket
+# `PAGES-0028` is published in two entries. The front counts the identities, so the top page
+# reads three (TOWER-7-DISCLOSURE-4).
+contains "the top page holds the number of the tickets" '3</span>' "${OUT}/top.html"
+absent "the top page does not read the number of the entries" '4</span>' "${OUT}/top.html"
 contains "the top page links the milestone m6" 'href="/front.mewmew/mac-port@m6"' "${OUT}/top.html"
 contains "the top page links the milestone tenant-open" 'href="/front.mewmew/mac-port/disk@tenant-open"' "${OUT}/top.html"
 contains "the top page links the domain" 'href="/front.mewmew/mac-port"' "${OUT}/top.html"
@@ -151,6 +157,13 @@ contains "the milestone page holds the slug" 'm6' "${OUT}/milestone.html"
 contains "the milestone page lists the ticket of the milestone" "PAGES-0411" "${OUT}/milestone.html"
 contains "the milestone page links the ticket in its full form" 'href="/front.mewmew/mac-port@m6!411"' "${OUT}/milestone.html"
 absent "the milestone page does not list the ticket of another milestone" "PAGES-0028" "${OUT}/milestone.html"
+# The ticket `PAGES-0028` is published in two entries, so the page of its milestone lists it
+# once: the front counts the identities, not the entries (TOWER-7-DISCLOSURE-4).
+curl -s -o "${OUT}/milestone-two.json" "${BASE}/mac-port/disk@tenant-open?format=json"
+check "the milestone page lists the ticket of two entries once" "1" \
+    "$(python3 -c "import json; print(sum(1 for i in json.load(open('${OUT}/milestone-two.json'))['items'] if i.get('ticket_id') == 'PAGES-0028'))")"
+check "the milestone page counts the ticket of two entries once" "1" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/milestone-two.json'))['totals']['total'])")"
 note ""
 
 note "== 3. the page of a ticket =="
