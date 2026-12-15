@@ -168,6 +168,16 @@ interface ILedgerRepository
     public function stateOfTicket(string $ticketId): string;
 
     /**
+     * The instruction a ticket holds, or null when the ticket carries none.
+     *
+     * The instruction is read from the payload of the ticket entry and of the entries that came
+     * after it. The newest entry that carries an instruction wins, the same way the newest
+     * transition wins for the state: the instruction of a ticket that was published again is the
+     * one that came last.
+     */
+    public function instructionOfTicket(string $ticketId): ?string;
+
+    /**
      * The milestone a ticket belongs to, or null when it belongs to none.
      *
      * The milestone of a ticket is named by the slug in the payload of the ticket entry or of

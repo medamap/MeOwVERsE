@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # The smoke test of the disclosure levels of the front (MCT-0030, TOWER-7-DISCLOSURE;
-# extended by MCT-0031, TOWER-7-DISCLOSURE-2, with the re-setting scenario).
+# extended by MCT-0031, TOWER-7-DISCLOSURE-2, with the re-setting scenario, and by MCT-0034,
+# TOWER-7-DISCLOSURE-3, with the ticket that is published in two entries).
 #
 # The test:
 #
@@ -23,6 +24,11 @@
 #      domain and shows that the authenticated viewer now sees the instruction while the
 #      anonymous viewer stays capped, then pushes a newer `full_closed` rule and shows that
 #      the node drops to the vitals only.
+#   5. re-publishes a ticket in a second entry (MCT-0034): shows that the page of the ticket
+#      carries no instruction before the second entry, and that it carries the instruction of the
+#      second entry afterwards, for the authenticated viewer only. The second entry is of the kind
+#      `ticket` and carries the whole state of the ticket plus the instruction, the shape the
+#      production ledger has.
 #
 # Every artifact of the test goes under tools/out/, which is gitignored.
 #
@@ -38,6 +44,10 @@ REPOSITORY="front"
 
 # The marker string inside the instruction and the note of the seed. The test greps for it.
 MARKER="LEVELMARKER-7b3f9c2a"
+
+# The domain of the ticket that is published in two entries (section 11). The seed holds it at
+# `full_open`, so that the instruction of the ticket may be seen at all.
+REPUBLISHED_DOMAIN="018f4c30-8888-7a3e-9c55-2b8e1f0d3c61"
 
 rm -rf "${OUT}"
 mkdir -p "${OUT}"
@@ -328,6 +338,51 @@ contains "the lowered page holds the vitals" 'data-vital="completed"' "${OUT}/re
 absent "the lowered page holds no ticket" "LEVELS-0003" "${OUT}/reset-closed.html"
 curl -s -o /dev/null -w "%{http_code}" "${BASE}/summary!3" > "${OUT}/reset-ticket.status"
 check "the lowered ticket answers a 404" "404" "$(cat "${OUT}/reset-ticket.status")"
+note ""
+
+note "== 11. the ticket that is published again in a second entry (MCT-0034) =="
+# The seed registered the ticket `LEVELS-0008` without an instruction. The second entry
+# re-publishes the ticket with the instruction, the way the production ledger publishes it: the
+# ticket is registered first, and the instruction comes later, in an entry of the kind `ticket`
+# whose payload carries the whole state of the ticket plus the instruction.
+#
+# The instruction of a ticket is the one of the newest entry of the ticket that carries one, the
+# same way the state is read. The entry that registered the ticket carries the identity of the
+# page, not the instruction.
+curl -s -o "${OUT}/republished-ticket.html" "${AUTH[@]}" "${BASE}/republished!8"
+absent "the ticket has no instruction before the second entry" "${MARKER}" \
+    "${OUT}/republished-ticket.html"
+absent "the ticket has no section of the instruction before the second entry" \
+    'data-instruction="ticket"' "${OUT}/republished-ticket.html"
+php "${REPOSITORY_ROOT}/tools/make_republished_ticket_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c23" LEVELS-0008 \
+    "${REPUBLISHED_DOMAIN}" \
+    "The instruction published in a second entry: ${MARKER}" \
+    > "${OUT}/republished-ticket-push.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/republished-ticket-push.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the second entry of the ticket was accepted" "1" "${ACCEPTED}"
+curl -s -o "${OUT}/republished-ticket-auth.html" "${AUTH[@]}" "${BASE}/republished!8"
+contains "the authenticated viewer sees the instruction of the second entry" "${MARKER}" \
+    "${OUT}/republished-ticket-auth.html"
+contains "the page holds the section of the instruction" 'data-instruction="ticket"' \
+    "${OUT}/republished-ticket-auth.html"
+curl -s -o "${OUT}/republished-ticket-auth.json" "${AUTH[@]}" "${BASE}/republished!8?format=json"
+check "the JSON carries the instruction of the second entry" \
+    "The instruction published in a second entry: ${MARKER}" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/republished-ticket-auth.json'))['items'][0]['instruction'])")"
+curl -s -o "${OUT}/republished-ticket-anon.html" "${BASE}/republished!8"
+absent "the anonymous viewer sees no instruction of the second entry" "${MARKER}" \
+    "${OUT}/republished-ticket-anon.html"
+absent "the anonymous viewer sees no section of the instruction" 'data-instruction="ticket"' \
+    "${OUT}/republished-ticket-anon.html"
+curl -s -o "${OUT}/republished-ticket-anon.json" "${BASE}/republished!8?format=json"
+check "the anonymous JSON carries no instruction of the second entry" "None" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/republished-ticket-anon.json'))['items'][0].get('instruction'))")"
 note ""
 
 note "== summary =="

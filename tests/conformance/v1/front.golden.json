@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.0",
+  "conformance_version": "1.6.1",
   "fixture_id": "front.golden",
   "title": "Front routing, projection and authentication goldens",
   "spec_refs": [
