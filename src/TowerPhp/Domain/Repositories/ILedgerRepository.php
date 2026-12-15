@@ -130,6 +130,36 @@ interface ILedgerRepository
     public function tickets(): array;
 
     /**
+     * The entry that registered a ticket, or null when the ledger holds no ticket under that
+     * identity.
+     *
+     * The front shows the page of a ticket, and the page starts from the entry that registered
+     * it.
+     */
+    public function ticketEntryOf(string $ticketId): ?Entry;
+
+    /**
+     * The entries of the ledger that belong to a ticket, ordered by watermark.
+     *
+     * The trail of a ticket is made of the entries that carry its identity: the entry that
+     * registered it and the transitions that moved it.
+     *
+     * @return Entry[]
+     */
+    public function entriesOfTicket(string $ticketId): array;
+
+    /**
+     * The identities of the tickets whose trailing digits parse as the given number.
+     *
+     * The number of a ticket is the number the trailing digits of its identity name, read as an
+     * integer. The method answers every candidate, because the caller needs to know that exactly
+     * one of them answers: none and more than one both address nothing.
+     *
+     * @return array<int, string>
+     */
+    public function ticketsWithNumber(int $number): array;
+
+    /**
      * The state a ticket holds, or an empty string when the ticket carries none.
      *
      * The state is read from the payload of the ticket entry and of the transitions of the

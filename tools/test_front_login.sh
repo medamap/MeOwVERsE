@@ -183,7 +183,14 @@ STATUS="$(awk 'NR==1 {print $2}' "${OUT}/cookie.headers")"
 check "status of the request with the cookie" "200" "${STATUS}"
 VIEW="$(awk 'tolower($1) == "x-tower-front-view:" {gsub(/\r/, ""); print $2}' "${OUT}/cookie.headers")"
 check "the view with the cookie" "full" "${VIEW}"
-contains "the full view holds the private ticket" "FRONT-0005" "${OUT}/cookie.html"
+# The top of the repository is a map of the work and does not dump the tickets (MCT-0028), so
+# the private ticket is looked for on the page of the milestone that holds it.
+curl -s -D "${OUT}/cookie-milestone.headers" -o "${OUT}/cookie-milestone.html" \
+    -H "Cookie: mewmew_front_session=${TOKEN}" \
+    "${BASE}/${REPOSITORY}.mewmew/emulator@m19"
+STATUS="$(awk 'NR==1 {print $2}' "${OUT}/cookie-milestone.headers")"
+check "status of the milestone page with the cookie" "200" "${STATUS}"
+contains "the full view holds the private ticket" "FRONT-0005" "${OUT}/cookie-milestone.html"
 note ""
 
 note "== 5. the sign in at the root of the tower =="

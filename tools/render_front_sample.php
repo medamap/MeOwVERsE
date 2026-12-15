@@ -3,12 +3,17 @@
 declare(strict_types=1);
 
 /**
- * The static sample render of the front (MCT-0027, TOWER-4-DESIGN, completion condition 3).
+ * The static sample render of the front (MCT-0027, TOWER-4-DESIGN, completion condition 3;
+ * MCT-0028, TOWER-5-FRONT, the samples of the milestone page and of the ticket page).
  *
  * The script builds the tower in a throwaway database, pushes the setup of the front fixture of
- * the conformance suite into it, and renders the repository view of the front with the designed
- * renderer. The result is written to tools/out/front-sample.html, so that the design can be looked
- * at without a server.
+ * the conformance suite into it, and renders the pages of the front with the designed renderer.
+ * The results are written to tools/out/, so that the design can be looked at without a server:
+ *
+ * - front-sample.html          the top of the repository,
+ * - front-login-sample.html    the page of the sign in,
+ * - front-milestone-sample.html the page of a milestone,
+ * - front-ticket-sample.html   the page of a ticket.
  *
  *     php tools/render_front_sample.php
  *
@@ -131,6 +136,34 @@ if ($answer->status !== 200 || !isset($answer->body['html'])) {
 $loginPath = $outDirectory . '/front-login-sample.html';
 file_put_contents($loginPath, (string) $answer->body['html']);
 
-echo 'sample: ' . $samplePath . PHP_EOL;
-echo 'login:  ' . $loginPath . PHP_EOL;
-echo 'bytes:  ' . filesize($samplePath) . PHP_EOL;
+// The page of a milestone. The milestone of the fixture is m6, under the domain emulator, so
+// the page is addressed by the sigil of the milestone (MCT-0028).
+$milestone = $send('GET', '/' . $repositoryName . '.mewmew/emulator@m6', [], [
+    'authorization' => 'Bearer ' . FrontSeedPlan::BOSS_SESSION_TOKEN,
+]);
+$answer = $kernel->answer($milestone);
+if ($answer->status !== 200 || !isset($answer->body['html'])) {
+    fwrite(STDERR, 'The page of the milestone was not rendered: status ' . $answer->status . PHP_EOL);
+    exit(1);
+}
+$milestonePath = $outDirectory . '/front-milestone-sample.html';
+file_put_contents($milestonePath, (string) $answer->body['html']);
+
+// The page of a ticket. The ticket of the fixture is FRONT-0001, which belongs to the milestone
+// m6 of the domain emulator, so the page is addressed by the full form of the address.
+$ticket = $send('GET', '/' . $repositoryName . '.mewmew/emulator@m6!1', [], [
+    'authorization' => 'Bearer ' . FrontSeedPlan::BOSS_SESSION_TOKEN,
+]);
+$answer = $kernel->answer($ticket);
+if ($answer->status !== 200 || !isset($answer->body['html'])) {
+    fwrite(STDERR, 'The page of the ticket was not rendered: status ' . $answer->status . PHP_EOL);
+    exit(1);
+}
+$ticketPath = $outDirectory . '/front-ticket-sample.html';
+file_put_contents($ticketPath, (string) $answer->body['html']);
+
+echo 'sample:     ' . $samplePath . PHP_EOL;
+echo 'login:      ' . $loginPath . PHP_EOL;
+echo 'milestone:  ' . $milestonePath . PHP_EOL;
+echo 'ticket:     ' . $ticketPath . PHP_EOL;
+echo 'bytes:      ' . filesize($samplePath) . PHP_EOL;
