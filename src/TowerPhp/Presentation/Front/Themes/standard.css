@@ -13,6 +13,8 @@
   --shadow: 0 1px 2px rgba(35, 32, 43, .05), 0 8px 24px rgba(35, 32, 43, .06);
   --radius: 12px;
   --gap: 12px;
+  --avatar-bg: #b7791f;
+  --avatar-ink: #fffdf9;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -57,6 +59,41 @@ body {
 }
 .header-subtitle { margin: .375rem 0 0; color: var(--ink-soft); font-size: .875rem; }
 .header-rule { height: 2px; margin-top: 1.25rem; background: var(--accent); border-radius: 2px; }
+
+/* The header of the front (TOWER-8-HEADER): the logo comes home, the account of the visitor. */
+.header-logo-link { display: inline-flex; align-items: center; text-decoration: none; border-radius: var(--radius); }
+.header-logo-link:hover .logo { opacity: .8; }
+.header-account {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.header-signin,
+.header-signout {
+  font-size: .8125rem;
+  color: var(--ink-soft);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.header-signin:hover,
+.header-signout:hover { color: var(--accent); text-decoration: underline; }
+.header-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  background: var(--avatar-bg);
+  color: var(--avatar-ink);
+  font-size: .875rem;
+  font-weight: 700;
+  line-height: 1;
+  overflow: hidden;
+}
+.header-avatar-letter { display: inline-block; }
 .badge {
   display: inline-block;
   padding: .125rem .625rem;
