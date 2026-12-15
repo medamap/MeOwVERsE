@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Domain\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
+
 /**
  * The projection of one target of the front (spec 9.1).
  *
@@ -15,6 +17,11 @@ namespace MeOwVERsE\TowerPhp\Domain\Front;
  * milestones below the target, and the items of the work. Which of them appear is decided by the
  * visibility rules: the unauthenticated projection holds only what the rules publish, and the
  * authenticated projection holds everything.
+ *
+ * The projection holds the aggregates of the subtree beside them. The aggregates are computed
+ * over the whole subtree of the target, whatever the levels below it are, so that a subtree whose
+ * level is `full_closed` still contributes its counts. The private nodes are excluded from the
+ * aggregates of the viewers who may not see them.
  *
  * A ticket target carries one more thing: the history of the ticket, which is the trail of the
  * work. The history holds no payload, like the rest of the projection.
@@ -30,6 +37,8 @@ final class Projection
      *                        unauthenticated projection, which is cut by the visibility rules.
      * @param ProjectionHistoryEntry[] $history The history of the ticket of the target. It is
      *                                           empty for every target but a ticket.
+     * @param DisclosureLevel|null $level The disclosure level of the target, for the viewer.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
      */
     public function __construct(
         public readonly FrontTarget $target,
@@ -38,6 +47,8 @@ final class Projection
         public readonly array $items,
         public readonly bool $complete = false,
         public readonly array $history = [],
+        public readonly ?DisclosureLevel $level = null,
+        public readonly array $totals = [],
     ) {
     }
 
@@ -71,6 +82,16 @@ final class Projection
                 $this->items
             ),
         ];
+
+        if ($this->level !== null) {
+            $wire['target']['level'] = $this->level->name;
+        }
+
+        // The aggregates are carried beside the lists. The lists hold the items the viewer may
+        // see, and the aggregates hold the counts of the whole subtree.
+        if ($this->totals !== []) {
+            $wire['totals'] = $this->totals;
+        }
 
         // The target of a ticket carries its identity, so that the page of the ticket knows which
         // ticket it shows even when the item itself was cut away by the visibility rules.

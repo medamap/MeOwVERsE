@@ -15,6 +15,7 @@ use MeOwVERsE\TowerPhp\Domain\Front\ProjectionNode;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainNode;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
+use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityEvaluator;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityRule;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
@@ -26,16 +27,22 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
  * of the tower as the full view, so that there is no path from the raw entries to the
  * unauthenticated front (spec 9.1).
  *
- * The unauthenticated projection is cut by the visibility rules:
+ * The projection is cut by the visibility rules and by the disclosure levels (the boss ruling of
+ * 2026-12-15):
  *
  * - the default is private, so nothing is published until a rule says so,
  * - the rules are evaluated by specificity: an individual ticket beats a label, a label beats a
  *   milestone, a milestone beats a domain, and the default of the repository beats nothing,
- * - on a conflict for the same target, private wins.
+ * - on a conflict for the same target, the more closed side wins,
+ * - the level of a node decides what the front may show of it: the vitals only at `full_closed`,
+ *   the rates at `progress_open`, the lists at `summary_open`, and the instruction and the note
+ *   at `full_open`,
+ * - an anonymous viewer never sees more than `summary_open`, whatever the level says.
  *
- * The authenticated projection holds everything. The difference between the two projections is
- * the visibility cut and nothing else: they are built by the same code, so a private item cannot
- * leak into the unauthenticated view by a mistake in one of the two paths.
+ * The private level is the cut of the visibility, and it is applied to the viewers who may not
+ * see the node: the anonymous viewer. The authenticated viewer is the full view (spec 9.1), and it
+ * holds every node of the repository. A node the rules keep private is held by the full view at
+ * the summary level, exactly as the full view held it before the levels existed.
  *
  * A path that addresses a node the rules do not publish is answered with a 404 and not with a
  * 403: the front must not tell that the node exists (the URI grammar of the boss, 2026-12-15).
@@ -47,26 +54,27 @@ final class ProjectionService
      *
      * @param ILedgerRepository $repository The repository the target is in.
      * @param FrontTarget $target The target the projection is built for.
-     * @param bool $complete Whether the projection is the full view. It is false for the
-     *                        unauthenticated projection, which is cut by the visibility rules.
+     * @param bool $authenticated Whether the viewer is authenticated. An authenticated viewer sees
+     *                           every node at its own level; an anonymous viewer never sees more
+     *                           than `summary_open`.
      *
      * @return Projection|null The projection, or null when the target addresses nothing.
      */
     public function project(
         ILedgerRepository $repository,
         FrontTarget $target,
-        bool $complete,
+        bool $authenticated,
     ): ?Projection {
         $tree = $repository->domainTree();
         $rules = $repository->visibilityRules();
 
         if ($target->isTicket()) {
-            return $this->ticketProjection($repository, $tree, $target, $rules, $complete);
+            return $this->ticketProjection($repository, $tree, $target, $rules, $authenticated);
         }
 
-        $nodes = $this->nodes($repository, $tree, $target, $rules, $complete);
-        $milestones = $this->milestones($repository, $tree, $target, $rules, $complete);
-        $items = $this->items($repository, $tree, $target, $rules, $complete);
+        $nodes = $this->nodes($repository, $tree, $target, $rules, $authenticated);
+        $milestones = $this->milestones($repository, $tree, $target, $rules, $authenticated);
+        $items = $this->items($repository, $tree, $target, $rules, $authenticated);
 
         // A target that addresses a node the rules do not publish is a path that addresses
         // nothing in the unauthenticated view. The answer is a 404 and not a 403, so that the
@@ -75,104 +83,130 @@ final class ProjectionService
         // The rule applies to the targets a path addressed with a sigil. The bare routes keep
         // the behaviour the conformance suite locks: the view of a domain that is not published
         // answers with the published part of the subtree below it.
-        if (!$complete && $target->addressed && !$this->targetIsPublished($rules, $tree, $target)) {
+        if (!$authenticated && $target->addressed && !$this->targetIsPublished($rules, $tree, $target)) {
             return null;
         }
 
-        return new Projection($target, $nodes, $milestones, $items, $complete);
+        $level = $this->levelOfTarget($tree, $rules, $target, $authenticated, $nodes, $milestones, $items);
+
+        return new Projection(
+            $target,
+            $nodes,
+            $milestones,
+            $items,
+            $this->isComplete($repository, $tree, $target, $rules, $authenticated),
+            [],
+            $level,
+            $this->totals($repository, $tree, $target, $rules, $authenticated),
+        );
     }
 
     /**
-     * Answers whether the visibility rules cut anything out of a target.
+     * Answers whether the rules cut anything out of a target for the viewer.
      *
      * The question is asked of the unauthenticated visitor of a fully published repository: the
      * rules publish everything there, so the view is the complete view, and the front may say so
      * without a credential. When the rules cut anything out, the view stays the public one.
      *
-     * The question is answered by comparing the two projections of the same target: the one the
-     * rules cut and the whole one. When they hold the same items, the same milestones and the
-     * same nodes, the rules cut nothing out of the target.
-     *
-     * The domain of the target itself is not compared. The domain of the target is the place the
-     * target lives in, not a member of it: at the top of the repository it is the repository
-     * itself, and a repository is not published or hidden by the rules of its own domains.
+     * The cutting is of two kinds: the nodes the rules keep private are cut away, and the levels
+     * cut the fields of the nodes they cover (the boss ruling of 2026-12-15).
      *
      * @param ILedgerRepository $repository The repository the target is in.
      * @param FrontTarget $target The target the question is asked of.
+     * @param bool $authenticated Whether the viewer is authenticated.
      *
      * @return bool Whether the rules cut nothing out of the target.
      */
-    public function cutsNothing(ILedgerRepository $repository, FrontTarget $target): bool
-    {
-        $public = $this->project($repository, $target, false);
-        if ($public === null) {
-            // The target addresses nothing in the public view at all. It is not a complete view.
-            return false;
-        }
-
-        $whole = $this->project($repository, $target, true);
-        if ($whole === null) {
-            return false;
-        }
-
-        return $this->sameMembers($public->items, $whole->items)
-            && $this->sameMembers($public->milestones, $whole->milestones)
-            && $this->sameMembers(
-                $this->membersBelowTheTarget($public->nodes, $target),
-                $this->membersBelowTheTarget($whole->nodes, $target),
-            );
+    public function cutsNothing(
+        ILedgerRepository $repository,
+        FrontTarget $target,
+        bool $authenticated = false,
+    ): bool {
+        return $this->isComplete($repository, $repository->domainTree(), $target, $repository->visibilityRules(), $authenticated);
     }
 
     /**
-     * The nodes of a projection that are members of the target.
+     * Whether the view of the viewer holds everything the repository holds.
      *
-     * The domain of the target itself is the place the target lives in, and not a member of it.
-     * At the top of a repository that domain is the root of the tree, and a repository is not
-     * published or hidden by the rules of its own domains.
+     * A view is complete when nothing is withheld from the viewer:
      *
-     * @param array<int, ProjectionNode> $nodes The nodes of the projection.
+     * - a node the rules keep private is withheld from the viewers who may not see it,
+     * - a node whose level is below `summary_open` is withheld as a node: it contributes its
+     *   counts to the aggregates of its subtree and nothing else,
+     * - a node whose level is `full_open` is withheld of its full text from the anonymous
+     *   viewer.
+     *
+     * The private nodes are not withheld from the authenticated viewer: the full view holds every
+     * node of the repository (spec 9.1).
+     *
+     * The question is asked of the whole subtree of the target, and not only of the members the
+     * projection holds: a node that was cut away altogether is withheld too.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
-     *
-     * @return array<int, ProjectionNode>
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param bool $authenticated Whether the viewer is authenticated.
      */
-    private function membersBelowTheTarget(array $nodes, FrontTarget $target): array
-    {
-        $members = [];
-        foreach ($nodes as $node) {
-            if ($target->domainId !== null && $node->domainId === $target->domainId) {
+    private function isComplete(
+        ILedgerRepository $repository,
+        DomainTree $tree,
+        FrontTarget $target,
+        array $rules,
+        bool $authenticated,
+    ): bool {
+        foreach ($tree->all() as $node) {
+            if (!$this->isBelowTarget($tree, $node, $target)) {
                 continue;
             }
-            if ($target->domainId === null && $node->parentDomainId === null) {
-                // The root of the tree is the repository itself at the top of the repository.
+            if ($this->isTheRootOfTheTarget($node, $target)) {
+                // The domain of the target itself is the place the target lives in, and not a
+                // member of it. At the top of the repository that domain is the root of the tree,
+                // and a repository is not published or hidden by the rules of its own domains.
                 continue;
             }
-            $members[] = $node;
-        }
-        return $members;
-    }
-
-    /**
-     * Whether two lists of the members of a projection hold the same members.
-     *
-     * The members are compared by their identity, not by their whole form: the visibility flag of
-     * a member is the very thing the comparison is about.
-     *
-     * @param array<int, mixed> $left The members of the first projection.
-     * @param array<int, mixed> $right The members of the second projection.
-     */
-    private function sameMembers(array $left, array $right): bool
-    {
-        if (count($left) !== count($right)) {
-            return false;
+            $raw = $this->levelOfDomain($rules, $tree, $node->domainId);
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+                return false;
+            }
         }
 
-        $identitiesOfRight = [];
-        foreach ($right as $member) {
-            $identitiesOfRight[$this->identityOf($member)] = true;
+        foreach ($repository->milestones() as $entry) {
+            $domainId = $entry->declaredDomainId();
+            if ($domainId === null) {
+                continue;
+            }
+            $node = $tree->find($domainId);
+            if ($node === null || !$this->isBelowTarget($tree, $node, $target)) {
+                continue;
+            }
+            $slug = $entry->declaredSlug() ?? '';
+            if ($slug === '') {
+                continue;
+            }
+            if ($target->isMilestone() && $slug !== $target->milestoneSlug) {
+                continue;
+            }
+            $raw = $this->levelOfMilestone($rules, $tree, $domainId, $slug);
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+                return false;
+            }
         }
 
-        foreach ($left as $member) {
-            if (!isset($identitiesOfRight[$this->identityOf($member)])) {
+        foreach ($repository->tickets() as $entry) {
+            $ticketId = $entry->ticketId;
+            $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket((string) $ticketId);
+            $node = $domainId === null ? null : $tree->find($domainId);
+            if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
+                continue;
+            }
+            $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
+            if ($target->isMilestone() && $milestoneSlug !== $target->milestoneSlug) {
+                continue;
+            }
+            $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
+            $raw = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
                 return false;
             }
         }
@@ -181,22 +215,33 @@ final class ProjectionService
     }
 
     /**
-     * The identity of a member of a projection.
+     * Whether a node is withheld from the viewer in part or in whole.
      *
-     * @param mixed $member The member of the projection.
+     * @param DisclosureLevel $raw The level the rules declare for the node.
+     * @param DisclosureLevel $effective The level of the node, as the viewer sees it.
+     * @param bool $authenticated Whether the viewer is authenticated.
      */
-    private function identityOf(mixed $member): string
-    {
-        if ($member instanceof ProjectionItem) {
-            return 'item:' . $member->id;
+    private function isWithheld(
+        DisclosureLevel $raw,
+        DisclosureLevel $effective,
+        bool $authenticated,
+    ): bool {
+        if ($effective->isHidden()) {
+            // The private nodes are withheld from the viewers who may not see them. The full
+            // view of the authenticated viewer holds them.
+            return !$authenticated;
         }
-        if ($member instanceof ProjectionMilestone) {
-            return 'milestone:' . $member->path . ':' . $member->slug;
+        if (!$effective->showsLists()) {
+            // The node is counted in the aggregates and not listed.
+            return true;
         }
-        if ($member instanceof ProjectionNode) {
-            return 'node:' . $member->domainId;
+        if (!$authenticated && $raw->showsFullText()) {
+            // The full text is withheld from the anonymous viewer. The level the rules declare
+            // is the one that matters here: the cap of the anonymous viewer hides the full text
+            // of a node whose level is `full_open`.
+            return true;
         }
-        return 'unknown';
+        return false;
     }
 
     /**
@@ -210,14 +255,14 @@ final class ProjectionService
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
-     * @param bool $complete Whether the projection is the full view.
+     * @param bool $authenticated Whether the viewer is authenticated.
      */
     private function ticketProjection(
         ILedgerRepository $repository,
         DomainTree $tree,
         FrontTarget $target,
         array $rules,
-        bool $complete,
+        bool $authenticated,
     ): ?Projection {
         $ticketId = $target->ticketId;
         if ($ticketId === null) {
@@ -248,9 +293,15 @@ final class ProjectionService
             }
         }
 
-        // The ticket is published or it is not. A ticket that the rules do not publish is a path
-        // that addresses nothing in the unauthenticated view.
-        if (!$complete && !$this->isPublished($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId)) {
+        $level = $this->effectiveLevel(
+            $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId),
+            $authenticated,
+        );
+
+        // A ticket below `summary_open` has no page: it contributes its counts to the aggregates
+        // of its subtree and nothing else. A path that addresses it directly answers a 404, so
+        // that the front does not show a ticket the viewer may not read.
+        if (!$level->showsLists()) {
             return null;
         }
 
@@ -268,6 +319,8 @@ final class ProjectionService
                 (int) $entry->watermark,
                 $state,
                 $labels,
+                $level,
+                $this->instructionOf($entry, $level, $authenticated),
             ),
         ];
 
@@ -275,13 +328,21 @@ final class ProjectionService
         if ($milestoneSlug !== null && $node !== null) {
             $milestone = $repository->milestoneOf($domainId ?? '', $milestoneSlug);
             if ($milestone !== null) {
+                $milestoneLevel = $this->effectiveLevel(
+                    $this->levelOfMilestone($rules, $tree, $domainId ?? '', $milestoneSlug),
+                    $authenticated,
+                );
                 $milestones[] = new ProjectionMilestone(
                     $milestoneSlug,
                     $this->displayNameOf($milestone, $milestoneSlug),
                     $domainId ?? '',
                     $this->pathOf($tree, $node) . '/' . $milestoneSlug,
                     $this->titleOf($milestone),
-                    $complete,
+                    !$milestoneLevel->isHidden(),
+                    $milestoneLevel,
+                    // The note belongs to the page of the milestone itself. The milestone of the
+                    // context of a ticket carries no note.
+                    null,
                 );
             }
         }
@@ -293,6 +354,10 @@ final class ProjectionService
                 if (!$this->isOnTheChainOf($tree, $candidate, $node)) {
                     continue;
                 }
+                $candidateLevel = $this->effectiveLevel(
+                    $this->levelOfDomain($rules, $tree, $candidate->domainId),
+                    $authenticated,
+                );
                 $nodes[] = new ProjectionNode(
                     $candidate->domainId,
                     $candidate->slug,
@@ -301,7 +366,8 @@ final class ProjectionService
                     $this->pathOf($tree, $candidate),
                     $candidate->state,
                     $this->mountRepositoryOf($candidate),
-                    $complete,
+                    !$candidateLevel->isHidden(),
+                    $candidateLevel,
                 );
             }
         }
@@ -311,9 +377,76 @@ final class ProjectionService
             $nodes,
             $milestones,
             $items,
-            $complete,
+            $this->isTicketComplete($repository, $tree, $target, $rules, $authenticated, $level),
             $this->history($repository, $ticketId),
+            $level,
+            $this->totalsOfTicket($state),
         );
+    }
+
+    /**
+     * Whether the page of a ticket holds everything the repository holds of that ticket.
+     *
+     * The page of a ticket is about the one ticket, and not about the subtree it lives in: the
+     * completeness of the page is the completeness of the ticket itself. The milestone and the
+     * domain of the ticket are the context of the page, and they are cut by their own levels.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     * @param DisclosureLevel $level The level of the ticket, as the viewer sees it.
+     */
+    private function isTicketComplete(
+        ILedgerRepository $repository,
+        DomainTree $tree,
+        FrontTarget $target,
+        array $rules,
+        bool $authenticated,
+        DisclosureLevel $level,
+    ): bool {
+        if ($this->isWithheld($level, $level, $authenticated)) {
+            return false;
+        }
+        $ticketId = $target->ticketId;
+        if ($ticketId === null) {
+            return false;
+        }
+        $domainId = $repository->domainOfTicket($ticketId);
+        $milestoneSlug = $repository->milestoneOfTicket($ticketId);
+        if ($milestoneSlug !== null && $domainId !== null) {
+            $raw = $this->levelOfMilestone($rules, $tree, $domainId, $milestoneSlug);
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+                return false;
+            }
+        }
+        if ($domainId !== null) {
+            $raw = $this->levelOfDomain($rules, $tree, $domainId);
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The aggregates of a ticket: the vitals of the one ticket.
+     *
+     * @param string $state The state of the ticket.
+     *
+     * @return array<string, mixed>
+     */
+    private function totalsOfTicket(string $state): array
+    {
+        return [
+            'total' => 1,
+            'completed' => $state === 'accepted' ? 1 : 0,
+            'cancelled' => $state === 'cancelled' ? 1 : 0,
+            'by_status' => $state === '' ? [] : [$state => 1],
+            'by_milestone' => [],
+            'by_domain' => [],
+        ];
     }
 
     /**
@@ -374,7 +507,7 @@ final class ProjectionService
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
-     * @param bool $complete Whether the projection is the full view.
+     * @param bool $authenticated Whether the viewer is authenticated.
      *
      * @return ProjectionNode[]
      */
@@ -383,16 +516,20 @@ final class ProjectionService
         DomainTree $tree,
         FrontTarget $target,
         array $rules,
-        bool $complete,
+        bool $authenticated,
     ): array {
         $nodes = [];
         foreach ($tree->all() as $node) {
             if (!$this->isBelowTarget($tree, $node, $target)) {
                 continue;
             }
-            $visible = $complete || $this->isPublished($rules, $tree, $node->domainId, null, null);
-            if (!$complete && !$visible) {
-                // A node that the rules do not publish is not part of the unauthenticated view.
+            $level = $this->effectiveLevel(
+                $this->levelOfDomain($rules, $tree, $node->domainId),
+                $authenticated,
+            );
+            if ($level->isHidden()) {
+                // A node that the rules do not publish is not part of the view of the viewers who
+                // may not see it.
                 continue;
             }
             $nodes[] = new ProjectionNode(
@@ -403,7 +540,8 @@ final class ProjectionService
                 $this->pathOf($tree, $node),
                 $node->state,
                 $this->mountRepositoryOf($node),
-                $visible,
+                true,
+                $level,
             );
         }
         return $nodes;
@@ -416,7 +554,7 @@ final class ProjectionService
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
-     * @param bool $complete Whether the projection is the full view.
+     * @param bool $authenticated Whether the viewer is authenticated.
      *
      * @return ProjectionMilestone[]
      */
@@ -425,7 +563,7 @@ final class ProjectionService
         DomainTree $tree,
         FrontTarget $target,
         array $rules,
-        bool $complete,
+        bool $authenticated,
     ): array {
         $milestones = [];
         foreach ($repository->milestones() as $entry) {
@@ -447,8 +585,11 @@ final class ProjectionService
                     continue;
                 }
             }
-            $visible = $complete || $this->isPublished($rules, $tree, $domainId, null, $slug);
-            if (!$complete && !$visible) {
+            $level = $this->effectiveLevel(
+                $this->levelOfMilestone($rules, $tree, $domainId, $slug),
+                $authenticated,
+            );
+            if ($level->isHidden()) {
                 continue;
             }
             $milestones[] = new ProjectionMilestone(
@@ -457,7 +598,13 @@ final class ProjectionService
                 $domainId,
                 $this->pathOf($tree, $node) . '/' . $slug,
                 $this->titleOf($entry),
-                $visible,
+                true,
+                $level,
+                // The note belongs to the page of the milestone itself. A list of milestones
+                // carries no note, on no level.
+                $target->isMilestone() && $slug === $target->milestoneSlug
+                    ? $this->noteOf($entry, $level, $authenticated)
+                    : null,
             );
         }
         return $milestones;
@@ -470,11 +617,14 @@ final class ProjectionService
      * work are not shown, because they are the raw material of the audit trail and the front
      * shows the state of the work, not the trail.
      *
+     * An item whose level is below `summary_open` is not listed: it contributes its counts to the
+     * aggregates of the subtree and nothing else.
+     *
      * @param ILedgerRepository $repository The repository.
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
-     * @param bool $complete Whether the projection is the full view.
+     * @param bool $authenticated Whether the viewer is authenticated.
      *
      * @return ProjectionItem[]
      */
@@ -483,7 +633,7 @@ final class ProjectionService
         DomainTree $tree,
         FrontTarget $target,
         array $rules,
-        bool $complete,
+        bool $authenticated,
     ): array {
         $items = [];
         foreach ($repository->tickets() as $entry) {
@@ -497,7 +647,17 @@ final class ProjectionService
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
             $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
 
-            if (!$complete && !$this->isPublished($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId)) {
+            $level = $this->effectiveLevel(
+                $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId),
+                $authenticated,
+            );
+            if ($level->isHidden()) {
+                // A ticket that the rules do not publish is not part of the view of the viewers
+                // who may not see it.
+                continue;
+            }
+            if (!$level->showsLists()) {
+                // A ticket below `summary_open` is counted in the aggregates and not listed.
                 continue;
             }
             // The target may be a milestone: only the tickets of that milestone are part of it.
@@ -517,9 +677,300 @@ final class ProjectionService
                 (int) $entry->watermark,
                 $state,
                 $labels,
+                $level,
+                // The instruction belongs to the page of the ticket itself. A list of tickets
+                // carries no instruction, on no level.
+                null,
             );
         }
         return $items;
+    }
+
+    /**
+     * The aggregates of the subtree of the target.
+     *
+     * The counts are computed over the whole subtree of the target, whatever the levels below it
+     * are: a subtree whose level is `full_closed` still contributes its counts. The private
+     * tickets are excluded from the aggregates of the viewers who may not see them.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     *
+     * @return array<string, mixed>
+     */
+    private function totals(
+        ILedgerRepository $repository,
+        DomainTree $tree,
+        FrontTarget $target,
+        array $rules,
+        bool $authenticated,
+    ): array {
+        $total = 0;
+        $completed = 0;
+        $cancelled = 0;
+        $byStatus = [];
+        $byMilestone = [];
+        $byDomain = [];
+
+        foreach ($repository->tickets() as $entry) {
+            $ticketId = $entry->ticketId;
+            $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket((string) $ticketId);
+            $node = $domainId === null ? null : $tree->find($domainId);
+            if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
+                continue;
+            }
+            $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
+            if ($target->isMilestone() && $milestoneSlug !== $target->milestoneSlug) {
+                continue;
+            }
+
+            $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
+            $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
+
+            $level = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
+            if ($level->isHidden() && !$authenticated) {
+                // A private ticket is not counted for the viewers who may not see it.
+                continue;
+            }
+
+            $total++;
+            if ($state === 'accepted') {
+                $completed++;
+            }
+            if ($state === 'cancelled') {
+                $cancelled++;
+            }
+            if ($state !== '') {
+                $byStatus[$state] = ($byStatus[$state] ?? 0) + 1;
+            }
+
+            if ($milestoneSlug !== null) {
+                $this->countInto($byMilestone, $milestoneSlug, $state);
+            }
+            if ($node !== null) {
+                $this->countInto($byDomain, $this->pathOf($tree, $node), $state);
+            }
+        }
+
+        return [
+            'total' => $total,
+            'completed' => $completed,
+            'cancelled' => $cancelled,
+            'by_status' => $byStatus,
+            'by_milestone' => $byMilestone,
+            'by_domain' => $byDomain,
+        ];
+    }
+
+    /**
+     * Counts a ticket into a group of the aggregates.
+     *
+     * @param array<string, array<string, mixed>> $groups The groups of the aggregates.
+     * @param string $key The key of the group.
+     * @param string $state The state of the ticket.
+     */
+    private function countInto(array &$groups, string $key, string $state): void
+    {
+        if (!isset($groups[$key])) {
+            $groups[$key] = [
+                'total' => 0,
+                'completed' => 0,
+                'cancelled' => 0,
+                'by_status' => [],
+            ];
+        }
+        $groups[$key]['total']++;
+        if ($state === 'accepted') {
+            $groups[$key]['completed']++;
+        }
+        if ($state === 'cancelled') {
+            $groups[$key]['cancelled']++;
+        }
+        if ($state !== '') {
+            $statuses = $groups[$key]['by_status'];
+            $statuses[$state] = ($statuses[$state] ?? 0) + 1;
+            $groups[$key]['by_status'] = $statuses;
+        }
+    }
+
+    /**
+     * The disclosure level of the target of the projection.
+     *
+     * The top of the repository takes the level of the root domain when the root domain is
+     * published, and the most open level among the nodes it holds otherwise. A domain and a
+     * milestone have their own level.
+     *
+     * @param DomainTree $tree The domain tree.
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param FrontTarget $target The target.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     * @param ProjectionNode[] $nodes The nodes of the projection.
+     * @param ProjectionMilestone[] $milestones The milestones of the projection.
+     * @param ProjectionItem[] $items The items of the projection.
+     */
+    private function levelOfTarget(
+        DomainTree $tree,
+        array $rules,
+        FrontTarget $target,
+        bool $authenticated,
+        array $nodes,
+        array $milestones,
+        array $items,
+    ): DisclosureLevel {
+        if ($target->isDomain() && $target->domainId !== null) {
+            return $this->effectiveLevel(
+                $this->levelOfDomain($rules, $tree, $target->domainId),
+                $authenticated,
+            );
+        }
+        if ($target->isMilestone() && $target->domainId !== null && $target->milestoneSlug !== null) {
+            return $this->effectiveLevel(
+                $this->levelOfMilestone($rules, $tree, $target->domainId, $target->milestoneSlug),
+                $authenticated,
+            );
+        }
+
+        // The top of the repository: the level of the root domain when it is published, and the
+        // most open level among the members otherwise. The root domain holds the repository
+        // itself, so its rule governs the whole page.
+        $root = $tree->root();
+        if ($root !== null) {
+            $rootLevel = $this->effectiveLevel(
+                $this->levelOfDomain($rules, $tree, $root->domainId),
+                $authenticated,
+            );
+            if (!$rootLevel->isHidden()) {
+                return $rootLevel;
+            }
+        }
+
+        $level = null;
+        foreach ([$nodes, $milestones, $items] as $members) {
+            foreach ($members as $member) {
+                $candidate = $member->level;
+                if ($candidate === null || $candidate->isHidden()) {
+                    continue;
+                }
+                if ($level === null || $candidate->rank() > $level->rank()) {
+                    $level = $candidate;
+                }
+            }
+        }
+        return $level ?? DisclosureLevel::hidden();
+    }
+
+    /**
+     * The level of a domain, as the rules declare it.
+     *
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param DomainTree $tree The domain tree.
+     * @param string $domainId The identity of the domain.
+     */
+    private function levelOfDomain(array $rules, DomainTree $tree, string $domainId): DisclosureLevel
+    {
+        $evaluator = new VisibilityEvaluator(
+            VisibilitySubject::TYPE_DOMAIN,
+            $domainId,
+            $domainId,
+        );
+        return $evaluator->evaluate($rules, $tree)['level'];
+    }
+
+    /**
+     * The level of a milestone, as the rules declare it.
+     *
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param DomainTree $tree The domain tree.
+     * @param string $domainId The identity of the domain of the milestone.
+     * @param string $slug The slug of the milestone.
+     */
+    private function levelOfMilestone(
+        array $rules,
+        DomainTree $tree,
+        string $domainId,
+        string $slug,
+    ): DisclosureLevel {
+        $evaluator = new VisibilityEvaluator(
+            VisibilitySubject::TYPE_MILESTONE,
+            $slug,
+            $domainId,
+            null,
+            $slug,
+        );
+        return $evaluator->evaluate($rules, $tree)['level'];
+    }
+
+    /**
+     * The level of a ticket, as the rules declare it.
+     *
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param DomainTree $tree The domain tree.
+     * @param string|null $domainId The domain of the ticket.
+     * @param array<int, string> $labels The labels of the ticket.
+     * @param string|null $milestone The milestone of the ticket.
+     * @param string|null $ticketId The identity of the ticket.
+     */
+    private function levelOfTicket(
+        array $rules,
+        DomainTree $tree,
+        ?string $domainId,
+        array $labels,
+        ?string $milestone,
+        ?string $ticketId,
+    ): DisclosureLevel {
+        if ($ticketId === null) {
+            return $this->levelOfDomain($rules, $tree, $domainId ?? '');
+        }
+        $evaluator = new VisibilityEvaluator(
+            VisibilitySubject::TYPE_TICKET,
+            $ticketId,
+            $domainId,
+            $labels === [] ? null : $labels[0],
+            $milestone,
+        );
+        return $evaluator->evaluate($rules, $tree)['level'];
+    }
+
+    /**
+     * The level of a node, as the viewer sees it.
+     *
+     * The anonymous viewer never sees more than `summary_open`, whatever the level says. The
+     * authenticated viewer sees every node at its own level, and the private nodes at the
+     * summary level: the full view holds every node of the repository (spec 9.1).
+     *
+     * @param DisclosureLevel $level The level the rules declare.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     */
+    private function effectiveLevel(DisclosureLevel $level, bool $authenticated): DisclosureLevel
+    {
+        if (!$authenticated) {
+            return $level->cappedBy(DisclosureLevel::anonymousCap());
+        }
+        if ($level->isHidden()) {
+            return DisclosureLevel::of(DisclosureLevel::SUMMARY_OPEN);
+        }
+        return $level;
+    }
+
+    /**
+     * Whether the node is the domain the target lives in, and not a member of it.
+     *
+     * The domain of the target is the place the target lives in. At the top of the repository it
+     * is the root of the tree, and a repository is not published or hidden by the rules of its own
+     * domains.
+     *
+     * @param DomainNode $node The node of the tree.
+     * @param FrontTarget $target The target.
+     */
+    private function isTheRootOfTheTarget(DomainNode $node, FrontTarget $target): bool
+    {
+        if ($target->domainId !== null) {
+            return $node->domainId === $target->domainId;
+        }
+        return $node->parentDomainId === null;
     }
 
     /**
@@ -541,9 +992,10 @@ final class ProjectionService
             return false;
         }
         if ($target->isMilestone()) {
-            return $this->isPublished($rules, $tree, $target->domainId, null, $target->milestoneSlug);
+            return !$this->levelOfMilestone($rules, $tree, $target->domainId, $target->milestoneSlug ?? '')
+                ->isHidden();
         }
-        return $this->isPublished($rules, $tree, $target->domainId, null, null);
+        return !$this->levelOfDomain($rules, $tree, $target->domainId)->isHidden();
     }
 
     /**
@@ -564,41 +1016,6 @@ final class ProjectionService
             return true;
         }
         return $tree->isAncestorOf($target->domainId, $node->domainId);
-    }
-
-    /**
-     * Whether the subject is published by the rules.
-     *
-     * The evaluation order is by specificity, and the first level that matches wins. On a
-     * conflict inside the winning level, private wins (spec 9.3).
-     *
-     * @param VisibilityRule[] $rules The visibility rules.
-     * @param DomainTree $tree The domain tree.
-     * @param string|null $domainId The domain of the subject.
-     * @param array<int, string>|null $labels The labels of the subject.
-     * @param string|null $milestone The milestone of the subject.
-     * @param string|null $ticketId The ticket of the subject.
-     */
-    private function isPublished(
-        array $rules,
-        DomainTree $tree,
-        ?string $domainId,
-        ?array $labels = null,
-        ?string $milestone = null,
-        ?string $ticketId = null,
-    ): bool {
-        // The subject of the evaluation is the ticket when the item belongs to one, and the
-        // domain otherwise. The context carries the domain, the label and the milestone of the
-        // item, so that the evaluator can walk the specificity ladder (spec 9.3).
-        $evaluator = new VisibilityEvaluator(
-            $ticketId === null ? VisibilitySubject::TYPE_DOMAIN : VisibilitySubject::TYPE_TICKET,
-            $ticketId ?? ($domainId ?? ''),
-            $domainId,
-            $labels === null || $labels === [] ? null : $labels[0],
-            $milestone,
-        );
-        $outcome = $evaluator->evaluate($rules, $tree);
-        return $outcome['visible'];
     }
 
     /**
@@ -628,6 +1045,52 @@ final class ProjectionService
         // to the destination of the transfer is the authority, because the authority moves
         // together with the delegation (domain design 5 and 7.1).
         return $node->authorityRepository;
+    }
+
+    /**
+     * The instruction of a ticket, when the model allows it.
+     *
+     * The instruction is shown only to an authenticated viewer and only on a node whose level is
+     * `full_open`. It never appears in any other projection, JSON or HTML, and it is never
+     * carried beside a count of its length.
+     *
+     * @param Entry $entry The entry of the ticket.
+     * @param DisclosureLevel $level The level of the ticket, as the viewer sees it.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     */
+    private function instructionOf(Entry $entry, DisclosureLevel $level, bool $authenticated): ?string
+    {
+        if (!$authenticated || !$level->showsFullText()) {
+            return null;
+        }
+        $value = $entry->payload['instruction'] ?? null;
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        return $value;
+    }
+
+    /**
+     * The progress note of a milestone, when the model allows it.
+     *
+     * The note is shown only to an authenticated viewer and only on a node whose level is
+     * `full_open`. It never appears in any other projection, JSON or HTML, and it is never
+     * carried beside a count of its length.
+     *
+     * @param Entry $entry The entry of the milestone.
+     * @param DisclosureLevel $level The level of the milestone, as the viewer sees it.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     */
+    private function noteOf(Entry $entry, DisclosureLevel $level, bool $authenticated): ?string
+    {
+        if (!$authenticated || !$level->showsFullText()) {
+            return null;
+        }
+        $value = $entry->payload['note'] ?? null;
+        if (!is_string($value) || $value === '') {
+            return null;
+        }
+        return $value;
     }
 
     /**

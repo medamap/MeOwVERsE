@@ -184,6 +184,39 @@ DECISIONS = {
             "decided_in": "conformance.md#第7章-74",
         },
     ],
+    "front.levels.golden.json": [
+        {
+            "id": "tower-front-disclosure-levels-v1",
+            "item": "The disclosure levels of a node: `full_closed` (the aggregates only), "
+                    "`progress_open` (the aggregates and the rates), `summary_open` (the "
+                    "aggregates, the rates and the lists) and `full_open` (the instruction of "
+                    "the ticket and the note of the milestone). An anonymous viewer never sees "
+                    "more than `summary_open`.",
+            "decided_in": "conformance.md#第7章",
+        },
+        {
+            "id": "tower-front-disclosure-conflict-v1",
+            "item": "On a conflict at the winning level of the specificity ladder, the more "
+                    "closed side wins: private beats full_closed, full_closed beats "
+                    "progress_open, progress_open beats summary_open and summary_open beats "
+                    "full_open.",
+            "decided_in": "conformance.md#第7章",
+        },
+        {
+            "id": "tower-front-disclosure-legacy-v1",
+            "item": "The legacy values keep working: `public` means `summary_open` and `private` "
+                    "means that the node does not appear at all, not even in the aggregates.",
+            "decided_in": "conformance.md#第7章",
+        },
+        {
+            "id": "tower-front-disclosure-text-v1",
+            "item": "The instruction of a ticket and the note of a milestone are carried only at "
+                    "`full_open` and only for an authenticated viewer. They appear in no other "
+                    "projection, JSON or HTML, and they are never carried beside a count of "
+                    "their length.",
+            "decided_in": "conformance.md#第7章",
+        },
+    ],
 }
 
 # The files of the fixture set that the manifest records, in the order they appear in it.
@@ -196,6 +229,7 @@ MANIFEST_FILES = [
     ("rules.cases.json", "rules.cases"),
     ("lease.golden.json", "lease.golden"),
     ("front.golden.json", "front.golden"),
+    ("front.levels.golden.json", "front.levels.golden"),
 ]
 
 

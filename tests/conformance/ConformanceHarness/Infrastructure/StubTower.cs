@@ -789,7 +789,35 @@ public sealed class StubTower : IDisposable
         // The credential of the human front decides whether the answer is the public projection
         // or the full view. The reference tower knows one session token.
         var token = context.Request.Headers["Authorization"]?.Replace("Bearer ", "") ?? "";
-        var complete = token == FrontSessionToken;
+        var authenticated = token == FrontSessionToken;
+
+        // The level of the target: the level of the domain or the milestone it addresses, and the
+        // most open level among the members for the top of the repository.
+        var targetLevel = TargetLevel(ledger, target, authenticated);
+
+        // A ticket below `summary_open` has no page: a path that addresses it directly answers a
+        // 404.
+        if (target.Kind == "ticket" && target.TicketId is not null)
+        {
+            var entry = ledger.Entries.FirstOrDefault(candidate =>
+                candidate.Kind == "ticket" && candidate.TicketId == target.TicketId);
+            if (entry is null)
+            {
+                Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
+            var ticketDomain = entry.Payload?["domain_id"]?.GetValue<string>()
+                ?? (ledger.TicketDomains.TryGetValue(target.TicketId, out var known) ? known : null);
+            var labels = LabelsOf(ledger, target.TicketId);
+            var milestone = MilestoneOf(ledger, target.TicketId);
+            var raw = RawLevel(ledger, ticketDomain, target.TicketId, labels, milestone);
+            var effective = EffectiveLevel(raw, authenticated);
+            if (!ShowsLists(effective))
+            {
+                Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
+        }
 
         var projection = new JsonObject
         {
@@ -800,30 +828,42 @@ public sealed class StubTower : IDisposable
                 ["path"] = target.Path,
                 ["domain_id"] = target.DomainId,
                 ["domain_path"] = target.DomainPath,
-                ["milestone"] = target.Milestone
+                ["milestone"] = target.Milestone,
+                ["level"] = targetLevel
             },
-            ["complete"] = complete,
+            ["complete"] = false,
             ["domains"] = new JsonArray(),
             ["milestones"] = new JsonArray(),
             ["items"] = new JsonArray()
         };
 
+        if (target.Kind == "ticket" && target.TicketId is not null)
+        {
+            projection["target"]!["ticket_id"] = target.TicketId;
+            projection["target"]!["ticket_number"] = target.TicketNumber;
+        }
+
         var domains = (JsonArray)projection["domains"]!;
         var milestones = (JsonArray)projection["milestones"]!;
         var items = (JsonArray)projection["items"]!;
 
+        var withheld = false;
+
         foreach (var node in ledger.Domains)
         {
             if (!IsBelowTarget(ledger, node, target)) continue;
-            var published = complete || IsPublished(ledger, node.DomainId, null, null, null);
-            if (!complete && !published) continue;
+            var raw = RawLevel(ledger, node.DomainId, null, null, null);
+            var level = EffectiveLevel(raw, authenticated);
+            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            if (level == "private") continue;
             var wire = new JsonObject
             {
                 ["domain_id"] = node.DomainId,
                 ["slug"] = node.Slug,
                 ["display_name"] = node.DisplayName,
                 ["path"] = PathOf(ledger, node),
-                ["state"] = ledger.DomainStates.TryGetValue(node.DomainId, out var state) ? state : "active"
+                ["state"] = ledger.DomainStates.TryGetValue(node.DomainId, out var state) ? state : "active",
+                ["level"] = level
             };
             if (node.ParentDomainId is not null) wire["parent_domain_id"] = node.ParentDomainId;
             if (ledger.DomainStates.TryGetValue(node.DomainId, out var nodeState) && nodeState == "mounted")
@@ -839,16 +879,24 @@ public sealed class StubTower : IDisposable
             var node = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is null || !IsBelowTarget(ledger, node, target)) continue;
             if (target.Kind == "milestone" && (slug != target.Milestone || domainId != target.DomainId)) continue;
-            var published = complete || IsPublished(ledger, domainId, null, null, slug);
-            if (!complete && !published) continue;
+            var raw = RawLevel(ledger, domainId, null, null, slug);
+            var level = EffectiveLevel(raw, authenticated);
+            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            if (level == "private") continue;
             var wire = new JsonObject
             {
                 ["slug"] = slug,
                 ["display_name"] = entry.Payload?["display_name"]?.GetValue<string>() ?? slug,
                 ["domain_id"] = domainId,
-                ["path"] = PathOf(ledger, node) + "/" + slug
+                ["path"] = PathOf(ledger, node) + "/" + slug,
+                ["level"] = level
             };
             if (entry.Payload?["title"] is { } title) wire["title"] = title.GetValue<string>();
+            // The note belongs to the page of the milestone itself. A list of milestones carries
+            // no note, on no level.
+            if (target.Kind == "milestone" && slug == target.Milestone
+                && authenticated && level == "full_open" && entry.Payload?["note"] is { } note)
+                wire["note"] = note.GetValue<string>();
             milestones.Add(wire);
         }
 
@@ -863,8 +911,11 @@ public sealed class StubTower : IDisposable
 
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
-            var published = complete || IsPublished(ledger, domainId, ticketId, labels, milestone);
-            if (!complete && !published) continue;
+            var raw = RawLevel(ledger, domainId, ticketId, labels, milestone);
+            var level = EffectiveLevel(raw, authenticated);
+            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            if (level == "private") continue;
+            if (!ShowsLists(level)) continue;
             if (target.Kind == "milestone" && milestone != target.Milestone) continue;
 
             var wire = new JsonObject
@@ -873,7 +924,8 @@ public sealed class StubTower : IDisposable
                 ["kind"] = entry.Kind,
                 ["title"] = entry.Payload?["title"]?.GetValue<string>() ?? "",
                 ["watermark"] = entry.Watermark,
-                ["ticket_id"] = ticketId
+                ["ticket_id"] = ticketId,
+                ["level"] = level
             };
             if (domainId is not null) wire["domain_id"] = domainId;
             if (node is not null) wire["domain_path"] = PathOf(ledger, node);
@@ -882,20 +934,118 @@ public sealed class StubTower : IDisposable
             var state = StateOf(ledger, ticketId);
             if (state.Length > 0) wire["state"] = state;
             if (labels.Count > 0) wire["labels"] = new JsonArray(labels.Select(label => (JsonNode)label!).ToArray());
+            // The instruction belongs to the page of the ticket itself. A list of tickets carries
+            // no instruction, on no level.
+            if (target.Kind == "ticket" && ticketId == target.TicketId
+                && authenticated && level == "full_open" && entry.Payload?["instruction"] is { } instruction)
+                wire["instruction"] = instruction.GetValue<string>();
             items.Add(wire);
         }
 
+        // The aggregates of the subtree of the target. The counts are computed over the whole
+        // subtree, whatever the levels below it are, and the private tickets are excluded from
+        // the aggregates of the viewers who may not see them.
+        var total = 0;
+        var completed = 0;
+        var cancelled = 0;
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "ticket"))
+        {
+            var ticketId = entry.TicketId;
+            if (ticketId is null) continue;
+            var domainId = entry.Payload?["domain_id"]?.GetValue<string>()
+                ?? (ledger.TicketDomains.TryGetValue(ticketId, out var known) ? known : null);
+            var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
+            if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
+            if (target.Kind == "milestone" && MilestoneOf(ledger, ticketId) != target.Milestone) continue;
+
+            var labels = LabelsOf(ledger, ticketId);
+            var milestone = MilestoneOf(ledger, ticketId);
+            var raw = RawLevel(ledger, domainId, ticketId, labels, milestone);
+            if (raw == "private" && !authenticated) continue;
+
+            total++;
+            var state = StateOf(ledger, ticketId);
+            if (state == "accepted") completed++;
+            if (state == "cancelled") cancelled++;
+        }
+        projection["totals"] = new JsonObject
+        {
+            ["total"] = total,
+            ["completed"] = completed,
+            ["cancelled"] = cancelled
+        };
+
+        projection["complete"] = !withheld;
         Write(context.Response, 200, projection);
+    }
+
+    /// <summary>
+    /// The level of the target of the front request. The top of the repository takes the most
+    /// open level among the members it holds.
+    /// </summary>
+    private string TargetLevel(Ledger ledger, FrontTarget target, bool authenticated)
+    {
+        if (target.Kind == "domain" && target.DomainId is not null)
+            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, null), authenticated);
+        if (target.Kind == "milestone" && target.DomainId is not null && target.Milestone is not null)
+            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, target.Milestone), authenticated);
+        if (target.Kind == "ticket" && target.TicketId is not null)
+        {
+            var entry = ledger.Entries.FirstOrDefault(candidate =>
+                candidate.Kind == "ticket" && candidate.TicketId == target.TicketId);
+            var domainId = entry?.Payload?["domain_id"]?.GetValue<string>()
+                ?? (ledger.TicketDomains.TryGetValue(target.TicketId, out var known) ? known : null);
+            var labels = LabelsOf(ledger, target.TicketId);
+            var milestone = MilestoneOf(ledger, target.TicketId);
+            return EffectiveLevel(RawLevel(ledger, domainId, target.TicketId, labels, milestone), authenticated);
+        }
+
+        var mostOpen = "private";
+        foreach (var node in ledger.Domains)
+        {
+            var level = EffectiveLevel(RawLevel(ledger, node.DomainId, null, null, null), authenticated);
+            if (Array.IndexOf(DisclosureLadder, level) > Array.IndexOf(DisclosureLadder, mostOpen)) mostOpen = level;
+        }
+        return mostOpen;
+    }
+
+    /// <summary>The level the rules declare for a subject of the reference tower.</summary>
+    private string RawLevel(Ledger ledger, string? domainId, string? ticketId, List<string>? labels, string? milestone)
+    {
+        // The defect "front" ignores the rules and publishes everything, so that the suite can
+        // prove that it detects a tower that cuts nothing out of the public view.
+        if (_defect == "front") return "summary_open";
+        return EvaluateLevel(
+            ticketId is null ? "domain" : "ticket", ticketId ?? domainId ?? "",
+            domainId, labels is { Count: > 0 } ? labels[0] : null, milestone,
+            ledger.VisibilityRules, null).Level;
+    }
+
+    /// <summary>Whether the level shows the lists of the nodes.</summary>
+    private static bool ShowsLists(string level) => Array.IndexOf(DisclosureLadder, level) >= Array.IndexOf(DisclosureLadder, "summary_open");
+
+    /// <summary>Whether a node is withheld from the viewer in part or in whole.</summary>
+    private static bool IsWithheld(string raw, string level, bool authenticated)
+    {
+        if (level == "private") return !authenticated;
+        if (!ShowsLists(level)) return true;
+        if (!authenticated && raw == "full_open") return true;
+        return false;
     }
 
     /// <summary>The token of the session of the human front that the reference tower knows.</summary>
     private const string FrontSessionToken = "front-session-boss";
 
     /// <summary>The resolved target of a front request.</summary>
-    private sealed record FrontTarget(string Kind, string Repository, string Path, string? DomainId, string? DomainPath, string? Milestone);
+    private sealed record FrontTarget(string Kind, string Repository, string Path, string? DomainId,
+        string? DomainPath, string? Milestone, string? TicketId = null, int? TicketNumber = null);
 
     /// <summary>
     /// Resolves a path into a target, walking the registered tree greedily (domain design 3.2).
+    ///
+    /// The last segment of a path may carry the sigils of the URI grammar of the boss
+    /// (2026-12-15): a milestone behind `@` and a ticket behind `!`. The sigils name the
+    /// milestone and the ticket, and the position of a part never decides its type.
     /// </summary>
     private FrontTarget? ResolveTarget(Ledger ledger, string repository, string[] segments)
     {
@@ -905,9 +1055,40 @@ public sealed class StubTower : IDisposable
         var root = ledger.Domains.FirstOrDefault(node => node.ParentDomainId is null);
         if (root is null) return null;
 
+        // The reading of the last segment: the domain part, the milestone and the ticket.
+        var last = segments[^1];
+        var milestoneAt = last.IndexOf('@');
+        var ticketAt = last.IndexOf('!');
+        string? milestoneSlug = null;
+        int? ticketNumber = null;
+        var domainPart = last;
+        if (milestoneAt >= 0)
+        {
+            var end = ticketAt > milestoneAt ? ticketAt : last.Length;
+            milestoneSlug = last[(milestoneAt + 1)..end];
+            domainPart = last[..milestoneAt];
+        }
+        if (ticketAt >= 0)
+        {
+            var digits = last[(ticketAt + 1)..];
+            if (digits.Length == 0 || !digits.All(char.IsDigit)) return null;
+            ticketNumber = int.Parse(digits);
+            if (milestoneAt < 0) domainPart = last[..ticketAt];
+        }
+
+        var chain = segments.ToList();
+        chain[^1] = domainPart;
+
+        if (milestoneSlug is not null || ticketNumber is not null)
+        {
+            var resolved = ResolveSigil(ledger, repository, chain, milestoneSlug, ticketNumber);
+            if (resolved is null) return null;
+            return resolved;
+        }
+
         var node = root;
         var path = new List<string>();
-        var remaining = segments.ToList();
+        var remaining = chain.ToList();
         while (remaining.Count > 0)
         {
             var segment = remaining[0];
@@ -948,6 +1129,85 @@ public sealed class StubTower : IDisposable
             return null;
         }
         return new FrontTarget("domain", repository, string.Join('/', path), node.DomainId, string.Join('/', path), null);
+    }
+
+    /// <summary>
+    /// Resolves a path whose last segment carries a sigil (the URI grammar of the boss,
+    /// 2026-12-15). The chain of the domain slugs is walked greedily, exactly as the bare form
+    /// is walked, and the sigils then name the milestone and the ticket.
+    /// </summary>
+    private FrontTarget? ResolveSigil(Ledger ledger, string repository, List<string> chain,
+        string? milestoneSlug, int? ticketNumber)
+    {
+        var root = ledger.Domains.FirstOrDefault(node => node.ParentDomainId is null);
+        if (root is null) return null;
+
+        var node = root;
+        var path = new List<string>();
+        foreach (var slug in chain)
+        {
+            if (slug.Length == 0) continue;
+            var child = ledger.Domains.FirstOrDefault(candidate =>
+                candidate.ParentDomainId == node.DomainId && candidate.Slug == slug);
+            if (child is null) return null;
+            node = child;
+            path.Add(slug);
+        }
+
+        string? milestoneDomainId = null;
+        if (milestoneSlug is not null)
+        {
+            var candidates = ledger.Domains.Where(candidate =>
+                IsBelowTarget(ledger, candidate, new FrontTarget("domain", repository, "", candidate.DomainId, "", null))
+                && ledger.Entries.Any(entry =>
+                    entry.Kind == "milestone" &&
+                    entry.Payload?["domain_id"]?.GetValue<string>() == candidate.DomainId &&
+                    entry.Payload?["slug"]?.GetValue<string>() == milestoneSlug))
+                .Select(candidate => candidate.DomainId)
+                .ToArray();
+            if (candidates.Length != 1) return null;
+            milestoneDomainId = candidates[0];
+        }
+
+        if (ticketNumber is null)
+        {
+            if (milestoneSlug is null || milestoneDomainId is null) return null;
+            var milestoneNode = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == milestoneDomainId);
+            if (milestoneNode is null) return null;
+            return new FrontTarget("milestone", repository,
+                PathOf(ledger, milestoneNode) + "/" + milestoneSlug,
+                milestoneDomainId, PathOf(ledger, milestoneNode), milestoneSlug);
+        }
+
+        var ticketIds = ledger.Entries
+            .Where(entry => entry.Kind == "ticket" && entry.TicketId is not null)
+            .Select(entry => entry.TicketId!)
+            .Distinct()
+            .Where(ticketId => TrailingNumberOf(ticketId) == ticketNumber)
+            .ToArray();
+        if (ticketIds.Length != 1) return null;
+
+        var domainId = ledger.Entries
+            .Where(entry => entry.Kind == "ticket" && entry.TicketId == ticketIds[0])
+            .Select(entry => entry.Payload?["domain_id"]?.GetValue<string>())
+            .FirstOrDefault(candidate => candidate is not null);
+        var domainNode = domainId is null
+            ? null
+            : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
+
+        return new FrontTarget("ticket", repository,
+            domainNode is null ? "" : PathOf(ledger, domainNode),
+            domainId, domainNode is null ? "" : PathOf(ledger, domainNode),
+            milestoneSlug, ticketIds[0], ticketNumber);
+    }
+
+    /// <summary>The number the trailing digits of an identity name.</summary>
+    private static int? TrailingNumberOf(string identity)
+    {
+        var digits = new string(identity.SkipWhile(char.IsLetterOrDigit).Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
+        if (digits.Length == 0) return null;
+        var trimmed = digits.TrimStart('0');
+        return trimmed.Length == 0 ? 0 : int.Parse(trimmed);
     }
 
     /// <summary>Whether the node is at or below the target of the front request.</summary>
@@ -1076,8 +1336,13 @@ public sealed class StubTower : IDisposable
             subjectValue = parts.GetValueOrDefault("value", "");
         }
 
-        var (evaluated, visible) = EvaluateVisibility(subjectType, subjectValue, domainId, label, milestone, rules, _defect);
-        Write(context.Response, 200, new JsonObject { ["value"] = evaluated, ["visible"] = visible });
+        var (evaluated, level, visible) = EvaluateLevel(subjectType, subjectValue, domainId, label, milestone, rules, _defect);
+        Write(context.Response, 200, new JsonObject
+        {
+            ["value"] = evaluated,
+            ["visible"] = visible,
+            ["level"] = level
+        });
     }
 
     /// <summary>
@@ -1085,6 +1350,26 @@ public sealed class StubTower : IDisposable
     /// The first matching level wins. On a conflict inside a level, private wins.
     /// </summary>
     internal static (string Value, bool Visible) EvaluateVisibility(string subjectType, string subjectValue,
+        string? domainId, string? label, string? milestone,
+        IReadOnlyList<(string Type, string Value, string Result)> rules, string? defect = null)
+    {
+        var (value, _, _) = EvaluateLevel(subjectType, subjectValue, domainId, label, milestone, rules, defect);
+        return (value, value != "private");
+    }
+
+    /// <summary>
+    /// The evaluation of the visibility rules with the disclosure levels (TOWER-7-DISCLOSURE).
+    ///
+    /// The evaluation order is by specificity: an individual ticket beats a label, a label beats a
+    /// milestone, a milestone beats a domain, and the default of the repository beats nothing.
+    /// The first matching level wins. On a conflict at the winning level the more closed side
+    /// wins: private beats full_closed, full_closed beats progress_open, progress_open beats
+    /// summary_open and summary_open beats full_open.
+    ///
+    /// The legacy values keep working: `public` means `summary_open` and `private` means that
+    /// the node does not appear at all.
+    /// </summary>
+    internal static (string Value, string Level, bool Visible) EvaluateLevel(string subjectType, string subjectValue,
         string? domainId, string? label, string? milestone,
         IReadOnlyList<(string Type, string Value, string Result)> rules, string? defect = null)
     {
@@ -1105,7 +1390,8 @@ public sealed class StubTower : IDisposable
             if (value is null) continue;
             var matches = rules.Where(rule => rule.Type == level && rule.Value == value).ToArray();
             if (matches.Length == 0) continue;
-            return matches.Any(rule => rule.Result == "private") ? ("private", false) : ("public", true);
+            var decided = DecideLevel(matches.Select(match => match.Result));
+            return decided == "private" ? ("private", "private", false) : ("public", decided, true);
         }
 
         // Inheritance: a node without a domain rule falls back to the closest ancestor domain.
@@ -1116,10 +1402,50 @@ public sealed class StubTower : IDisposable
             {
                 var matches = rules.Where(rule => rule.Type == "domain" && rule.Value == ancestor).ToArray();
                 if (matches.Length > 0)
-                    return matches.Any(rule => rule.Result == "private") ? ("private", false) : ("public", true);
+                {
+                    var decided = DecideLevel(matches.Select(match => match.Result));
+                    return decided == "private" ? ("private", "private", false) : ("public", decided, true);
+                }
             }
         }
-        return ("private", false);
+        return ("private", "private", false);
+    }
+
+    /// <summary>
+    /// The ladder of the disclosure levels, from the most closed to the most open.
+    /// </summary>
+    internal static readonly string[] DisclosureLadder =
+        ["private", "full_closed", "progress_open", "summary_open", "full_open"];
+
+    /// <summary>
+    /// The more closed of the levels the rules declare. The legacy value `public` is
+    /// `summary_open`.
+    /// </summary>
+    internal static string DecideLevel(IEnumerable<string> results)
+    {
+        string? decided = null;
+        foreach (var result in results)
+        {
+            var level = result == "public" ? "summary_open" : result;
+            if (!DisclosureLadder.Contains(level)) level = "private";
+            if (decided is null || Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, decided))
+                decided = level;
+        }
+        return decided ?? "private";
+    }
+
+    /// <summary>
+    /// The level of a node as the viewer sees it. The anonymous viewer never sees more than
+    /// `summary_open`, whatever the level says.
+    /// </summary>
+    internal static string EffectiveLevel(string level, bool authenticated)
+    {
+        if (level == "private") return authenticated ? "summary_open" : "private";
+        if (authenticated) return level;
+        var capped = "summary_open";
+        return Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, capped)
+            ? level
+            : capped;
     }
 
     /// <summary>The parent domain id of a domain in the reference tree.</summary>
