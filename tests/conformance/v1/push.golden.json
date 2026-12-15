@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.1",
+  "conformance_version": "1.6.2",
   "fixture_id": "push.golden",
   "title": "Push request and response goldens",
   "spec_refs": [

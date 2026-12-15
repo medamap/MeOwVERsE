@@ -30,15 +30,20 @@ require_once $sourceRoot . '/Domain/Entries/CanonicalJson.php';
 
 (new MeOwVERsE\TowerPhp\Bootstrap\Autoloader($sourceRoot))->register();
 
-if ($argc !== 5) {
+if ($argc !== 5 && $argc !== 6) {
     fwrite(
         STDERR,
-        "usage: php tools/make_republished_ticket_push.php <entry-id> <ticket-id> <domain-id> <instruction>\n"
+        "usage: php tools/make_republished_ticket_push.php <entry-id> <ticket-id> <domain-id> <instruction> [status]\n"
     );
     exit(2);
 }
 
 [, $entryId, $ticketId, $domainId, $instruction] = $argv;
+// The state the re-publish carries. The production re-publish kept the state of the ticket, so
+// the default is the state the ticket already has. A re-publish may also move the ticket to
+// another state (TOWER-7-DISCLOSURE-4): the state of a ticket is the state of the newest entry
+// that carries one, so the re-publish wins.
+$status = $argc === 6 ? $argv[5] : 'new';
 
 // The re-publish carries the whole state of the ticket plus the instruction. The milestone key
 // is absent, exactly as the production re-publish omitted it.
@@ -47,7 +52,7 @@ $payload = [
     'instruction' => $instruction,
     'kind' => 'implement',
     'labels' => ['republished'],
-    'status' => 'new',
+    'status' => $status,
     'title' => 'The ticket that was published again',
 ];
 

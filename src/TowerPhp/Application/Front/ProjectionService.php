@@ -13,6 +13,7 @@ use MeOwVERsE\TowerPhp\Domain\Front\ProjectionItem;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionMilestone;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionNode;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
+use MeOwVERsE\TowerPhp\Domain\Repositories\LedgerIdentity;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainNode;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
 use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
@@ -40,6 +41,14 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
  *   the rates at `progress_open`, the lists at `summary_open`, and the instruction and the note
  *   at `full_open`,
  * - an anonymous viewer never sees more than `summary_open`, whatever the level says.
+ *
+ * The projection counts identities, not entries (TOWER-7-DISCLOSURE-4). The ledger is append
+ * only: publishing a ticket or a milestone again adds another entry, and the publish contract is
+ * "the newest entry is the current state; re-publishing updates in place". So a ticket appears
+ * exactly once, by its ticket id, and a milestone appears exactly once, by its domain id and its
+ * slug. Every field of a collapsed identity is taken from the newest entry that carries it: the
+ * semantics of `stateOfTicket()`, applied uniformly. An entry that omits a field does not erase
+ * it.
  *
  * The private level is the cut of the visibility, and it is applied to the viewers who may not
  * see the node: the anonymous viewer. The authenticated viewer is the full view (spec 9.1), and it
@@ -173,8 +182,8 @@ final class ProjectionService
             }
         }
 
-        foreach ($repository->milestones() as $entry) {
-            $domainId = $entry->declaredDomainId();
+        foreach ($repository->milestoneIdentities() as $milestone) {
+            $domainId = $milestone->domainId;
             if ($domainId === null) {
                 continue;
             }
@@ -182,7 +191,7 @@ final class ProjectionService
             if ($node === null || !$this->isBelowTarget($tree, $node, $target)) {
                 continue;
             }
-            $slug = $entry->declaredSlug() ?? '';
+            $slug = $milestone->slug ?? '';
             if ($slug === '') {
                 continue;
             }
@@ -195,9 +204,9 @@ final class ProjectionService
             }
         }
 
-        foreach ($repository->tickets() as $entry) {
-            $ticketId = $entry->ticketId;
-            $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket((string) $ticketId);
+        foreach ($repository->ticketIdentities() as $ticket) {
+            $ticketId = $ticket->ticketId;
+            $domainId = $ticket->domainId ?? ($ticketId === null ? null : $repository->domainOfTicket($ticketId));
             $node = $domainId === null ? null : $tree->find($domainId);
             if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
                 continue;
@@ -273,12 +282,17 @@ final class ProjectionService
 
         // The ticket the path named must exist. The resolver has already made sure that exactly
         // one ticket answers the number, but the ledger is the authority and it may have moved on.
-        $entry = $repository->ticketEntryOf($ticketId);
-        if ($entry === null) {
+        //
+        // The page is built from the merged view of the ticket, not from one of its entries: the
+        // ledger is append only, so a ticket that was published again holds several entries, and
+        // the page shows the ticket once, with the fields of the newest entry that carries them
+        // (TOWER-7-DISCLOSURE-4).
+        $identity = $repository->ticketIdentity($ticketId);
+        if ($identity === null) {
             return null;
         }
 
-        $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket($ticketId);
+        $domainId = $identity->domainId ?? $repository->domainOfTicket($ticketId);
         $milestoneSlug = $repository->milestoneOfTicket($ticketId);
         $labels = $repository->labelsOfTicket($ticketId);
         $state = $repository->stateOfTicket($ticketId);
@@ -315,15 +329,15 @@ final class ProjectionService
         $node = $domainId === null ? null : $tree->find($domainId);
         $items = [
             new ProjectionItem(
-                $entry->id,
-                $entry->kind,
-                $this->titleOf($entry),
+                $identity->id(),
+                $identity->kind(),
+                $identity->textOf('title') ?? '',
                 $ticketId,
                 $domainId,
                 $node === null ? null : $this->pathOf($tree, $node),
                 $milestoneSlug,
-                $entry->createdAt,
-                (int) $entry->watermark,
+                $identity->createdAt(),
+                $identity->watermark(),
                 $state,
                 $labels,
                 $level,
@@ -333,7 +347,7 @@ final class ProjectionService
 
         $milestones = [];
         if ($milestoneSlug !== null && $node !== null) {
-            $milestone = $repository->milestoneOf($domainId ?? '', $milestoneSlug);
+            $milestone = $repository->milestoneIdentity($domainId ?? '', $milestoneSlug);
             if ($milestone !== null) {
                 $milestoneLevel = $this->effectiveLevel(
                     $this->levelOfMilestone($rules, $tree, $domainId ?? '', $milestoneSlug),
@@ -341,10 +355,10 @@ final class ProjectionService
                 );
                 $milestones[] = new ProjectionMilestone(
                     $milestoneSlug,
-                    $this->displayNameOf($milestone, $milestoneSlug),
+                    $milestone->textOf('display_name') ?? $milestoneSlug,
                     $domainId ?? '',
                     $this->pathOf($tree, $node) . '/' . $milestoneSlug,
-                    $this->titleOf($milestone),
+                    $milestone->textOf('title'),
                     !$milestoneLevel->isHidden(),
                     $milestoneLevel,
                     // The note belongs to the page of the milestone itself. The milestone of the
@@ -557,6 +571,11 @@ final class ProjectionService
     /**
      * The milestones below the target.
      *
+     * A milestone is shown once, by the pair of its domain id and its slug. The ledger is append
+     * only, so a milestone that was published again holds several entries: they are collapsed
+     * into one identity, and every field of the milestone is taken from the newest entry that
+     * carries it (TOWER-7-DISCLOSURE-4).
+     *
      * @param ILedgerRepository $repository The repository.
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
@@ -573,8 +592,8 @@ final class ProjectionService
         bool $authenticated,
     ): array {
         $milestones = [];
-        foreach ($repository->milestones() as $entry) {
-            $domainId = $entry->declaredDomainId();
+        foreach ($repository->milestoneIdentities() as $identity) {
+            $domainId = $identity->domainId;
             if ($domainId === null) {
                 continue;
             }
@@ -582,7 +601,7 @@ final class ProjectionService
             if ($node === null || !$this->isBelowTarget($tree, $node, $target)) {
                 continue;
             }
-            $slug = $entry->declaredSlug() ?? '';
+            $slug = $identity->slug ?? '';
             if ($slug === '') {
                 continue;
             }
@@ -601,16 +620,17 @@ final class ProjectionService
             }
             $milestones[] = new ProjectionMilestone(
                 $slug,
-                $this->displayNameOf($entry, $slug),
+                $identity->textOf('display_name') ?? $slug,
                 $domainId,
                 $this->pathOf($tree, $node) . '/' . $slug,
-                $this->titleOf($entry),
+                $identity->textOf('title'),
                 true,
                 $level,
                 // The note belongs to the page of the milestone itself. A list of milestones
-                // carries no note, on no level.
+                // carries no note, on no level. The note itself is the one of the newest entry of
+                // the milestone that carries one.
                 $target->isMilestone() && $slug === $target->milestoneSlug
-                    ? $this->noteOf($entry, $level, $authenticated)
+                    ? $this->noteOf($identity, $level, $authenticated)
                     : null,
             );
         }
@@ -626,6 +646,10 @@ final class ProjectionService
      *
      * An item whose level is below `summary_open` is not listed: it contributes its counts to the
      * aggregates of the subtree and nothing else.
+     *
+     * A ticket is listed once, by its ticket id. The ledger is append only, so a ticket that was
+     * published again holds several entries: they are collapsed into one identity, and every
+     * field of the item is taken from the newest entry that carries it (TOWER-7-DISCLOSURE-4).
      *
      * @param ILedgerRepository $repository The repository.
      * @param DomainTree $tree The domain tree.
@@ -643,13 +667,14 @@ final class ProjectionService
         bool $authenticated,
     ): array {
         $items = [];
-        foreach ($repository->tickets() as $entry) {
-            $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket((string) $entry->ticketId);
+        foreach ($repository->ticketIdentities() as $identity) {
+            $ticketId = $identity->ticketId;
+            $domainId = $identity->domainId
+                ?? ($ticketId === null ? null : $repository->domainOfTicket($ticketId));
             $node = $domainId === null ? null : $tree->find($domainId);
             if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
                 continue;
             }
-            $ticketId = $entry->ticketId;
             $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
             $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
@@ -673,15 +698,15 @@ final class ProjectionService
             }
 
             $items[] = new ProjectionItem(
-                $entry->id,
-                $entry->kind,
-                $this->titleOf($entry),
+                $identity->id(),
+                $identity->kind(),
+                $identity->textOf('title') ?? '',
                 $ticketId,
                 $domainId,
                 $node === null ? null : $this->pathOf($tree, $node),
                 $milestoneSlug,
-                $entry->createdAt,
-                (int) $entry->watermark,
+                $identity->createdAt(),
+                $identity->watermark(),
                 $state,
                 $labels,
                 $level,
@@ -699,6 +724,9 @@ final class ProjectionService
      * The counts are computed over the whole subtree of the target, whatever the levels below it
      * are: a subtree whose level is `full_closed` still contributes its counts. The private
      * tickets are excluded from the aggregates of the viewers who may not see them.
+     *
+     * The counts follow the identities, not the entries: a ticket that was published again is
+     * counted once, in its merged current state (TOWER-7-DISCLOSURE-4).
      *
      * @param ILedgerRepository $repository The repository.
      * @param DomainTree $tree The domain tree.
@@ -722,9 +750,10 @@ final class ProjectionService
         $byMilestone = [];
         $byDomain = [];
 
-        foreach ($repository->tickets() as $entry) {
-            $ticketId = $entry->ticketId;
-            $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket((string) $ticketId);
+        foreach ($repository->ticketIdentities() as $identity) {
+            $ticketId = $identity->ticketId;
+            $domainId = $identity->domainId
+                ?? ($ticketId === null ? null : $repository->domainOfTicket((string) $ticketId));
             $node = $domainId === null ? null : $tree->find($domainId);
             if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
                 continue;
@@ -1087,38 +1116,19 @@ final class ProjectionService
      * `full_open`. It never appears in any other projection, JSON or HTML, and it is never
      * carried beside a count of its length.
      *
-     * @param Entry $entry The entry of the milestone.
+     * The note is a carried field: it is the one of the newest entry of the milestone that
+     * carries one, the semantics of the state applied uniformly (TOWER-7-DISCLOSURE-4).
+     *
+     * @param LedgerIdentity $identity The merged view of the milestone.
      * @param DisclosureLevel $level The level of the milestone, as the viewer sees it.
      * @param bool $authenticated Whether the viewer is authenticated.
      */
-    private function noteOf(Entry $entry, DisclosureLevel $level, bool $authenticated): ?string
+    private function noteOf(LedgerIdentity $identity, DisclosureLevel $level, bool $authenticated): ?string
     {
         if (!$authenticated || !$level->showsFullText()) {
             return null;
         }
-        $value = $entry->payload['note'] ?? null;
-        if (!is_string($value) || $value === '') {
-            return null;
-        }
-        return $value;
-    }
-
-    /**
-     * The name the front shows for an entry.
-     */
-    private function displayNameOf(Entry $entry, string $fallback): string
-    {
-        $value = $entry->payload['display_name'] ?? null;
-        return is_string($value) && $value !== '' ? $value : $fallback;
-    }
-
-    /**
-     * The title of an entry, or an empty string when it carries none.
-     */
-    private function titleOf(Entry $entry): string
-    {
-        $value = $entry->payload['title'] ?? null;
-        return is_string($value) ? $value : '';
+        return $identity->textOf('note');
     }
 
     /**

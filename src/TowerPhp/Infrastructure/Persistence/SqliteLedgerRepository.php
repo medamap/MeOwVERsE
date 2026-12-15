@@ -7,6 +7,7 @@ namespace MeOwVERsE\TowerPhp\Infrastructure\Persistence;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Entries\EntryKind;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
+use MeOwVERsE\TowerPhp\Domain\Repositories\LedgerIdentity;
 use MeOwVERsE\TowerPhp\Domain\Repositories\RepositoryDescriptor;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainNode;
 use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
@@ -352,6 +353,36 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $milestones;
     }
 
+    public function milestoneIdentities(): array
+    {
+        // The identity of a milestone is the pair of its domain id and its slug. The ledger is
+        // append only, so a milestone that was published again holds several entries: they are
+        // collected under one identity, and the front reads the fields of the milestone from the
+        // newest entry that carries them.
+        $identities = [];
+        foreach ($this->milestones() as $entry) {
+            $domainId = $entry->declaredDomainId();
+            if ($domainId === null) {
+                continue;
+            }
+            $slug = $entry->declaredSlug() ?? '';
+            if ($slug === '') {
+                continue;
+            }
+            $key = $domainId . "\0" . $slug;
+            if (!isset($identities[$key])) {
+                $identities[$key] = [];
+            }
+            $identities[$key][] = $entry;
+        }
+        $merged = [];
+        foreach ($identities as $key => $entries) {
+            [$domainId, $slug] = explode("\0", $key, 2);
+            $merged[] = LedgerIdentity::ofMilestone($entries, $domainId, $slug);
+        }
+        return $merged;
+    }
+
     public function milestoneOf(string $domainId, string $slug): ?Entry
     {
         $statement = $this->database->connection()->prepare(
@@ -369,6 +400,29 @@ final class SqliteLedgerRepository implements ILedgerRepository
             return $entry;
         }
         return null;
+    }
+
+    public function milestoneIdentity(string $domainId, string $slug): ?LedgerIdentity
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':kind' => EntryKind::MILESTONE]);
+        $entries = [];
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            if ($entry->declaredDomainId() !== $domainId) {
+                continue;
+            }
+            if ($entry->declaredSlug() !== $slug) {
+                continue;
+            }
+            $entries[] = $entry;
+        }
+        if ($entries === []) {
+            return null;
+        }
+        return LedgerIdentity::ofMilestone($entries, $domainId, $slug);
     }
 
     public function domainOfMilestone(string $milestoneEntryId): ?string
@@ -393,6 +447,29 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $tickets;
     }
 
+    public function ticketIdentities(): array
+    {
+        // The identity of a ticket is its ticket id. The ledger is append only, so a ticket that
+        // was published again holds several entries: they are collected under one identity, and
+        // the front reads the fields of the ticket from the newest entry that carries them.
+        $identities = [];
+        foreach ($this->tickets() as $entry) {
+            $ticketId = $entry->ticketId;
+            if ($ticketId === null || $ticketId === '') {
+                continue;
+            }
+            if (!isset($identities[$ticketId])) {
+                $identities[$ticketId] = [];
+            }
+            $identities[$ticketId][] = $entry;
+        }
+        $merged = [];
+        foreach ($identities as $ticketId => $entries) {
+            $merged[] = LedgerIdentity::ofTicket($entries, $this->domainOfTicket((string) $ticketId));
+        }
+        return $merged;
+    }
+
     public function ticketEntryOf(string $ticketId): ?Entry
     {
         // The entry that registered the ticket is the oldest entry of the kind ticket that
@@ -408,6 +485,27 @@ final class SqliteLedgerRepository implements ILedgerRepository
         ]);
         $row = $statement->fetch();
         return $row === false ? null : self::toEntry($row);
+    }
+
+    public function ticketIdentity(string $ticketId): ?LedgerIdentity
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind AND ticket_id = :ticket
+             ORDER BY watermark'
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':kind' => EntryKind::TICKET,
+            ':ticket' => $ticketId,
+        ]);
+        $entries = [];
+        foreach ($statement->fetchAll() as $row) {
+            $entries[] = self::toEntry($row);
+        }
+        if ($entries === []) {
+            return null;
+        }
+        return LedgerIdentity::ofTicket($entries, $this->domainOfTicket($ticketId));
     }
 
     public function entriesOfTicket(string $ticketId): array

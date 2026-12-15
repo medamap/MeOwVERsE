@@ -229,6 +229,18 @@ DECISIONS = {
                     "and no milestone key.",
             "decided_in": "conformance.md#第7章",
         },
+        {
+            "id": "tower-front-identity-collapse-v1",
+            "item": "The front counts identities, not entries. The ledger is append only, so a "
+                    "ticket that was published again holds several entries and a milestone that "
+                    "was published again holds several entries: the ticket appears exactly once "
+                    "by its ticket id and the milestone appears exactly once by its domain id and "
+                    "its slug. Every field of a collapsed identity is taken from the newest entry "
+                    "that carries it, the semantics of the state applied uniformly, and an entry "
+                    "that omits a field does not erase it. The counts of the vitals and of the "
+                    "milestones follow the identities.",
+            "decided_in": "conformance.md#第7章",
+        },
     ],
 }
 
@@ -281,6 +293,13 @@ def main() -> int:
     for entry in manifest["files"]:
         path = FIXTURES / entry["name"]
         entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        # The manifest records the number of the cases of the file as well, so that a reader sees
+        # the size of the fixture without opening it. The number is counted from the file itself.
+        document = json.loads(path.read_text(encoding="utf-8"))
+        cases = len(document.get("cases", [])) + len(document.get("domain_frozen_cases", []))
+        if entry.get("cases") != cases:
+            print(f"cases {entry['name']}: {entry.get('cases')} -> {cases}")
+        entry["cases"] = cases
         print(f"digest {entry['name']}: {entry['sha256']}")
 
     # The manifest records every file of the set. A file that is not recorded yet is added, so

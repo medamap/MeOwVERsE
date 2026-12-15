@@ -871,10 +871,10 @@ public sealed class StubTower : IDisposable
             domains.Add(wire);
         }
 
-        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "milestone"))
+        foreach (var identity in MilestoneIdentities(ledger))
         {
-            var domainId = entry.Payload?["domain_id"]?.GetValue<string>() ?? "";
-            var slug = entry.Payload?["slug"]?.GetValue<string>() ?? "";
+            var domainId = identity.DomainId ?? "";
+            var slug = identity.Slug ?? "";
             if (slug.Length == 0) continue;
             var node = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is null || !IsBelowTarget(ledger, node, target)) continue;
@@ -886,25 +886,26 @@ public sealed class StubTower : IDisposable
             var wire = new JsonObject
             {
                 ["slug"] = slug,
-                ["display_name"] = entry.Payload?["display_name"]?.GetValue<string>() ?? slug,
+                ["display_name"] = identity.TextOf("display_name") ?? slug,
                 ["domain_id"] = domainId,
                 ["path"] = PathOf(ledger, node) + "/" + slug,
                 ["level"] = level
             };
-            if (entry.Payload?["title"] is { } title) wire["title"] = title.GetValue<string>();
+            if (identity.TextOf("title") is { } milestoneTitle) wire["title"] = milestoneTitle;
             // The note belongs to the page of the milestone itself. A list of milestones carries
-            // no note, on no level.
+            // no note, on no level. The note itself is the one of the newest entry of the
+            // milestone that carries one.
             if (target.Kind == "milestone" && slug == target.Milestone
-                && authenticated && level == "full_open" && entry.Payload?["note"] is { } note)
-                wire["note"] = note.GetValue<string>();
+                && authenticated && level == "full_open" && identity.TextOf("note") is { } note)
+                wire["note"] = note;
             milestones.Add(wire);
         }
 
-        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "ticket"))
+        foreach (var identity in TicketIdentities(ledger))
         {
-            var ticketId = entry.TicketId;
+            var ticketId = identity.TicketId;
             if (ticketId is null) continue;
-            var domainId = entry.Payload?["domain_id"]?.GetValue<string>()
+            var domainId = identity.DomainId
                 ?? (ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain) ? ticketDomain : null);
             var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
@@ -920,17 +921,17 @@ public sealed class StubTower : IDisposable
 
             var wire = new JsonObject
             {
-                ["id"] = entry.Id,
-                ["kind"] = entry.Kind,
-                ["title"] = entry.Payload?["title"]?.GetValue<string>() ?? "",
-                ["watermark"] = entry.Watermark,
+                ["id"] = identity.Oldest()?.Id ?? "",
+                ["kind"] = identity.Oldest()?.Kind ?? "ticket",
+                ["title"] = identity.TextOf("title") ?? "",
+                ["watermark"] = identity.Newest()?.Watermark ?? 0,
                 ["ticket_id"] = ticketId,
                 ["level"] = level
             };
             if (domainId is not null) wire["domain_id"] = domainId;
             if (node is not null) wire["domain_path"] = PathOf(ledger, node);
             if (milestone is not null) wire["milestone"] = milestone;
-            if (entry.CreatedAt is not null) wire["created_at"] = entry.CreatedAt;
+            if (identity.CreatedAt is not null) wire["created_at"] = identity.CreatedAt;
             var state = StateOf(ledger, ticketId);
             if (state.Length > 0) wire["state"] = state;
             if (labels.Count > 0) wire["labels"] = new JsonArray(labels.Select(label => (JsonNode)label!).ToArray());
@@ -946,15 +947,16 @@ public sealed class StubTower : IDisposable
 
         // The aggregates of the subtree of the target. The counts are computed over the whole
         // subtree, whatever the levels below it are, and the private tickets are excluded from
-        // the aggregates of the viewers who may not see them.
+        // the aggregates of the viewers who may not see them. The counts follow the identities:
+        // a ticket that was published again is counted once.
         var total = 0;
         var completed = 0;
         var cancelled = 0;
-        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "ticket"))
+        foreach (var identity in TicketIdentities(ledger))
         {
-            var ticketId = entry.TicketId;
+            var ticketId = identity.TicketId;
             if (ticketId is null) continue;
-            var domainId = entry.Payload?["domain_id"]?.GetValue<string>()
+            var domainId = identity.DomainId
                 ?? (ledger.TicketDomains.TryGetValue(ticketId, out var known) ? known : null);
             var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
@@ -1310,6 +1312,129 @@ public sealed class StubTower : IDisposable
             if (!string.IsNullOrEmpty(candidate)) instruction = candidate;
         }
         return instruction;
+    }
+
+    /// <summary>
+    /// The tickets of the ledger, collapsed into one identity per ticket.
+    ///
+    /// The identity of a ticket is its ticket id. The ledger is append only, so a ticket that was
+    /// published again holds several entries: they are collapsed into one identity, and every
+    /// field of the ticket is taken from the newest entry that carries it
+    /// (TOWER-7-DISCLOSURE-4).
+    /// </summary>
+    private static List<LedgerIdentity> TicketIdentities(Ledger ledger)
+    {
+        var identities = new List<LedgerIdentity>();
+        var groups = new Dictionary<string, List<StubEntry>>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "ticket"))
+        {
+            var ticketId = entry.TicketId;
+            if (string.IsNullOrEmpty(ticketId)) continue;
+            if (!groups.TryGetValue(ticketId, out var entries))
+            {
+                entries = [];
+                groups[ticketId] = entries;
+                order.Add(ticketId);
+            }
+            entries.Add(entry);
+        }
+        foreach (var ticketId in order)
+        {
+            identities.Add(new LedgerIdentity(groups[ticketId], ticketId, null, null));
+        }
+        return identities;
+    }
+
+    /// <summary>
+    /// The milestones of the ledger, collapsed into one identity per milestone.
+    ///
+    /// The identity of a milestone is the pair of its domain id and its slug. The ledger is
+    /// append only, so a milestone that was published again holds several entries: they are
+    /// collapsed into one identity, and every field of the milestone is taken from the newest
+    /// entry that carries it (TOWER-7-DISCLOSURE-4).
+    /// </summary>
+    private static List<LedgerIdentity> MilestoneIdentities(Ledger ledger)
+    {
+        var identities = new List<LedgerIdentity>();
+        var groups = new Dictionary<string, List<StubEntry>>(StringComparer.Ordinal);
+        var keys = new Dictionary<string, (string DomainId, string Slug)>(StringComparer.Ordinal);
+        var order = new List<string>();
+        foreach (var entry in ledger.Entries.Where(entry => entry.Kind == "milestone"))
+        {
+            var domainId = entry.Payload?["domain_id"]?.GetValue<string>() ?? "";
+            var slug = entry.Payload?["slug"]?.GetValue<string>() ?? "";
+            if (slug.Length == 0) continue;
+            var key = domainId + "\0" + slug;
+            if (!groups.TryGetValue(key, out var entries))
+            {
+                entries = [];
+                groups[key] = entries;
+                keys[key] = (domainId, slug);
+                order.Add(key);
+            }
+            entries.Add(entry);
+        }
+        foreach (var key in order)
+        {
+            var (domainId, slug) = keys[key];
+            identities.Add(new LedgerIdentity(groups[key], null, domainId, slug));
+        }
+        return identities;
+    }
+
+    /// <summary>
+    /// The merged view of one identity of the ledger (TOWER-7-DISCLOSURE-4).
+    ///
+    /// Every field is taken from the newest entry that carries it. An entry that omits a field
+    /// does not erase it.
+    /// </summary>
+    private sealed class LedgerIdentity
+    {
+        private readonly List<StubEntry> _entries;
+
+        public LedgerIdentity(List<StubEntry> entries, string? ticketId, string? domainId, string? slug)
+        {
+            _entries = entries;
+            TicketId = ticketId;
+            DomainId = domainId;
+            Slug = slug;
+        }
+
+        /// <summary>The identity of the ticket, or null for a milestone.</summary>
+        public string? TicketId { get; }
+
+        /// <summary>The domain the identity belongs to.</summary>
+        public string? DomainId { get; }
+
+        /// <summary>The slug of the milestone, or null for a ticket.</summary>
+        public string? Slug { get; }
+
+        /// <summary>The moment the identity was made at: the one of the entry that registered it.</summary>
+        public string? CreatedAt => Oldest()?.CreatedAt;
+
+        /// <summary>The newest entry of the identity, or null when it holds none.</summary>
+        public StubEntry? Newest() => _entries
+            .OrderByDescending(entry => entry.Watermark)
+            .FirstOrDefault();
+
+        /// <summary>The oldest entry of the identity, or null when it holds none.</summary>
+        public StubEntry? Oldest() => _entries
+            .OrderBy(entry => entry.Watermark)
+            .FirstOrDefault();
+
+        /// <summary>
+        /// The text a field of the identity holds, or null when no entry carries it.
+        /// </summary>
+        public string? TextOf(string name)
+        {
+            foreach (var entry in _entries.OrderByDescending(entry => entry.Watermark))
+            {
+                var value = entry.Payload?[name]?.GetValue<string>();
+                if (!string.IsNullOrEmpty(value)) return value;
+            }
+            return null;
+        }
     }
 
     private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)

@@ -29,6 +29,11 @@
 #      second entry afterwards, for the authenticated viewer only. The second entry is of the kind
 #      `ticket` and carries the whole state of the ticket plus the instruction, the shape the
 #      production ledger has.
+#   6. collapses the identities (MCT-0035, TOWER-7-DISCLOSURE-4): publishes a ticket and a
+#      milestone again in a second entry and shows that the front still shows the ticket once and
+#      the milestone once, that the vitals of the domain count the ticket once, that the ticket
+#      carries the state of the newest entry, and that the milestone page shows the note of the
+#      newest entry.
 #
 # Every artifact of the test goes under tools/out/, which is gitignored.
 #
@@ -383,6 +388,79 @@ absent "the anonymous viewer sees no section of the instruction" 'data-instructi
 curl -s -o "${OUT}/republished-ticket-anon.json" "${BASE}/republished!8?format=json"
 check "the anonymous JSON carries no instruction of the second entry" "None" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/republished-ticket-anon.json'))['items'][0].get('instruction'))")"
+note ""
+
+note "== 12. the identities are collapsed (MCT-0035) =="
+# The ledger is append only: publishing a ticket or a milestone again adds another entry, and the
+# publish contract is "the newest entry is the current state; re-publishing updates in place". So
+# the front reads an identity, not an entry: a ticket appears exactly once, by its ticket id, and
+# a milestone appears exactly once, by its domain id and its slug.
+#
+# The seed registered the ticket `LEVELS-0009` with the state `new` and the milestone `cm2`
+# without a note. Both are published again here, in a second entry: the ticket with the state
+# `accepted` and the instruction, the milestone with the note.
+COLLAPSED_DOMAIN="018f4c30-aaaa-7a3e-9c55-2b8e1f0d3c61"
+curl -s -o "${OUT}/collapsed.json" "${BASE}/collapsed?format=json"
+check "the collapsed domain counts the ticket once" "1" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed.json'))['totals']['total'])")"
+check "the collapsed domain lists the ticket once" "1" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/collapsed.json'))['items']))")"
+check "the collapsed domain holds one card for the milestone" "1" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/collapsed.json'))['milestones']))")"
+check "the ticket carries the state of its first entry" "new" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed.json'))['items'][0].get('state'))")"
+# The ticket is published again with the state `accepted` and the instruction.
+php "${REPOSITORY_ROOT}/tools/make_republished_ticket_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c34" LEVELS-0009 \
+    "${COLLAPSED_DOMAIN}" \
+    "The instruction published in a second entry: ${MARKER}" accepted \
+    > "${OUT}/collapsed-ticket-push.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/collapsed-ticket-push.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the second entry of the ticket was accepted" "1" "${ACCEPTED}"
+# The milestone is published again with the note.
+php "${REPOSITORY_ROOT}/tools/make_republished_milestone_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c35" \
+    "${COLLAPSED_DOMAIN}" cm2 \
+    "The note published in a second entry: ${MARKER}" \
+    > "${OUT}/collapsed-milestone-push.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/collapsed-milestone-push.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the second entry of the milestone was accepted" "1" "${ACCEPTED}"
+curl -s -o "${OUT}/collapsed-after.json" "${BASE}/collapsed?format=json"
+check "the collapsed domain still counts the ticket once" "1" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-after.json'))['totals']['total'])")"
+check "the collapsed domain still lists the ticket once" "1" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/collapsed-after.json'))['items']))")"
+check "the collapsed domain still holds one card for the milestone" "1" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/collapsed-after.json'))['milestones']))")"
+check "the ticket carries the state of the newest entry" "accepted" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-after.json'))['items'][0].get('state'))")"
+curl -s -o "${OUT}/collapsed-ticket-auth.json" "${AUTH[@]}" "${BASE}/collapsed!9?format=json"
+check "the ticket page carries the instruction of the second entry" \
+    "The instruction published in a second entry: ${MARKER}" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-ticket-auth.json'))['items'][0].get('instruction'))")"
+curl -s -o "${OUT}/collapsed-milestone-auth.json" "${AUTH[@]}" "${BASE}/collapsed@cm2?format=json"
+check "the milestone page carries the note of the second entry" \
+    "The note published in a second entry: ${MARKER}" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-milestone-auth.json'))['milestones'][0].get('note'))")"
+curl -s -o "${OUT}/collapsed-milestone-auth.html" "${AUTH[@]}" "${BASE}/collapsed@cm2"
+contains "the milestone page holds the section of the note" 'data-note="milestone"' \
+    "${OUT}/collapsed-milestone-auth.html"
+curl -s -o "${OUT}/collapsed-milestone-anon.json" "${BASE}/collapsed@cm2?format=json"
+check "the anonymous viewer sees no note of the second entry" "None" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-milestone-anon.json'))['milestones'][0].get('note'))")"
+curl -s -o "${OUT}/collapsed-ticket-anon.json" "${BASE}/collapsed!9?format=json"
+check "the anonymous viewer sees no instruction of the second entry" "None" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-ticket-anon.json'))['items'][0].get('instruction'))")"
 note ""
 
 note "== summary =="
