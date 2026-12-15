@@ -39,7 +39,7 @@ public sealed class PushService
 
         foreach (var entry in entries)
         {
-            results.Add(Inspect(repository, tree, scope, entry));
+            results.Add(Inspect(repository, tree, scope, caller, entry));
         }
 
         return results;
@@ -57,12 +57,18 @@ public sealed class PushService
     /// 5. the authority of the repository for the domain of the entry,
     /// 6. the state transition, which carries the expected version.
     /// The shape of the entry itself is checked before the identity of the entry, because an entry
-    /// without an id or without a kind cannot be looked up in the ledger at all. A malformed entry
-    /// is therefore reported as an invalid entry, whatever else it breaks.
+    /// without an id or without a kind cannot be looked up in the ledger at all. A malformed entry is
+    /// therefore reported as an invalid entry, whatever else it breaks.
+    /// The permission of the actor to set the visibility is checked after the shape of the entry
+    /// and before the idempotency of the entry: the shape of a malformed entry cannot be decided
+    /// without looking at the entry itself, and the permission of the actor is decided before the
+    /// identity of the entry, because the identity of an entry says nothing about who may write
+    /// it (spec 4.2 and 9.3).
     /// An entry that fails an earlier check is not evaluated by the later checks, and the reported
     /// reason is the first failing check.
     /// </summary>
-    private PushResult Inspect(ILedgerRepository repository, DomainTree tree, Scope scope, Entry entry)
+    private PushResult Inspect(ILedgerRepository repository, DomainTree tree, Scope scope,
+        AuthenticatedCaller caller, Entry entry)
     {
         // The shape of the entry itself. An entry that carries no id, no kind, an unknown kind or
         // no sha256 cannot be recorded, so it is refused before it is looked up (spec 2.1).
@@ -71,6 +77,16 @@ public sealed class PushService
         {
             return PushResult.Rejected(entry, RejectionReason.InvalidEntry, malformation);
         }
+
+        // The permission of the actor. Only the boss and the top audit may set the visibility
+        // rules and the publication flag (spec 4.2 and 9.3). The rejection is per entry, like
+        // every other rejection of a push, and it happens before the idempotency check.
+        if (entry.Kind == EntryKind.VisibilityRule && !ActorRole.MaySetVisibility(caller.ActorId))
+        {
+            return PushResult.Rejected(entry, RejectionReason.PermissionDenied,
+                "Only the boss and the top audit may set the visibility.");
+        }
+
 
         // 2. The duplicate of the id. The identity of an entry is the pair of its id and its
         //    sha256, so the same id with the same digest is a duplicate and the same id with
