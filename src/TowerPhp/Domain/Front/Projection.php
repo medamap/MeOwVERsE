@@ -39,6 +39,9 @@ final class Projection
      *                                           empty for every target but a ticket.
      * @param DisclosureLevel|null $level The disclosure level of the target, for the viewer.
      * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     * @param ProjectionItem[] $unassigned The items whose current milestone binding is null. They
+     *                                      are carried by the root of the repository and by the
+     *                                      root domain only (TOWER-8-UNASSIGNED).
      */
     public function __construct(
         public readonly FrontTarget $target,
@@ -49,6 +52,7 @@ final class Projection
         public readonly array $history = [],
         public readonly ?DisclosureLevel $level = null,
         public readonly array $totals = [],
+        public readonly array $unassigned = [],
     ) {
     }
 
@@ -85,6 +89,16 @@ final class Projection
 
         if ($this->level !== null) {
             $wire['target']['level'] = $this->level->name;
+        }
+
+        // The items whose current milestone binding is null are carried beside the lists of the
+        // root of the repository and of the root domain. Their `milestone` field is null, because
+        // they carry no milestone (TOWER-8-UNASSIGNED).
+        if ($this->unassigned !== []) {
+            $wire['unassigned'] = array_map(
+                static fn (ProjectionItem $item): array => $item->toWire(),
+                $this->unassigned
+            );
         }
 
         // The aggregates are carried beside the lists. The lists hold the items the viewer may

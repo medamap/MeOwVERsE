@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.2",
+  "conformance_version": "1.6.3",
   "fixture_id": "queue.golden",
   "title": "Queue request and response goldens",
   "spec_refs": [

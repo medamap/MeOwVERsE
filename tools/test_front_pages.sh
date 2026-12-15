@@ -189,8 +189,17 @@ curl -s -o "${OUT}/form-5.json" -w "%{http_code}" "${BASE}/mac-port/disk@tenant-
 check "the form of a nested domain with a milestone resolves" "200" "$(cat "${OUT}/form-5.status")"
 curl -s -o "${OUT}/form-6.json" -w "%{http_code}" "${BASE}/mac-port/disk/format!7?format=json" > "${OUT}/form-6.status"
 check "the form of the deepest domain resolves" "200" "$(cat "${OUT}/form-6.status")"
-curl -s -o "${OUT}/form-7.json" -w "%{http_code}" "${BASE}/!411?format=json" > "${OUT}/form-7.status"
-check "the form !number resolves" "200" "$(cat "${OUT}/form-7.status")"
+# The ROOT form `!number` names a ticket whose current milestone binding is null
+# (TOWER-8-UNASSIGNED). The ticket `PAGES-0007` lives under no milestone, so the root form
+# resolves it.
+curl -s -o "${OUT}/form-7.json" -w "%{http_code}" "${BASE}/!7?format=json" > "${OUT}/form-7.status"
+check "the form !number resolves a milestone-less ticket" "200" "$(cat "${OUT}/form-7.status")"
+check "the root form carries the milestone-less ticket" "PAGES-0007" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/form-7.json'))['items'][0]['ticket_id'])")"
+# The ticket `PAGES-0411` carries the milestone `m6`, so its canonical address is the milestone
+# one, and the root form of it answers a 404.
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/!411" > "${OUT}/form-8.status"
+check "the form !number of a bound ticket answers a 404" "404" "$(cat "${OUT}/form-8.status")"
 note ""
 
 note "== 5. the contradictions answer a 404 =="

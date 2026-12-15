@@ -31,6 +31,11 @@ use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
  * are the only way to address a ticket, and they never change the reading of the bare form: the
  * bare form keeps its greedy descent and its milestone as the last segment.
  *
+ * The ROOT address of a ticket is the form that names no domain and no milestone: the single
+ * segment `!{number}` (TOWER-8-UNASSIGNED). It names a ticket whose current milestone binding is
+ * null, and only such a ticket answers it. A ticket that carries a milestone is addressed by the
+ * milestone form, and the root address of it addresses nothing.
+ *
  * The resolution is unambiguous: the registration forbids a child domain slug and a milestone
  * slug of the same node from being the same string (domain design 3.3), so the greedy descent
  * has exactly one answer.
@@ -51,6 +56,12 @@ final class FrontResolver
      * @param callable(int): array<int, string>|null $ticketsWithNumber The identities of the
      *                                                     tickets whose trailing digits parse as
      *                                                     the given number.
+     * @param callable(int): array<int, string>|null $unassignedTicketsWithNumber The identities of
+     *                                                     the tickets whose trailing digits parse
+     *                                                     as the given number AND whose current
+     *                                                     milestone binding is null. The root
+     *                                                     address of a ticket is resolved with it
+     *                                                     (TOWER-8-UNASSIGNED).
      *
      * @return FrontTarget|null The target, or null when the path addresses nothing.
      */
@@ -60,6 +71,7 @@ final class FrontResolver
         DomainTree $tree,
         callable $milestoneSlugsOf,
         ?callable $ticketsWithNumber = null,
+        ?callable $unassignedTicketsWithNumber = null,
     ): ?FrontTarget {
         if ($segments === []) {
             return new FrontTarget(FrontTarget::KIND_REPOSITORY, $repository);
@@ -85,7 +97,16 @@ final class FrontResolver
             return self::resolveBare($repository, $segments, $tree, $milestoneSlugsOf, $root);
         }
 
-        return self::resolveSigil($repository, $segments, $tree, $milestoneSlugsOf, $ticketsWithNumber, $root, $path);
+        return self::resolveSigil(
+            $repository,
+            $segments,
+            $tree,
+            $milestoneSlugsOf,
+            $ticketsWithNumber,
+            $unassignedTicketsWithNumber,
+            $root,
+            $path,
+        );
     }
 
     /**
@@ -161,6 +182,11 @@ final class FrontResolver
      * @param callable(int): array<int, string>|null $ticketsWithNumber The identities of
      *                                                                the tickets whose trailing
      *                                                                digits parse as the number.
+     * @param callable(int): array<int, string>|null $unassignedTicketsWithNumber The identities of
+     *                                                                the tickets whose trailing
+     *                                                                digits parse as the number
+     *                                                                AND whose current milestone
+     *                                                                binding is null.
      * @param DomainNode $root The root of the tree.
      * @param FrontPath $path The reading of the path.
      */
@@ -170,6 +196,7 @@ final class FrontResolver
         DomainTree $tree,
         callable $milestoneSlugsOf,
         ?callable $ticketsWithNumber,
+        ?callable $unassignedTicketsWithNumber,
         DomainNode $root,
         FrontPath $path,
     ): ?FrontTarget {
@@ -234,6 +261,37 @@ final class FrontResolver
         if ($ticketsWithNumber === null) {
             return null;
         }
+
+        // The ROOT address of a ticket: the path names no domain and no milestone, so the path
+        // is the single segment `!{number}`. It names a ticket whose current milestone binding
+        // is null, and only such a ticket answers it. A ticket that carries a milestone is
+        // addressed by the milestone form, so the root address of it addresses nothing
+        // (TOWER-8-UNASSIGNED).
+        if ($milestoneSlug === null && $domainPath === []) {
+            if ($unassignedTicketsWithNumber === null) {
+                return null;
+            }
+            $unassigned = $unassignedTicketsWithNumber($ticketNumber);
+            if (count($unassigned) !== 1) {
+                // No unassigned ticket of that number, or more than one of them: the path
+                // addresses nothing.
+                return null;
+            }
+            return new FrontTarget(
+                FrontTarget::KIND_TICKET,
+                $repository,
+                null,
+                null,
+                null,
+                null,
+                $segments,
+                $unassigned[0],
+                $ticketNumber,
+                true,
+                true,
+            );
+        }
+
         $candidates = $ticketsWithNumber($ticketNumber);
         if (count($candidates) !== 1) {
             // No ticket of that number, or more than one of them: the path addresses nothing.

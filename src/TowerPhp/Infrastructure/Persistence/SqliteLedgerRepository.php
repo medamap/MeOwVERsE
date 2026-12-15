@@ -546,6 +546,38 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return array_keys($found);
     }
 
+    public function unassignedTicketsWithNumber(int $number): array
+    {
+        // An unassigned ticket is a ticket whose current milestone binding is null. The binding is
+        // read through the same identity aggregation as every other carried field (MCT-0035): the
+        // milestone of a ticket is the value of the newest entry that CARRIES a milestone, and an
+        // entry without the key does not clear an earlier binding.
+        //
+        // The root address of a ticket (`/{repository}.mewmew/!{number}`) is resolved with this
+        // method, so that a ticket that carries a milestone is addressed by the milestone form
+        // alone (TOWER-8-UNASSIGNED).
+        $found = [];
+        foreach ($this->tickets() as $entry) {
+            $ticketId = $entry->ticketId;
+            if ($ticketId === null || $ticketId === '') {
+                continue;
+            }
+            if (isset($found[$ticketId])) {
+                // A ticket that holds several entries is still one ticket.
+                continue;
+            }
+            if (self::trailingNumberOf($ticketId) !== $number) {
+                continue;
+            }
+            if ($this->milestoneOfTicket($ticketId) !== null) {
+                // The ticket carries a milestone: its canonical address is the milestone one.
+                continue;
+            }
+            $found[$ticketId] = true;
+        }
+        return array_keys($found);
+    }
+
     /**
      * The number the trailing digits of an identity name, or null when it names none.
      *

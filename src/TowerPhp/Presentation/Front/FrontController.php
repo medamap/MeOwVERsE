@@ -106,6 +106,7 @@ final class FrontController
             $tree,
             fn (string $domainId): array => $repository->milestoneSlugsOf($domainId),
             fn (int $number): array => $repository->ticketsWithNumber($number),
+            fn (int $number): array => $repository->unassignedTicketsWithNumber($number),
         );
         if ($target === null) {
             return HttpResponse::error(404, 'not_found', 'The path addresses nothing in the tower.');

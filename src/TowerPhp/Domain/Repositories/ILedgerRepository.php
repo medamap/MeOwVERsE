@@ -207,6 +207,19 @@ interface ILedgerRepository
     public function ticketsWithNumber(int $number): array;
 
     /**
+     * The identities of the UNASSIGNED tickets whose trailing digits parse as the given number.
+     *
+     * An unassigned ticket is a ticket whose current milestone binding is null: the milestone of
+     * a ticket is the value of the newest entry of the ticket that CARRIES a milestone, and an
+     * entry without the key does not clear an earlier binding (MCT-0035). The root address of a
+     * ticket (`/{repository}.mewmew/!{number}`) is resolved with this method, so that a ticket
+     * that carries a milestone is addressed by the milestone form alone (TOWER-8-UNASSIGNED).
+     *
+     * @return array<int, string>
+     */
+    public function unassignedTicketsWithNumber(int $number): array;
+
+    /**
      * The state a ticket holds, or an empty string when the ticket carries none.
      *
      * The state is read from the payload of the ticket entry and of the transitions of the

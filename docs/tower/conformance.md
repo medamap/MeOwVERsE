@@ -2,7 +2,7 @@
 
 - 対象: TOWER-M1（オンライン MeOwVERsE）の適合フィクスチャとテストハーネス（チケット TOWER-0）。
 - 正本: [基本仕様 v1.0](TOWER_spec.md) と [ドメイン設計 companion](TOWER_domain_design.md)。この文書はその適合試験（conformance suite）の置き場・版管理・運用手順を定める。仕様そのものは変えない。
-- 現状: フィクスチャセット版 **1.6.2**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
+- 現状: フィクスチャセット版 **1.6.3**、フィクスチャ置き場 `tests/conformance/v1/`、ハーネス `tests/conformance/ConformanceHarness/`。
 
 ---
 
@@ -79,7 +79,7 @@ watermark はリポジトリごとの連番であり、その絶対値は **そ�
 | `lease.golden.json` | リースの深さ。リース延長（成功・古い epoch・epoch 無し・リース無し）・期限切れ後の再 claim と epoch の増加・古い epoch の操作の拒否・スコープ外の候補・宛先が違う候補。 |
 | `rules.cases.json` | 規則ケース集。スコープフィルタ・名前衝突・正本検査・可視性評価順・凍結。 |
 | `front.golden.json` | フロントのルーティング・公開射影・認証。ルーティング（リポジトリのトップ／ドメイン／マイルストーン・貪欲解決・マイルストーンは末尾だけ）・可視性の具体性の階段（個別チケット／ラベル／マイルストーン／ドメイン／リポジトリ既定）・同一対象への複数の規則は設定の変更であり最新のものが勝つ（7.7）・マウントの表示（移転先への参照だけ）・認証された全量ビューと公開ビュー。 |
-| `front.levels.golden.json` | フロントの開示レベル（公開の段階）。各レベルの射影（vitals のみ／率あり／一覧あり／全文あり）・匿名の天井（`summary_open`）・認証された閲覧者は各ノードをそのレベルで見る・同一対象への複数の規則は設定の変更であり最新のものが勝つ（後の規則が段階を上げ下げできる）（7.7）・旧値（`public` = `summary_open`、`private` = 現れない）・指示と所感の携わり方（`full_open` かつ認証済みのみ）・**再公表されたチケットの指示文は、指示文を持つ最新のエントリのもの**（7.8）・**同一性（identity）の畳み込み：再公表されたチケットとマイルストーンは 1 件しか現れず、欄は最新のエントリのもの**（7.9）。 |
+| `front.levels.golden.json` | フロントの開示レベル（公開の段階）。各レベルの射影（vitals のみ／率あり／一覧あり／全文あり）・匿名の天井（`summary_open`）・認証された閲覧者は各ノードをそのレベルで見る・同一対象への複数の規則は設定の変更であり最新のものが勝つ（後の規則が段階を上げ下げできる）（7.7）・旧値（`public` = `summary_open`、`private` = 現れない）・指示と所感の携わり方（`full_open` かつ認証済みのみ）・**再公表されたチケットの指示文は、指示文を持つ最新のエントリのもの**（7.8）・**同一性（identity）の畳み込み：再公表されたチケットとマイルストーンは 1 件しか現れず、欄は最新のエントリのもの**（7.9）・**マイルストーン未割当のチケット：ルートアドレス `!{number}` がそのページを答え、未割当の節（`unassigned`）がルート／ドメインの射影に載り、割当の後はルートアドレスが 404 になる**（7.10）。 |
 
 ### 3.1.1 ファイルは 1 つ 1 台帳である
 
@@ -445,6 +445,34 @@ TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新し�
 
 参照タワー（`StubTower.TicketIdentities` と `StubTower.MilestoneIdentities`）は**同じ畳み込み**を実装する。
 
+### 7.10 TOWER-8-UNASSIGNED で決めたこと（1.6.3）
+
+本番計測で、本番の台帳の **36 件のチケット**の payload に **`milestone` キーが無い**ことが判明した（TEM-0407、TEM-0410、TEM-0414、TEM-0001 など）。**台帳は正しい**（publish は faithfully だった）。欠陥は**フロントの宛て立て**にあった。
+
+**チケットのアドレスはマイルストーンの形式しか無い**ので、**マイルストーン未割当のチケットはアドレスを持てない**。`/{repository}.mewmew/@{milestone}!{number}` の `{milestone}` を書けないので、**フロントは 404 を返し**、そのチケットは**どのマイルストーンの一覧にも現れない**。**合計には数えられる**のに**ページも一覧もない**、という状態だった。
+
+**規則そのもの**（未割当の判定、割当の意味、開示の階段）は**基本仕様とドメイン設計が正本**であり、本章は**応答の形**（アドレスの形、一覧の形、JSON の項目の名前）だけを固定する。
+
+| ID | 項目 | 確定した決め方 | 根拠 | 対応する仕様の節 |
+|---|---|---|---|---|
+| `tower-front-unassigned-ticket-address-v1` | 未割当チケットの**ルートアドレス** | **/{repository}.mewmew/!{number}**（`@milestone` のセグメントを持たない形）が、**現在のマイルストーンの束縛が null の**チケットを、その番号で解決する。**そのページの描画はマイルストーン形式と同じ**（同じ射影、同じ可視性の階段、同じ指示文の門：認証済みと `full_open` のみ）。**現在の束縛が null でない**チケットのルートアドレスは **404** である（**正規のアドレスはマイルストーンの形式**だから）。**その番号のチケットが**無ければ 404 | 基本仕様第9章 9.2 は URL の構造を「ドメイン／マイルストーン／チケット」で決めるが、**マイルストーンを持たないチケット**のアドレスを**決めていなかった**。**-production の形**（`milestone` キーの**無い** payload）が物差しに欠けていた | 基本仕様第9章 9.1（射影と全量は同じ読み取り面から作る）／9.2／ドメイン設計第3章 3.1／3.2 |
+| `tower-front-unassigned-section-v1` | **未割当の節** | **リポジトリのルート頁とルートドメイン頁**が、**マイルストーン未割当のチケット**の節を持つ（見出しは「**マイルストーン未割当**」）。**行の形はマイルストーンの一覧と同じ**（題名・状態チップ・ラベル）で、**各行は自チケットのルートアドレスに**リンクする。**節が現れるのは、閲覧者に見える未割当のチケットが 1 件でも**あるときだけ。JSON は**ルート／ドメインの射影**が**同じ項目の形の `unassigned` 配列**を持つ（**`milestone` フィールドは null**）。**一覧が現れる段階**（`summary_open` 以上）に**現れる** | 未割当のチケットは**どのマイルストーンの一覧にも属さない**ので、**合計には数えられる**のに**一覧に載らない**。**節は一覧**なので、**一覧の段階の規則**に従う | 基本仕様第9章 9.1／9.2／ドメイン設計第3章 |
+| `tower-front-milestone-binding-v1` | **束縛の意味** | チケットの**現在のマイルストーンの束縛**は、**同一性の畳み込み**（MCT-0035）を通して読む：**マイルストーンを持つ最新のエントリ**の値であり、**キーを持たないエントリは以前の束縛を消さない**。**後のエントリでマイルストーンを得た**チケットは**未割当の節を離れ**、**ルートアドレスは 404** になり、**マイルストーンのアドレスが答える** | コードベースが既に持っている約束（`stateOfTicket()`：**そのフィールドを持つ最新のエントリが勝つ**）を**マイルストーンの束縛にも一律に適用**する（7.9 節と同じ読み方）。**publish は追記のみ**なので、**台帳・API・publish 経路は変わらない** | 基本仕様第2章 2.3／第4章 4.1／ドメイン設計第5章 |
+
+**変えていないもの。** **台帳**（エントリは追記のみ）、**API の形**、**publish 経路**、**スキーマ**、**開示の階段**そのもの、**開示の門**、**テーマ**、**ヘッダ**。**段階の規則も変えていない**（未割当の節は**一覧**なので、既存の段階の規則に従うだけである）。
+
+**1.6.3 で固定した物差しの意味。** `front.levels.golden.json` に **8 件**を**追加した**（**新しい `unassigned` 群**）。ドメイン `unassigned`（`018f4c40-bbbb-…`）は `full_open`。その配下にマイルストーン `um1` と**マイルストーンを持たない**チケット `LEVELS-0010` がある（**payload は `domain_id`、`instruction`、`kind`、`labels`、`status`、`title`** で、**`milestone` キーは無い**——**本番の形**）。
+
+8 件のケースは**次を固定する**。
+
+1. **ルートアドレスがチケットのページを答える**（`/levels.mewmew/!10` → 200、`target.kind` = `ticket`、`target.ticket_id` = `LEVELS-0010`、`items[0].milestone` は**無い**）。
+2. **ルートの射影が `unassigned` 配列を持つ**（その中の `LEVELS-0010` の `milestone` は**無い**）。
+3. **そのチケットは**どのマイルストーンの一覧にも**現れない**（`/levels.mewmew/unassigned@um1` の `items` は**空**）。
+4. **指示文の門は**どこでも**同じ**（認証済みは**持つ**、匿名は**持たない**）。
+5. **マイルストーンを持つエントリが**後から来ると、**未割当の節を離れ**、**ルートアドレスは 404** になり、**マイルストーンのアドレスが答える**。
+
+参照タワー（`StubTower`）は**同じ判定**を実装する（`ResolveSigil` のルート分岐と、`HandleFront` の `unassigned` 配列）。
+
 ---
 
 ---
@@ -453,6 +481,7 @@ TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新し�
 
 | 版 | 日付 | 変更 | 理由 |
 |---|---|---|---|
+| 1.6.3 | 2026-12-16 | **マイルストーン未割当のチケットにページを持たせた**（TOWER-8-UNASSIGNED）。**PHP タワー**（`src/TowerPhp`）に**ルートアドレス** `/{repository}.mewmew/!{number}` を**追加した**：**現在のマイルストーンの束縛が null の**チケットを、その番号で解決し、**そのページの描画はマイルストーン形式と同じ**（同じ射影、同じ可視性の階段、同じ指示文の門）。**束縛が null でない**チケットのルートアドレスは **404** である。**リポジトリのルート頁とルートドメイン頁**に**未割当の節**（見出し「マイルストーン未割当」）を**追加した**：行の形はマイルストーンの一覧と同じで、**各行は自チケットのルートアドレスに**リンクする。JSON の**ルート／ドメインの射影**は**同じ項目の形の `unassigned` 配列**を持つ（`milestone` は null）。**フロントが作る**チケットのリンクは、**束縛が null の**チケットに**ルート形式**を使い、**他はマイルストーン形式**のままにした。決定 `tower-front-unassigned-ticket-address-v1`・`tower-front-unassigned-section-v1`・`tower-front-milestone-binding-v1` を**追加**し、第7章に **7.10 節**を追加。`front.levels.golden.json` に **8 件**を**追加した**（**新しい `unassigned` 群**）：ドメイン `unassigned`（`018f4c40-bbbb-…`、`full_open`）の配下に**マイルストーンを持たない**チケット `LEVELS-0010`（**payload は `domain_id`、`instruction`、`kind`、`labels`、`status`、`title`** で、**`milestone` キーは無い**——**本番の形**）とマイルストーン `um1`。固定すること：ルートアドレスがチケットのページを答える、**ルートの射影が `unassigned` 配列を持つ**、**そのチケットはどのマイルストーンの一覧にも現れない**、**指示文の門はどこでも同じ**、**後のエントリでマイルストーンを得ると未割当の節を離れルートアドレスは 404 になりマイルストーンのアドレスが答える**。参照タワー（`StubTower`）も**同じ判定**を実装する。**台帳・API・publish 経路・スキーマ・開示の階段・テーマ・ヘッダは変えていない**。既存ケースの意味は**変わっていない**ので **PATCH** を上げた。`manifest.json` の sha256 を再計算し、件数を更新（`front.levels.golden` 39→47）。 | 本番計測で、本番の台帳の **36 件のチケット**の payload に **`milestone` キーが無い**ことが判明した（TEM-0407、TEM-0410、TEM-0414、TEM-0001 など）。**台帳は正しい**（publish は faithful だった）。欠陥は**フロントの宛て立て**にあった：**チケットのアドレスはマイルストーンの形式しか無い**ので、**マイルストーン未割当のチケットはアドレスを持てない**（`@{milestone}` を書けない）。フロントは **404 を返し**、そのチケットは**合計には数えられる**のに**どのマイルストーンの一覧にも現れない**。**束縛の意味**は、7.9 節が全フィールドに一律に適用した読み方（**そのフィールドを持つ最新のエントリが勝つ**）を**マイルストーンの束縛にも適用**したもので、**キーを持たないエントリは以前の束縛を消さない**。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため **PATCH** を上げた。 |
 | 1.6.2 | 2026-12-16 | **フロントが同一性（identity）を数えるように改めた**（TOWER-7-DISCLOSURE-4）。`front.levels.golden.json` に **8 件**を**追加した**（`identities` 群）：ドメイン `collapsed`（`018f4c40-aaaa-…`、`full_open`）の配下に、**再公表された**チケット `LEVELS-0009`（1 つ目が**登録**で状態 `new`・指示文なし、2 つ目が**再公表**で状態 `accepted`・指示文あり）と、**再公表された**マイルストーン `cm2`（1 つ目が**登録**で所感なし、2 つ目が**再公表**で所感あり）を setup へ**6 つのエントリ**として加えた。固定すること：**チケットは 1 件だけ現れ**、ドメインの vitals は**它在 1 回だけ数える**（`totals.total` = 1）、**表示されたチケットは最新のエントリの状態を持つ**（`accepted`）、**チケットのページは指示文を持つ**（認証済みの閲覧者にのみ）、**マイルストーンは 1 枚のカードだけで**、**マイルストーンのページは所感を持つ**（認証済みの閲覧者にのみ）。決定 `tower-front-identity-collapse-v1` を**追加**し、第7章に **7.9 節**を追加。参照タワー（`StubTower.TicketIdentities` と `StubTower.MilestoneIdentities`）も**同じ畳み込み**を実装する。**台帳・API・publish 経路は変えていない**（エントリは追記のみ）。既存ケースの意味は**変わっていない**ので **PATCH** を上げた。`manifest.json` の sha256 を再計算し、件数を更新（`front.levels.golden` 31→39）。 | 本番計測（2026-12-16）で、本番の台帳が**872 エントリ**（836 チケットエントリ = 413 チケット、33 マイルストーンエントリ = 16 マイルストーン）を持つのに、フロントが**「836 チケット」**と読み、**マイルストーンのカードを 33 枚**（m6 は 2 回）出具的ことが判明した。原因は投影側で、`ILedgerRepository::tickets()` と `milestones()` がエントリを 1 つずつ返し、`ProjectionService` の各経路（`totals()`・`items()`・`milestones()`・`isComplete()`）と描画側（`PlainHtmlRenderer::milestoneIndex()` のカード数、`header()` のマイルストーン数）がそれを**エントリ単位**で歩いていた。publish 契約は「最新のエントリが現状である。再公表は上書きする」なので、**フロントが読むのは同一性であってエントリではない**。コードベースが既に持っている約束（`stateOfTicket()`：**そのフィールドを持つ最新のエントリが勝つ**）を**全フィールドに一律に適用**する。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため **PATCH** を上げた。 |
 | 1.6.1 | 2026-12-16 | **指示文の出処を「登録エントリ」から「指示文を持つ最新のエントリ」へ改めた**（TOWER-7-DISCLOSURE-3）。`front.levels.golden.json` に **3 件**を**追加した**（`text` 群）：**再公表されたチケット**（`LEVELS-0008`）は**2 つのエントリ**で公開される。1 つ目が**登録**（指示文を持たない）、2 つ目が**再公表**（**種類 `ticket`**。payload は `domain_id`、`kind`、`status`、`title`、`labels`、`instruction` で、**マイルストーンのキーは無い**）。認証済みの閲覧者は**チケットのページ**で指示文を**見る**、匿名の閲覧者は**見ない**、`full_open` 未満のノードは**運ばない**。setup に**4 つのエントリ**を加えた（ドメイン `republished`、`full_open` の規則、チケットの登録、**再公表の `ticket` エントリ**）。決定 `tower-front-disclosure-instruction-source-v1` を**追加**し、第7章に **7.8 節**を追加。参照タワー（`StubTower.InstructionOf`）も**同じ最新勝ち**を実装する。既存ケースの意味は**変わっていない**ので **PATCH** を上げた。`manifest.json` の sha256 を再計算し、件数を更新（`front.levels.golden` 28→31）。 | 本番計測（2026-12-16）で、本番のエントリが TEM-0407 の指示文を**再公表した `ticket` のエントリ**で公開しているのに、**チケットのページが指示文を持たない**ことが判明した。原因は投影側で、`ticketProjection()` が `ticketEntryOf()` の**最古**のエントリからページを作り、`instructionOf()` がそのエントリだけを読んでいた。コードベースが既に持っている約束（`stateOfTicket()`：**そのフィールドを持つ最新のエントリが勝つ**）を指示文にも適用する。5.2 の表の「ケースの追加。既存のケースの意味が変わらない」に該当するため **PATCH** を上げた。 |
 | 1.6.0 | 2026-12-16 | **同一対象の解決を「より閉じた側が勝つ」から「最新の規則が勝つ」へ改めた**（boss 裁定 2026-12-16）。`front.levels.golden.json` の `conflicts` 群 2 件を `resetting` 群に**書き換え**（`conflict` ドメインは `full_closed` → `summary_open` の順で最新が勝つ）、同ファイルに 7 件を**追加**（後の規則が段階を上げる `public` → `full_open`：匿名は天井・認証済みは `full_open` と指示文・プローブは `full_open`、下げる `full_open` → `full_closed`：vitals のみ・プローブは `full_closed`）。`front.golden.json` の競合ケース 1 件を**書き換え**（FRONT-0006 は `private` → `public` の順で最新が勝ち公開される）。`rules.cases.json` の競合ケース 1 件を**書き換え**（後の `private` が効く）し 1 件を**追加**（後の `public` が効く）。決定 `tower-front-disclosure-conflict-v1` の文言を同じ ID のまま改め、第7章に **7.7 節**を追加。参照タワー（`StubTower.DecideLevel`）も最新勝ちに改めた。既存ケースの意味が変わるため **MINOR** を上げた。`manifest.json` の sha256 を再計算し、件数を更新（`rules.cases` 23→24、`front.levels.golden` 21→28）。 | 本番計測（2026-12-16）で、同じ対象に `public` と `full_open` の 2 規則がある root ドメインの段階が上がらないことが判明した。「より閉じた側が勝つ」は二値時代の規則であり、段階を**上げられない**段階は boss の都度設定（「今回は FullOpen」）を不可能にするため。5.2 の表の「既存ケースのアサーションの意味が変わる」に該当するため **MINOR** を上げた。 |
@@ -473,8 +502,8 @@ TOWER-2-PHP が Push の検査を仕様どおりに実装した結果，新し�
 - フィクスチャ置き場: `tests/conformance/v1/`
 - ハーネス: `tests/conformance/ConformanceHarness/`
 - PHP 実装: `src/TowerPhp/`（第7章の確定を実装したもの）
-- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`、`docs/instructions/TOWER-2-PHP_instruction.md`、`docs/instructions/TOWER-3-PHP_instruction.md`、`docs/instructions/TOWER-4-PHP_instruction.md`
-- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`、`docs/instructions/TOWER-2-PHP_worker-report.md`、`docs/instructions/TOWER-3-PHP_worker-report.md`、`docs/instructions/TOWER-4-PHP_worker-report.md`
+- 指示書: `docs/instructions/TOWER-0_instruction.md`、`docs/instructions/TOWER-1-PHP_instruction.md`、`docs/instructions/TOWER-1-PHP_fix1_instruction.md`、`docs/instructions/TOWER-2-PHP_instruction.md`、`docs/instructions/TOWER-3-PHP_instruction.md`、`docs/instructions/TOWER-4-PHP_instruction.md`、`docs/instructions/TOWER-7-DISCLOSURE-4_instruction.md`、`docs/instructions/TOWER-8-UNASSIGNED_instruction.md`
+- 作業報告: `docs/instructions/TOWER-0_worker-report.md`、`docs/instructions/TOWER-1-PHP_worker-report.md`、`docs/instructions/TOWER-2-PHP_worker-report.md`、`docs/instructions/TOWER-3-PHP_worker-report.md`、`docs/instructions/TOWER-4-PHP_worker-report.md`、`docs/instructions/TOWER-7-DISCLOSURE-4_worker-report.md`、`docs/instructions/TOWER-8-UNASSIGNED_worker-report.md`
 
 以上。
 

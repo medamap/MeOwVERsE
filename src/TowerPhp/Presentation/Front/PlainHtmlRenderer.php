@@ -102,6 +102,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         $domains = self::listOf($projection['domains'] ?? null);
         $milestones = self::listOf($projection['milestones'] ?? null);
         $items = self::listOf($projection['items'] ?? null);
+        $unassigned = self::listOf($projection['unassigned'] ?? null);
         $history = self::listOf($projection['history'] ?? null);
         $kind = (string) ($target['kind'] ?? '');
         $totals = is_array($projection['totals'] ?? null) ? $projection['totals'] : [];
@@ -129,9 +130,9 @@ final class PlainHtmlRenderer implements FrontRenderer
         } elseif ($kind === 'milestone') {
             $lines = array_merge($lines, self::milestonePage($repository, $target, $milestones, $domains, $items, $totals));
         } elseif ($kind === 'domain') {
-            $lines = array_merge($lines, self::domainPage($repository, $target, $domains, $milestones, $items, $totals));
+            $lines = array_merge($lines, self::domainPage($repository, $target, $domains, $milestones, $items, $totals, $unassigned));
         } else {
-            $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items, $totals));
+            $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items, $totals, $unassigned));
         }
 
         $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
@@ -236,11 +237,16 @@ final class PlainHtmlRenderer implements FrontRenderer
      * The top of the repository is a map of the work, not the work itself: it holds the totals,
      * the shape of the tree and one card per milestone, and it does not dump the tickets.
      *
+     * The tickets that carry no milestone are held by their own section, because they belong to
+     * no milestone card (TOWER-8-UNASSIGNED).
+     *
      * @param string $repository The name of the repository.
      * @param array<string, mixed> $target The target of the projection.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     * @param array<int, array<string, mixed>> $unassigned The items that carry no milestone.
      *
      * @return array<int, string>
      */
@@ -251,6 +257,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $milestones,
         array $items,
         array $totals,
+        array $unassigned = [],
     ): array {
         $level = self::levelOf($target);
         $lines = [];
@@ -260,9 +267,41 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines = array_merge($lines, self::overviewSection($items, $totals, $level));
         if ($level->showsLists()) {
             $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
+            $lines = array_merge($lines, self::unassignedSection($repository, $unassigned));
             $lines = array_merge($lines, self::rootDomains($repository, $domains, $items, $totals));
         }
 
+        return $lines;
+    }
+
+    /**
+     * The section of the tickets that carry no milestone (TOWER-8-UNASSIGNED).
+     *
+     * The section appears only when at least one visible milestone-less ticket exists. The rows
+     * have the same shape as the rows of a milestone list: the identity, the title, the state chip
+     * and the labels. Every row links to the root address of its ticket, because a ticket that
+     * carries no milestone is addressed by the root address alone.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $unassigned The items that carry no milestone.
+     *
+     * @return array<int, string>
+     */
+    private static function unassignedSection(string $repository, array $unassigned): array
+    {
+        if ($unassigned === []) {
+            return [];
+        }
+
+        $lines = [];
+        $lines[] = '<section class="chapters" data-section="unassigned">';
+        $lines[] = '<h2 class="section-heading">マイルストーン未割当</h2>';
+        $lines[] = '<ul class="tickets">';
+        foreach ($unassigned as $ticket) {
+            $lines = array_merge($lines, self::ticketRow($repository, $ticket));
+        }
+        $lines[] = '</ul>';
+        $lines[] = '</section>';
         return $lines;
     }
 
@@ -520,12 +559,16 @@ final class PlainHtmlRenderer implements FrontRenderer
      * The domain page and the repository top aggregate the same way: a subtree whose level is
      * `full_closed` contributes the vitals only (the boss ruling of 2026-12-15).
      *
+     * The root domain holds the section of the tickets that carry no milestone, the same way the
+     * top of the repository does (TOWER-8-UNASSIGNED).
+     *
      * @param string $repository The name of the repository.
      * @param array<string, mixed> $target The target of the projection.
      * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
      * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     * @param array<int, array<string, mixed>> $unassigned The items that carry no milestone.
      *
      * @return array<int, string>
      */
@@ -536,6 +579,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         array $milestones,
         array $items,
         array $totals,
+        array $unassigned = [],
     ): array {
         $domainPath = (string) ($target['domain_path'] ?? '');
         $level = self::levelOf($target);
@@ -555,6 +599,7 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines = array_merge($lines, self::overviewSection($items, $totals, $level));
         if ($level->showsLists()) {
             $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
+            $lines = array_merge($lines, self::unassignedSection($repository, $unassigned));
         }
 
         return $lines;
@@ -1066,11 +1111,16 @@ final class PlainHtmlRenderer implements FrontRenderer
     }
 
     /**
-     * The address of a ticket: the fully qualified form of it.
+     * The address of a ticket: the canonical form of it.
      *
      * The form is one segment: the chain of the domain, the milestone behind its sigil and the
      * number of the ticket behind its own sigil. The parts that are absent are left out, and the
      * domain chain is written with a slash between its parts.
+     *
+     * A ticket whose current milestone binding is null carries no milestone, so its canonical
+     * address is the ROOT one: `/{repository}.mewmew/!{number}`. The domain chain is left out,
+     * because the root address names the ticket by its number alone, and the domain chain of the
+     * ticket would name an address that the root address form does not use (TOWER-8-UNASSIGNED).
      *
      * @param string $repository The name of the repository.
      * @param array<string, mixed> $ticket The ticket.
@@ -1081,15 +1131,21 @@ final class PlainHtmlRenderer implements FrontRenderer
         $milestone = (string) ($ticket['milestone'] ?? '');
         $number = self::numberOfTicket((string) ($ticket['ticket_id'] ?? ''));
 
+        if ($milestone === '') {
+            // The ticket carries no milestone: its canonical address is the root one.
+            if ($number === null) {
+                return '/' . $repository . '.mewmew';
+            }
+            return '/' . $repository . '.mewmew/!' . $number;
+        }
+
         // The last segment of the path carries the suffixes. The domain of the ticket is the
         // segment itself, when there is one.
         $position = $domainPath === '' ? -1 : (int) strrpos($domainPath, '/');
         $segment = $position < 0 ? '' : substr($domainPath, $position + 1);
         $prefix = $position < 0 ? '' : substr($domainPath, 0, $position + 1);
 
-        if ($milestone !== '') {
-            $segment .= '@' . $milestone;
-        }
+        $segment .= '@' . $milestone;
         if ($number !== null) {
             $segment .= '!' . $number;
         }

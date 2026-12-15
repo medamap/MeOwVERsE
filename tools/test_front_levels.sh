@@ -34,6 +34,14 @@
 #      the milestone once, that the vitals of the domain count the ticket once, that the ticket
 #      carries the state of the newest entry, and that the milestone page shows the note of the
 #      newest entry.
+#   7. addresses the ticket that carries no milestone (TOWER-8-UNASSIGNED): publishes a ticket
+#      whose payload has NO `milestone` key at all (the shape the production ledger has) and shows
+#      that the ROOT address (`/{repository}.mewmew/!{number}`) answers the page of the ticket,
+#      that the root of the repository holds the section of the unassigned tickets, that the
+#      ticket belongs to no milestone list, and that the instruction gate is the same as
+#      everywhere else. The test then publishes the ticket again, in a second entry that DOES
+#      carry a milestone, and shows that the ticket leaves the section, that the root address
+#      answers a 404, and that the milestone address answers.
 #
 # Every artifact of the test goes under tools/out/, which is gitignored.
 #
@@ -461,6 +469,98 @@ check "the anonymous viewer sees no note of the second entry" "None" \
 curl -s -o "${OUT}/collapsed-ticket-anon.json" "${BASE}/collapsed!9?format=json"
 check "the anonymous viewer sees no instruction of the second entry" "None" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-ticket-anon.json'))['items'][0].get('instruction'))")"
+note ""
+
+note "== 13. the ticket that carries no milestone (TOWER-8-UNASSIGNED) =="
+# The seed registered the ticket `LEVELS-0010` with a payload that carries NO `milestone` key at
+# all. This is the shape the production ledger has: the keys of the payload are `domain_id`,
+# `instruction`, `kind`, `labels`, `status` and `title`.
+#
+# Such a ticket belongs to no milestone, so the milestone form of the address cannot name it. The
+# ROOT address (`/{repository}.mewmew/!{number}`) names it instead, and the root of the repository
+# holds a section of its own for the tickets that carry no milestone.
+UNASSIGNED_DOMAIN="018f4c30-bbbb-7a3e-9c55-2b8e1f0d3c61"
+UNASSIGNED_MILESTONE="um1"
+
+# The root address of the ticket answers the page of the ticket.
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/!10" > "${OUT}/unassigned-ticket.status"
+check "the root address of the milestone-less ticket answers a 200" "200" \
+    "$(cat "${OUT}/unassigned-ticket.status")"
+curl -s -o "${OUT}/unassigned-ticket.json" "${BASE}/!10?format=json"
+check "the root address carries the ticket" "LEVELS-0010" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket.json'))['items'][0]['ticket_id'])")"
+check "the ticket of the root address carries no milestone" "None" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket.json'))['items'][0].get('milestone'))")"
+
+# The root of the repository holds the section of the unassigned tickets. The seed holds several
+# milestone-less tickets (the ticket of the progress domain, the ticket that was published again
+# and the one of this section), so the section holds more than one row: what is checked here is
+# that the ticket of this section is one of them.
+curl -s -o "${OUT}/unassigned-root.json" "${BASE}?format=json"
+check "the root carries the unassigned array" "True" \
+    "$(python3 -c "import json; print(any(item['ticket_id'] == 'LEVELS-0010' for item in json.load(open('${OUT}/unassigned-root.json'))['unassigned']))")"
+check "the unassigned item carries no milestone" "None" \
+    "$(python3 -c "import json; print(next(item for item in json.load(open('${OUT}/unassigned-root.json'))['unassigned'] if item['ticket_id'] == 'LEVELS-0010').get('milestone'))")"
+curl -s -o "${OUT}/unassigned-root.html" "${BASE}"
+contains "the root page holds the section of the unassigned tickets" 'data-section="unassigned"' \
+    "${OUT}/unassigned-root.html"
+contains "the section of the unassigned tickets is headed" 'マイルストーン未割当' \
+    "${OUT}/unassigned-root.html"
+contains "the section of the unassigned tickets lists the ticket" "LEVELS-0010" \
+    "${OUT}/unassigned-root.html"
+contains "the row of the unassigned ticket links to the root address" "/front.mewmew/!10" \
+    "${OUT}/unassigned-root.html"
+
+# The ticket belongs to no milestone list.
+curl -s -o "${OUT}/unassigned-milestone.json" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
+check "the milestone list holds no ticket" "0" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/unassigned-milestone.json'))['items']))")"
+
+# The instruction gate is the same as everywhere else: the instruction is carried for the
+# authenticated viewer only, and only at `full_open`.
+curl -s -o "${OUT}/unassigned-ticket-auth.json" "${AUTH[@]}" "${BASE}/!10?format=json"
+check "the authenticated viewer sees the instruction" \
+    "The instruction of the unassigned ticket: ${MARKER}" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket-auth.json'))['items'][0].get('instruction'))")"
+curl -s -o "${OUT}/unassigned-ticket-anon.json" "${BASE}/!10?format=json"
+check "the anonymous viewer sees no instruction" "None" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket-anon.json'))['items'][0].get('instruction'))")"
+
+# The ticket is published again, in a second entry that DOES carry a milestone. The binding of a
+# ticket is the milestone of the newest entry that CARRIES one (MCT-0035), so the ticket leaves
+# the section of the unassigned tickets, and its canonical address becomes the milestone one.
+php "${REPOSITORY_ROOT}/tools/make_bound_ticket_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c44" LEVELS-0010 \
+    "${UNASSIGNED_DOMAIN}" "${UNASSIGNED_MILESTONE}" \
+    > "${OUT}/bound-ticket-push.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/bound-ticket-push.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the second entry of the ticket was accepted" "1" "${ACCEPTED}"
+
+curl -s -o "${OUT}/unassigned-root-after.json" "${BASE}?format=json"
+check "the root carries no unassigned ticket after the binding" "False" \
+    "$(python3 -c "import json; print(any(item['ticket_id'] == 'LEVELS-0010' for item in json.load(open('${OUT}/unassigned-root-after.json')).get('unassigned', [])))")"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/!10" > "${OUT}/unassigned-ticket-after.status"
+check "the root address answers a 404 after the binding" "404" \
+    "$(cat "${OUT}/unassigned-ticket-after.status")"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10" \
+    > "${OUT}/bound-ticket.status"
+check "the milestone address answers a 200 after the binding" "200" \
+    "$(cat "${OUT}/bound-ticket.status")"
+curl -s -o "${OUT}/bound-ticket.json" \
+    "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10?format=json"
+check "the milestone address carries the ticket" "LEVELS-0010" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/bound-ticket.json'))['items'][0]['ticket_id'])")"
+check "the ticket of the milestone address carries the milestone" "${UNASSIGNED_MILESTONE}" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/bound-ticket.json'))['items'][0].get('milestone'))")"
+curl -s -o "${OUT}/bound-milestone.json" \
+    "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
+check "the milestone list holds the ticket after the binding" "1" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/bound-milestone.json'))['items']))")"
 note ""
 
 note "== summary =="

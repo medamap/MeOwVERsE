@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.2",
+  "conformance_version": "1.6.3",
   "fixture_id": "front.levels.golden",
   "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
   "spec_refs": [
@@ -38,6 +38,21 @@
         "id": "tower-front-identity-collapse-v1",
         "item": "The front counts identities, not entries. The ledger is append only, so a ticket that was published again holds several entries and a milestone that was published again holds several entries: the ticket appears exactly once by its ticket id and the milestone appears exactly once by its domain id and its slug. Every field of a collapsed identity is taken from the newest entry that carries it, the semantics of the state applied uniformly, and an entry that omits a field does not erase it. The counts of the vitals and of the milestones follow the identities.",
         "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-unassigned-ticket-address-v1",
+        "item": "The ROOT address of a ticket is `/{repository}.mewmew/!{number}`: it names no domain and no milestone. It resolves the ticket of that number whose current milestone binding is null, and renders its page like the milestone address does. A ticket whose current binding is not null is addressed by the milestone form alone, and the root address of it answers a 404.",
+        "decided_in": "conformance.md#第7章-710"
+      },
+      {
+        "id": "tower-front-unassigned-section-v1",
+        "item": "The root of the repository and the root domain carry a section of the tickets whose current milestone binding is null: the heading is 「マイルストーン未割当」, the rows have the same shape as the rows of a milestone list and every row links to the root address of its ticket. The section appears only when at least one visible milestone-less ticket exists. The JSON projection carries an `unassigned` array of the same item objects, whose `milestone` field is null, at the levels where the ticket lists are present (`summary_open` and above).",
+        "decided_in": "conformance.md#第7章-710"
+      },
+      {
+        "id": "tower-front-milestone-binding-v1",
+        "item": "The current milestone binding of a ticket is read through the identity aggregation: it is the milestone of the newest entry of the ticket that CARRIES a milestone, and an entry without the key does not clear an earlier binding. A ticket that gains a milestone in a later entry leaves the section of the unassigned tickets, and its root address answers a 404 while the milestone address answers.",
+        "decided_in": "conformance.md#第7章-710"
       }
     ]
   },
@@ -633,6 +648,66 @@
             "value": "full_open"
           },
           "sha256": "ce0bcc1b37bc4301666e662a635ddf508d2b6cc0b99d03d990f305c09ae04327"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d60",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Unassigned",
+            "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "unassigned",
+            "state": "active"
+          },
+          "sha256": "85525f2788bb6dcb2c22c53ecca78e863f8c90950b0bdd4fe97f503d77daccbc"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d61",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "display_name": "Unassigned milestone",
+            "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "um1",
+            "title": "Unassigned milestone"
+          },
+          "sha256": "c0f0a4b4ecb8b74bba6f303f65e2a8f22f160a77e71fb5e0d12b0014ffca554a"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d62",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the unassigned ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "unassigned"
+            ],
+            "status": "new",
+            "title": "The ticket that carries no milestone"
+          },
+          "sha256": "fdb0698400521bd085efa0120ac91aba53a36989a2e7762ec9c27e44a923962f",
+          "ticket_id": "LEVELS-0010"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d63",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "90d223097ed1a0f6e144a8ef28bf17aa81edccf18e3754d2fea54bc31aad9a32"
         }
       ]
     }
@@ -1551,6 +1626,263 @@
           {
             "path": "$.milestones[0].note",
             "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_ticket_resolves_at_the_root_address",
+      "case_type": "unassigned",
+      "note": "A ticket whose payload carries no milestone key has no page under the milestone form, because it belongs to no milestone. The ROOT address `/levels.mewmew/!10` names it, and the page it answers is the page of the ticket.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/!10?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "ticket"
+          },
+          {
+            "path": "$.target.ticket_id",
+            "op": "equals",
+            "value": "LEVELS-0010"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0010"
+          },
+          {
+            "path": "$.items[0].milestone",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_root_carries_the_unassigned_array",
+      "case_type": "unassigned",
+      "note": "The root of the repository carries the section of the tickets that carry no milestone, so that a milestone-less ticket is listed somewhere.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.unassigned",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0010"
+          },
+          {
+            "path": "$.unassigned[0].milestone",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_ticket_is_in_no_milestone_list",
+      "case_type": "unassigned",
+      "note": "The ticket that carries no milestone belongs to no milestone list: the list of the milestone of its domain does not hold it.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/unassigned@um1?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0010"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_instruction_is_carried_for_the_authenticated_viewer",
+      "case_type": "unassigned",
+      "note": "The page of the ticket at the root address carries the instruction for the authenticated viewer, under the rules of the disclosure levels.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/!10?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_instruction_is_hidden_for_the_anonymous_viewer",
+      "case_type": "unassigned",
+      "note": "The anonymous viewer never sees the instruction of the ticket at the root address, exactly as it never sees it under the milestone form.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/!10?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_ticket_leaves_the_unassigned_array_after_the_binding",
+      "case_type": "unassigned",
+      "note": "The ticket is published again, and the second entry DOES carry a milestone. The binding of a ticket is the milestone of the newest entry that CARRIES one, so the ticket leaves the section of the unassigned tickets.",
+      "before": {
+        "method": "POST",
+        "path": "/levels.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d64",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:02:00.000Z",
+              "ticket_id": "LEVELS-0010",
+              "payload": {
+                "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+                "instruction": "The instruction of the bound ticket: FIXTURELEVELMARKER-4c1e7a",
+                "kind": "implement",
+                "labels": [
+                  "unassigned"
+                ],
+                "milestone": "um1",
+                "status": "new",
+                "title": "The ticket that carries no milestone"
+              },
+              "sha256": "91a368634ae5c5fecb7a771b07c86e9bcfc93a1ef5e1dbb9d358dc39899e7824"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.unassigned",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0010"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_root_address_answers_404_after_the_binding",
+      "case_type": "unassigned",
+      "note": "Once the ticket carries a milestone, its canonical address is the milestone one, and the root address of it answers a 404.",
+      "before": {
+        "method": "POST",
+        "path": "/levels.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d64",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:02:00.000Z",
+              "ticket_id": "LEVELS-0010",
+              "payload": {
+                "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+                "instruction": "The instruction of the bound ticket: FIXTURELEVELMARKER-4c1e7a",
+                "kind": "implement",
+                "labels": [
+                  "unassigned"
+                ],
+                "milestone": "um1",
+                "status": "new",
+                "title": "The ticket that carries no milestone"
+              },
+              "sha256": "91a368634ae5c5fecb7a771b07c86e9bcfc93a1ef5e1dbb9d358dc39899e7824"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/!10?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.unassigned.the_milestone_address_works_after_the_binding",
+      "case_type": "unassigned",
+      "note": "Once the ticket carries a milestone, the milestone address of it answers the page of the ticket.",
+      "before": {
+        "method": "POST",
+        "path": "/levels.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d64",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:02:00.000Z",
+              "ticket_id": "LEVELS-0010",
+              "payload": {
+                "domain_id": "018f4c40-bbbb-7a3e-9c55-2b8e1f0d3d61",
+                "instruction": "The instruction of the bound ticket: FIXTURELEVELMARKER-4c1e7a",
+                "kind": "implement",
+                "labels": [
+                  "unassigned"
+                ],
+                "milestone": "um1",
+                "status": "new",
+                "title": "The ticket that carries no milestone"
+              },
+              "sha256": "91a368634ae5c5fecb7a771b07c86e9bcfc93a1ef5e1dbb9d358dc39899e7824"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/unassigned@um1!10?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.ticket_id",
+            "op": "equals",
+            "value": "LEVELS-0010"
+          },
+          {
+            "path": "$.items[0].milestone",
+            "op": "equals",
+            "value": "um1"
           }
         ]
       }

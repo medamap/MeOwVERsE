@@ -908,7 +908,16 @@ public sealed class StubTower : IDisposable
             var domainId = identity.DomainId
                 ?? (ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain) ? ticketDomain : null);
             var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
-            if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
+
+            // The page of a ticket is about the one ticket: the item is the addressed ticket
+            // itself, whatever the chain the path addressed. The root address of a ticket names
+            // no domain at all, so the chain would hold nothing (TOWER-8-UNASSIGNED).
+            var addressed = target.Kind == "ticket" && ticketId == target.TicketId;
+            if (!addressed)
+            {
+                if (node is null) continue;
+                if (!IsBelowTarget(ledger, node, target)) continue;
+            }
 
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
@@ -943,6 +952,49 @@ public sealed class StubTower : IDisposable
                 && InstructionOf(ledger, ticketId) is { } instruction)
                 wire["instruction"] = instruction;
             items.Add(wire);
+        }
+
+        // The tickets whose current milestone binding is null are carried beside the lists of the
+        // root of the repository and of the root domain (TOWER-8-UNASSIGNED). They belong to no
+        // milestone, so there is no milestone list that could hold them.
+        if (ShowsLists(targetLevel) && IsRootOfRepository(ledger, target))
+        {
+            var unassigned = new JsonArray();
+            foreach (var identity in TicketIdentities(ledger))
+            {
+                var ticketId = identity.TicketId;
+                if (ticketId is null) continue;
+                var domainId = identity.DomainId
+                    ?? (ledger.TicketDomains.TryGetValue(ticketId, out var ticketDomain) ? ticketDomain : null);
+                var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
+                if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
+                // The ticket carries a milestone: it belongs to the list of that milestone.
+                if (MilestoneOf(ledger, ticketId) is not null) continue;
+
+                var labels = LabelsOf(ledger, ticketId);
+                var raw = RawLevel(ledger, domainId, ticketId, labels, null);
+                var level = EffectiveLevel(raw, authenticated);
+                if (level == "private") continue;
+                if (!ShowsLists(level)) continue;
+
+                var wire = new JsonObject
+                {
+                    ["id"] = identity.Oldest()?.Id ?? "",
+                    ["kind"] = identity.Oldest()?.Kind ?? "ticket",
+                    ["title"] = identity.TextOf("title") ?? "",
+                    ["watermark"] = identity.Newest()?.Watermark ?? 0,
+                    ["ticket_id"] = ticketId,
+                    ["level"] = level
+                };
+                if (domainId is not null) wire["domain_id"] = domainId;
+                if (node is not null) wire["domain_path"] = PathOf(ledger, node);
+                if (identity.CreatedAt is not null) wire["created_at"] = identity.CreatedAt;
+                var state = StateOf(ledger, ticketId);
+                if (state.Length > 0) wire["state"] = state;
+                if (labels.Count > 0) wire["labels"] = new JsonArray(labels.Select(label => (JsonNode)label!).ToArray());
+                unassigned.Add(wire);
+            }
+            if (unassigned.Count > 0) projection["unassigned"] = unassigned;
         }
 
         // The aggregates of the subtree of the target. The counts are computed over the whole
@@ -1042,7 +1094,14 @@ public sealed class StubTower : IDisposable
 
     /// <summary>The resolved target of a front request.</summary>
     private sealed record FrontTarget(string Kind, string Repository, string Path, string? DomainId,
-        string? DomainPath, string? Milestone, string? TicketId = null, int? TicketNumber = null);
+        string? DomainPath, string? Milestone, string? TicketId = null, int? TicketNumber = null)
+    {
+        /// <summary>
+        /// Whether the path addressed the ticket by the ROOT address (TOWER-8-UNASSIGNED): the
+        /// form that names no domain and no milestone.
+        /// </summary>
+        public bool RootTicket { get; init; }
+    }
 
     /// <summary>
     /// Resolves a path into a target, walking the registered tree greedily (domain design 3.2).
@@ -1189,6 +1248,19 @@ public sealed class StubTower : IDisposable
             .Distinct()
             .Where(ticketId => TrailingNumberOf(ticketId) == ticketNumber)
             .ToArray();
+
+        // The ROOT address of a ticket (TOWER-8-UNASSIGNED): the path names no domain and no
+        // milestone. It resolves the ticket of that number whose current milestone binding is
+        // null, and only such a ticket answers it. A ticket that carries a milestone is
+        // addressed by the milestone form alone, so the root address of it addresses nothing.
+        if (milestoneSlug is null && path.Count == 0)
+        {
+            var unassigned = ticketIds.Where(ticketId => MilestoneOf(ledger, ticketId) is null).ToArray();
+            if (unassigned.Length != 1) return null;
+            return new FrontTarget("ticket", repository, "", null, null, null,
+                unassigned[0], ticketNumber) { RootTicket = true };
+        }
+
         if (ticketIds.Length != 1) return null;
 
         var domainId = ledger.Entries
@@ -1228,6 +1300,20 @@ public sealed class StubTower : IDisposable
             current = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == current)?.ParentDomainId;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether the target is the root of the repository or the root domain itself.
+    ///
+    /// The two pages carry the section of the tickets that carry no milestone
+    /// (TOWER-8-UNASSIGNED): they are the pages that hold every domain of the repository.
+    /// </summary>
+    private static bool IsRootOfRepository(Ledger ledger, FrontTarget target)
+    {
+        if (target.Kind == "repository") return true;
+        if (target.DomainId is null) return false;
+        var root = ledger.Domains.FirstOrDefault(node => node.ParentDomainId is null);
+        return root is not null && root.DomainId == target.DomainId;
     }
 
     /// <summary>The slug path of a node, from the root down.</summary>

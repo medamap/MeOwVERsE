@@ -241,6 +241,37 @@ DECISIONS = {
                     "milestones follow the identities.",
             "decided_in": "conformance.md#第7章",
         },
+        {
+            "id": "tower-front-unassigned-ticket-address-v1",
+            "item": "The ROOT address of a ticket is `/{repository}.mewmew/!{number}`: it names no "
+                    "domain and no milestone. It resolves the ticket of that number whose current "
+                    "milestone binding is null, and renders its page like the milestone address "
+                    "does. A ticket whose current binding is not null is addressed by the "
+                    "milestone form alone, and the root address of it answers a 404.",
+            "decided_in": "conformance.md#第7章-710",
+        },
+        {
+            "id": "tower-front-unassigned-section-v1",
+            "item": "The root of the repository and the root domain carry a section of the tickets "
+                    "whose current milestone binding is null: the heading is "
+                    "「マイルストーン未割当」, the rows have the same shape as the rows of a "
+                    "milestone list and every row links to the root address of its ticket. The "
+                    "section appears only when at least one visible milestone-less ticket exists. "
+                    "The JSON projection carries an `unassigned` array of the same item objects, "
+                    "whose `milestone` field is null, at the levels where the ticket lists are "
+                    "present (`summary_open` and above).",
+            "decided_in": "conformance.md#第7章-710",
+        },
+        {
+            "id": "tower-front-milestone-binding-v1",
+            "item": "The current milestone binding of a ticket is read through the identity "
+                    "aggregation: it is the milestone of the newest entry of the ticket that "
+                    "CARRIES a milestone, and an entry without the key does not clear an earlier "
+                    "binding. A ticket that gains a milestone in a later entry leaves the "
+                    "section of the unassigned tickets, and its root address answers a 404 while "
+                    "the milestone address answers.",
+            "decided_in": "conformance.md#第7章-710",
+        },
     ],
 }
 
