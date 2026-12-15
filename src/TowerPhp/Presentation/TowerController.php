@@ -312,6 +312,12 @@ final class TowerController
         if ($rawRules !== '') {
             $decoded = json_decode($rawRules, true);
             if (is_array($decoded)) {
+                // The rules the probe carries are newer than the rules the ledger holds, and the
+                // array order is their ledger order: the later entry is the newer setting.
+                $order = 0;
+                foreach ($rules as $held) {
+                    $order = max($order, $held->watermark ?? 0);
+                }
                 foreach ($decoded as $rule) {
                     if (!is_array($rule)) {
                         continue;
@@ -326,9 +332,11 @@ final class TowerController
                     if (!is_string($type) || !is_string($subjectValue)) {
                         continue;
                     }
+                    $order++;
                     $rules[] = new \MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityRule(
                         new VisibilitySubject($type, $subjectValue),
                         $value,
+                        $order,
                     );
                 }
             }

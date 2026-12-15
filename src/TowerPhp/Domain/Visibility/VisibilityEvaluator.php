@@ -11,9 +11,10 @@ use MeOwVERsE\TowerPhp\Domain\Scope\DomainTree;
  *
  * The evaluation order is by specificity: an individual ticket beats a label, a label beats a
  * milestone, a milestone beats a domain, and the default of the repository beats nothing. The
- * first matching level wins. When several rules match at the winning level, the more closed side
- * wins: private beats full_closed, full_closed beats progress_open, progress_open beats
- * summary_open and summary_open beats full_open. The default of the repository is private.
+ * first matching level wins. When several rules match at the winning level they match the same
+ * subject, and that is a setting change, not a conflict: the newest rule wins — the one with the
+ * highest watermark, latest in ledger order (the boss ruling of 2026-12-16). The default of the
+ * repository is private.
  *
  * A node without a domain rule inherits the rule of the closest ancestor domain. This is how
  * the publication flag of a domain is realized (domain design 5). The inheritance is the
@@ -125,7 +126,10 @@ final class VisibilityEvaluator
     }
 
     /**
-     * Decides the outcome of the matching rules. The more closed side wins on a conflict.
+     * Decides the outcome of the matching rules. The matches share one subject, so this is a
+     * setting change: the newest rule wins — the one with the highest watermark. A rule whose
+     * order is unknown loses against any rule whose order is known. On a tie the later rule in
+     * the array wins; the loaders keep the array oldest-first.
      *
      * @param array<int, VisibilityRule> $matches The matching rules.
      *
@@ -133,18 +137,16 @@ final class VisibilityEvaluator
      */
     private function decide(array $matches): array
     {
-        $level = null;
+        $winner = null;
+        $winnerOrder = null;
         foreach ($matches as $rule) {
-            $candidate = $rule->level();
-            if ($level === null) {
-                $level = $candidate;
-                continue;
-            }
-            if ($candidate->isMoreClosedThan($level)) {
-                $level = $candidate;
+            $order = $rule->watermark ?? 0;
+            if ($winner === null || $order >= $winnerOrder) {
+                $winner = $rule;
+                $winnerOrder = $order;
             }
         }
-        return $this->outcome($level ?? DisclosureLevel::hidden());
+        return $this->outcome($winner === null ? DisclosureLevel::hidden() : $winner->level());
     }
 
     /**

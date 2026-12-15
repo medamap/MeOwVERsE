@@ -101,8 +101,9 @@ def build_setup() -> dict:
     - FRONT-0003 is published by a rule of its milestone,
     - FRONT-0004 is published by a rule of its domain,
     - FRONT-0005 has no rule at all, so the default of the repository keeps it private,
-    - FRONT-0006 is published by a ticket rule and by a label rule that contradicts it, so that
-      the conflict resolves to private.
+    - FRONT-0006 carries two rules of its own ticket: the older one says `private` and the
+      newer one says `public`. Two rules of the same subject are a setting change, not a
+      conflict, so the newest rule wins and the ticket is published.
     """
     entries = [
         entry("018f4c2d-0000-7a3e-9c55-2b8e1f0d3001", "domain", {
@@ -177,7 +178,7 @@ def build_setup() -> dict:
         ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3014", "FRONT-0005", EMULATOR, "m19", ["feature-e"],
          "Published by no rule at all, so the default of the repository keeps it private"),
         ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3015", "FRONT-0006", EMULATOR, "m6", ["feature-f"],
-         "Two rules of its own ticket contradict each other, so the conflict resolves to private"),
+         "Two rules of its own ticket set it twice, so the newest rule wins and it is published"),
     ]
     for index, (entry_id, ticket_id, domain_id, milestone, labels, title) in enumerate(tickets):
         entries.append(entry(entry_id, "ticket", {
@@ -196,10 +197,11 @@ def build_setup() -> dict:
         ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3021", {"type": "label", "value": "feature-b"}, "public"),
         ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3022", {"type": "milestone", "value": "m6"}, "public"),
         ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3023", {"type": "domain", "value": SOUND}, "public"),
-        # The conflict: two rules of the same target and the same level contradict each other.
-        # The private one wins, so FRONT-0006 stays out of the unauthenticated view.
-        ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3024", {"type": "ticket", "value": "FRONT-0006"}, "public"),
-        ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3025", {"type": "ticket", "value": "FRONT-0006"}, "private"),
+        # The re-setting: two rules of the same ticket set it twice. The older one says
+        # `private` and the newer one says `public`, so the newest rule wins and FRONT-0006 is
+        # part of the unauthenticated view.
+        ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3024", {"type": "ticket", "value": "FRONT-0006"}, "private"),
+        ("018f4c2d-0000-7a3e-9c55-2b8e1f0d3025", {"type": "ticket", "value": "FRONT-0006"}, "public"),
     ]
     for entry_id, subject, value in rules:
         entries.append(entry(entry_id, "visibility-rule", {
@@ -405,14 +407,14 @@ def build_cases() -> list:
     ))
 
     cases.append(case(
-        "front.projection.conflict_resolves_to_private",
+        "front.projection.newest_rule_wins",
         "projection",
-        "When two rules of the same target contradict each other, private wins. FRONT-0006 is "
-        "published by the rule of its ticket and kept private by the rule of its label, so it "
-        "does not appear in the unauthenticated view.",
+        "Two rules of the same subject are a setting change, not a conflict: the newest rule "
+        "wins. FRONT-0006 carries an older `private` rule and a newer `public` rule of its own "
+        "ticket, so it appears in the unauthenticated view.",
         f"/{REPOSITORY}.mewmew?format=json",
         [
-            {"path": "$.items", "op": "array_excludes_ticket", "value": "FRONT-0006"},
+            {"path": "$.items", "op": "array_contains_ticket", "value": "FRONT-0006"},
         ],
     ))
 
@@ -530,7 +532,7 @@ def build_cases() -> list:
 def build_fixture() -> dict:
     """The whole fixture file."""
     return {
-        "conformance_version": "1.4.0",
+        "conformance_version": "1.6.0",
         "fixture_id": "front.golden",
         "title": "Front routing, projection and authentication goldens",
         "spec_refs": [
@@ -550,28 +552,28 @@ def build_fixture() -> dict:
                     "item": "The endpoint of the projection: GET /{repository}.mewmew/{path}. The "
                             "answer is the JSON document when the query carries format=json, and "
                             "the HTML document otherwise.",
-                    "decided_in": "conformance.md#第7章",
+                    "decided_in": "conformance.md#第7章-74",
                 },
                 {
                     "id": "tower-front-sign-in-endpoint-v1",
                     "item": "The endpoint of the sign in of a human front user: "
-                            "POST /{repository}.mewmew/sign-in. The answer carries the token of "
+                            "POST {repository}.mewmew/sign-in. The answer carries the token of "
                             "the session.",
-                    "decided_in": "conformance.md#第7章",
+                    "decided_in": "conformance.md#第7章-74",
                 },
                 {
                     "id": "tower-front-credential-v1",
                     "item": "The credential of the front is the token of the session of the "
                             "authentication provider. It travels in the authorization header, and "
                             "the front uses the public view when the provider cannot resolve it.",
-                    "decided_in": "conformance.md#第7章",
+                    "decided_in": "conformance.md#第7章-74",
                 },
                 {
                     "id": "tower-visibility-permission-v1",
                     "item": "Only the boss and the top audit may set the visibility. A visibility "
                             "rule entry of another actor is rejected with the reason "
                             "permission_denied.",
-                    "decided_in": "conformance.md#第7章",
+                    "decided_in": "conformance.md#第7章-74",
                 },
             ],
         },
@@ -589,8 +591,10 @@ def build_fixture() -> dict:
             "domain",
             "repository_default",
         ],
-        "visibility_order_note": "The first matching level wins. When several rules match at the "
-                                 "winning level, private wins. The repository default is private.",
+        "visibility_order_note": "The first matching level wins. Several rules for the same "
+                                 "subject at the winning level are a setting change, not a "
+                                 "conflict: the newest rule wins. The repository default is "
+                                 "private.",
     }
 
 

@@ -185,7 +185,10 @@ interface ILedgerRepository
     public function labelsOfTicket(string $ticketId): array;
 
     /**
-     * The visibility rules the ledger holds.
+     * The visibility rules the ledger holds, oldest first.
+     *
+     * Every rule carries its ledger order (watermark): several rules for the same subject are a
+     * setting change, and the newest rule wins (spec 9.3).
      */
     public function visibilityRules(): array;
 

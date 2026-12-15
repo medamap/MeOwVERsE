@@ -34,6 +34,8 @@ PROGRESS = "018f4c40-2222-7a3e-9c55-2b8e1f0d3d61"
 SUMMARY = "018f4c40-3333-7a3e-9c55-2b8e1f0d3d61"
 FULL = "018f4c40-4444-7a3e-9c55-2b8e1f0d3d61"
 CONFLICT = "018f4c40-5555-7a3e-9c55-2b8e1f0d3d61"
+RAISED = "018f4c40-6666-7a3e-9c55-2b8e1f0d3d61"
+LOWERED = "018f4c40-7777-7a3e-9c55-2b8e1f0d3d61"
 
 REPOSITORY = "levels"
 
@@ -107,7 +109,12 @@ def build_setup() -> dict:
     - `progress` is at `progress_open`,
     - `summary` is at `summary_open`, and its rule carries the legacy value `public`,
     - `full` is at `full_open`,
-    - `conflict` carries two rules of the same level, and the more closed side wins.
+    - `conflict` carries two rules of the same subject: the older one says `full_closed`
+      and the newer one says `summary_open`, so the newest rule wins,
+    - `raised` carries two rules of the same subject: the older one says `public` and the
+      newer one says `full_open`, so a later rule raises the level,
+    - `lowered` carries two rules of the same subject: the older one says `full_open` and
+      the newer one says `full_closed`, so a later rule lowers the level.
     """
     entries = [
         entry("018f4c41-0000-7a3e-9c55-2b8e1f0d3d01", "domain", {
@@ -158,6 +165,22 @@ def build_setup() -> dict:
             "slug": "conflict",
             "state": "active",
         }),
+        entry("018f4c41-0000-7a3e-9c55-2b8e1f0d3d15", "domain", {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Raised",
+            "domain_id": RAISED,
+            "parent_domain_id": ROOT,
+            "slug": "raised",
+            "state": "active",
+        }),
+        entry("018f4c41-0000-7a3e-9c55-2b8e1f0d3d16", "domain", {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Lowered",
+            "domain_id": LOWERED,
+            "parent_domain_id": ROOT,
+            "slug": "lowered",
+            "state": "active",
+        }),
         # The milestone of the domain at `full_open`. It carries the progress note.
         entry("018f4c41-0000-7a3e-9c55-2b8e1f0d3d07", "milestone", {
             "display_name": "Full milestone",
@@ -193,6 +216,10 @@ def build_setup() -> dict:
          "accepted", "The ticket of the full milestone", "The instruction of the full ticket: " + MARKER),
         ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d14", "LEVELS-0005", CONFLICT, None, ["conflict"],
          "new", "The ticket of the conflicting domain", "The instruction of the conflicting ticket: " + MARKER),
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d17", "LEVELS-0006", RAISED, None, ["raised"],
+         "new", "The ticket of the raised domain", "The instruction of the raised ticket: " + MARKER),
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d18", "LEVELS-0007", LOWERED, None, ["lowered"],
+         "new", "The ticket of the lowered domain", "The instruction of the lowered ticket: " + MARKER),
     ]
     for entry_id, ticket_id, domain_id, milestone, labels, status, title, instruction in tickets:
         payload = {
@@ -215,10 +242,19 @@ def build_setup() -> dict:
         # The legacy value: `public` means `summary_open`.
         ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d22", {"type": "domain", "value": SUMMARY}, "public"),
         ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d23", {"type": "domain", "value": FULL}, "full_open"),
-        # The conflict: two rules of the same domain and the same level. The more closed side
-        # wins, so the domain is at `full_closed` and not at `summary_open`.
-        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d24", {"type": "domain", "value": CONFLICT}, "summary_open"),
-        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d25", {"type": "domain", "value": CONFLICT}, "full_closed"),
+        # The re-setting: two rules of the same domain set it twice. The older one says
+        # `full_closed` and the newer one says `summary_open`, so the newest rule wins and the
+        # domain is at `summary_open`.
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d24", {"type": "domain", "value": CONFLICT}, "full_closed"),
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d25", {"type": "domain", "value": CONFLICT}, "summary_open"),
+        # A later rule raises the level: the older one says `public` and the newer one says
+        # `full_open`, so the domain is at `full_open`.
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d26", {"type": "domain", "value": RAISED}, "public"),
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d27", {"type": "domain", "value": RAISED}, "full_open"),
+        # A later rule lowers the level: the older one says `full_open` and the newer one says
+        # `full_closed`, so the domain is at `full_closed`.
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d28", {"type": "domain", "value": LOWERED}, "full_open"),
+        ("018f4c41-0000-7a3e-9c55-2b8e1f0d3d29", {"type": "domain", "value": LOWERED}, "full_closed"),
     ]
     for entry_id, subject, value in rules:
         entries.append(entry(entry_id, "visibility-rule", {
@@ -270,7 +306,8 @@ def build_cases() -> list:
 
     - levels: the projection of a node at each level, for the anonymous viewer and for the
       authenticated one,
-    - conflicts: the resolution of a conflict toward the more closed side,
+    - resetting: two rules of the same subject are a setting change, not a conflict: the
+      newest rule wins, and a later rule may raise or lower the level,
     - text: the instruction and the note, and their absence everywhere else,
     - legacy: the legacy value `public` and the legacy value `private`.
     """
@@ -414,31 +451,123 @@ def build_cases() -> list:
         ],
     ))
 
-    # --- conflicts ------------------------------------------------------------------
+    # --- resetting ------------------------------------------------------------------
 
     cases.append(case(
-        "front.levels.conflict.resolves_to_the_more_closed_side",
-        "conflicts",
-        "Two rules of the same domain and the same level contradict each other. The more closed "
-        "side wins, so the domain is at `full_closed` and not at `summary_open`.",
+        "front.levels.resetting.the_newest_rule_wins",
+        "resetting",
+        "Two rules of the same domain are a setting change, not a conflict: the newest rule "
+        "wins. The older rule says `full_closed` and the newer rule says `summary_open`, so "
+        "the domain is at `summary_open` and its ticket is listed.",
         f"{base}/conflict?format=json",
         [
-            {"path": "$.target.level", "op": "equals", "value": "full_closed"},
+            {"path": "$.target.level", "op": "equals", "value": "summary_open"},
             {"path": "$.totals.total", "op": "equals", "value": "1"},
-            {"path": "$.items", "op": "array_excludes_ticket", "value": "LEVELS-0005"},
+            {"path": "$.items", "op": "array_contains_ticket", "value": "LEVELS-0005"},
         ],
     ))
 
     cases.append(case(
-        "front.levels.conflict.resolves_to_the_more_closed_side_for_the_authenticated_viewer",
-        "conflicts",
-        "The conflict resolves the same way for the authenticated viewer.",
+        "front.levels.resetting.the_newest_rule_wins_for_the_authenticated_viewer",
+        "resetting",
+        "The setting resolves the same way for the authenticated viewer.",
         f"{base}/conflict?format=json",
         [
-            {"path": "$.target.level", "op": "equals", "value": "full_closed"},
-            {"path": "$.items", "op": "array_excludes_ticket", "value": "LEVELS-0005"},
+            {"path": "$.target.level", "op": "equals", "value": "summary_open"},
+            {"path": "$.items", "op": "array_contains_ticket", "value": "LEVELS-0005"},
         ],
         credential=BOSS_CREDENTIAL,
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.a_newer_rule_raises_the_level",
+        "resetting",
+        "A later rule raises the level of its subject: the older rule says `public` and the "
+        "newer rule says `full_open`, so the domain is at `full_open`. The anonymous viewer "
+        "is capped at `summary_open` and sees the lists and nothing more.",
+        f"{base}/raised?format=json",
+        [
+            {"path": "$.target.level", "op": "equals", "value": "summary_open"},
+            {"path": "$.items", "op": "array_contains_ticket", "value": "LEVELS-0006"},
+            {"path": "$.items[0].instruction", "op": "absent"},
+            {"path": "$.complete", "op": "equals", "value": "false"},
+        ],
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.the_raised_level_is_at_its_level_for_the_authenticated_viewer",
+        "resetting",
+        "An authenticated viewer sees the raised node at its own level: the domain is at "
+        "`full_open`.",
+        f"{base}/raised?format=json",
+        [
+            {"path": "$.target.level", "op": "equals", "value": "full_open"},
+            {"path": "$.items", "op": "array_contains_ticket", "value": "LEVELS-0006"},
+        ],
+        credential=BOSS_CREDENTIAL,
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.the_raised_ticket_carries_its_instruction",
+        "resetting",
+        "The ticket of the raised domain carries its instruction for the authenticated "
+        "viewer, because its level is `full_open`.",
+        f"{base}/raised!6?format=json",
+        [
+            {"path": "$.items[0].instruction", "op": "present"},
+        ],
+        credential=BOSS_CREDENTIAL,
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.the_probe_answers_the_raised_level",
+        "resetting",
+        "The probe of the visibility answers the raised level of the subject: the newer "
+        "`full_open` rule wins over the older `public` rule.",
+        probe_of(RAISED),
+        [
+            {"path": "$.level", "op": "equals", "value": "full_open"},
+            {"path": "$.visible", "op": "equals", "value": "true"},
+        ],
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.a_newer_rule_lowers_the_level",
+        "resetting",
+        "A later rule lowers the level of its subject: the older rule says `full_open` and "
+        "the newer rule says `full_closed`, so the domain shows the vitals only.",
+        f"{base}/lowered?format=json",
+        [
+            {"path": "$.target.level", "op": "equals", "value": "full_closed"},
+            {"path": "$.totals.total", "op": "equals", "value": "1"},
+            {"path": "$.items", "op": "array_excludes_ticket", "value": "LEVELS-0007"},
+            {"path": "$.complete", "op": "equals", "value": "false"},
+        ],
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.the_lowered_level_for_the_authenticated_viewer",
+        "resetting",
+        "The authentication does not lift the lowered level: the domain stays at "
+        "`full_closed` for the authenticated viewer too.",
+        f"{base}/lowered?format=json",
+        [
+            {"path": "$.target.level", "op": "equals", "value": "full_closed"},
+            {"path": "$.items", "op": "array_excludes_ticket", "value": "LEVELS-0007"},
+        ],
+        credential=BOSS_CREDENTIAL,
+    ))
+
+    cases.append(case(
+        "front.levels.resetting.the_probe_answers_the_lowered_level",
+        "resetting",
+        "The probe of the visibility answers the lowered level of the subject: the newer "
+        "`full_closed` rule wins over the older `full_open` rule.",
+        probe_of(LOWERED),
+        [
+            {"path": "$.level", "op": "equals", "value": "full_closed"},
+            {"path": "$.visible", "op": "equals", "value": "true"},
+        ],
     ))
 
     # --- text -----------------------------------------------------------------------
@@ -560,7 +689,7 @@ def build_cases() -> list:
 def build_fixture() -> dict:
     """The whole fixture file."""
     return {
-        "conformance_version": "1.5.0",
+        "conformance_version": "1.6.0",
         "fixture_id": "front.levels.golden",
         "title": "The disclosure levels of the front: the vitals, the rates, the lists and the "
                  "full text",
@@ -583,10 +712,10 @@ def build_fixture() -> dict:
                 },
                 {
                     "id": "tower-front-disclosure-conflict-v1",
-                    "item": "On a conflict at the winning level of the specificity ladder, the "
-                            "more closed side wins: private beats full_closed, full_closed beats "
-                            "progress_open, progress_open beats summary_open and summary_open "
-                            "beats full_open.",
+                    "item": "Several rules for the same subject (the same subject type and the "
+                            "same subject value) at the winning step of the specificity ladder "
+                            "are a setting change, not a conflict: the newest rule wins — the "
+                            "one with the highest watermark, latest in ledger order.",
                     "decided_in": "conformance.md#第7章",
                 },
                 {
@@ -621,8 +750,9 @@ def build_fixture() -> dict:
             "full_open",
         ],
         "disclosure_levels_note": "The ladder of the levels, from the most closed to the most "
-                                  "open. On a conflict the more closed side wins. The anonymous "
-                                  "viewer is capped at `summary_open`.",
+                                  "open. Several rules for the same subject are a setting "
+                                  "change: the newest rule wins. The anonymous viewer is "
+                                  "capped at `summary_open`.",
     }
 
 

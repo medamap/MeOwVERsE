@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.5.0",
+  "conformance_version": "1.6.0",
   "fixture_id": "front.golden",
   "title": "Front routing, projection and authentication goldens",
   "spec_refs": [
@@ -261,9 +261,9 @@
             ],
             "milestone": "m6",
             "status": "new",
-            "title": "Two rules of its own ticket contradict each other, so the conflict resolves to private"
+            "title": "Two rules of its own ticket set it twice, so the newest rule wins and it is published"
           },
-          "sha256": "1a5dcb657c9ba093cefd6fd35858addea5cc5b71c2ff4abf55fe4277d648e65c",
+          "sha256": "ee6483446f7f694a22ccc3ade9e81f5697248c6380f46aedb238b4fde7ec88a5",
           "ticket_id": "FRONT-0006"
         },
         {
@@ -332,9 +332,9 @@
               "type": "ticket",
               "value": "FRONT-0006"
             },
-            "value": "public"
+            "value": "private"
           },
-          "sha256": "108607bed48a945407a8a2e65f5b30a214cc6d4ffd5cb52d874fd58673b7d351"
+          "sha256": "7746155d209c2c5709320d9972e19b315f428ba58f4e7b9e5af71778bf3c88c8"
         },
         {
           "id": "018f4c2d-0000-7a3e-9c55-2b8e1f0d3025",
@@ -346,9 +346,9 @@
               "type": "ticket",
               "value": "FRONT-0006"
             },
-            "value": "private"
+            "value": "public"
           },
-          "sha256": "7746155d209c2c5709320d9972e19b315f428ba58f4e7b9e5af71778bf3c88c8"
+          "sha256": "108607bed48a945407a8a2e65f5b30a214cc6d4ffd5cb52d874fd58673b7d351"
         }
       ]
     }
@@ -675,9 +675,9 @@
       }
     },
     {
-      "case_id": "front.projection.conflict_resolves_to_private",
+      "case_id": "front.projection.newest_rule_wins",
       "case_type": "projection",
-      "note": "When two rules of the same target contradict each other, private wins. FRONT-0006 is published by the rule of its ticket and kept private by the rule of its label, so it does not appear in the unauthenticated view.",
+      "note": "Two rules of the same subject are a setting change, not a conflict: the newest rule wins. FRONT-0006 carries an older `private` rule and a newer `public` rule of its own ticket, so it appears in the unauthenticated view.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -687,7 +687,7 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_excludes_ticket",
+            "op": "array_contains_ticket",
             "value": "FRONT-0006"
           }
         ]
@@ -930,5 +930,5 @@
     "domain",
     "repository_default"
   ],
-  "visibility_order_note": "The first matching level wins. When several rules match at the winning level, private wins. The repository default is private."
+  "visibility_order_note": "The first matching level wins. Several rules for the same subject at the winning level are a setting change, not a conflict: the newest rule wins. The repository default is private."
 }

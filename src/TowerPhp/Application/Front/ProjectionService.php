@@ -33,7 +33,9 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
  * - the default is private, so nothing is published until a rule says so,
  * - the rules are evaluated by specificity: an individual ticket beats a label, a label beats a
  *   milestone, a milestone beats a domain, and the default of the repository beats nothing,
- * - on a conflict for the same target, the more closed side wins,
+ * - several rules for the same subject are a setting change, not a conflict: the newest
+ *   rule wins — the one with the highest watermark, latest in ledger order (spec 9.3, the boss
+ *   ruling of 2026-12-16),
  * - the level of a node decides what the front may show of it: the vitals only at `full_closed`,
  *   the rates at `progress_open`, the lists at `summary_open`, and the instruction and the note
  *   at `full_open`,

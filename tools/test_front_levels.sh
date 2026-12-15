@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# The smoke test of the disclosure levels of the front (MCT-0030, TOWER-7-DISCLOSURE).
+# The smoke test of the disclosure levels of the front (MCT-0030, TOWER-7-DISCLOSURE;
+# extended by MCT-0031, TOWER-7-DISCLOSURE-2, with the re-setting scenario).
 #
 # The test:
 #
@@ -17,7 +18,11 @@
 #          and only for the authenticated viewer,
 #        - the marker string inside the instruction and the note appears nowhere in the
 #          anonymous HTML and in the anonymous JSON of any page,
-#        - the legacy value `public` still means `summary_open`.
+#        - the legacy value `public` still means `summary_open`,
+#   4. re-sets the `summary` domain (MCT-0031): pushes a newer `full_open` rule for the same
+#      domain and shows that the authenticated viewer now sees the instruction while the
+#      anonymous viewer stays capped, then pushes a newer `full_closed` rule and shows that
+#      the node drops to the vitals only.
 #
 # Every artifact of the test goes under tools/out/, which is gitignored.
 #
@@ -269,6 +274,60 @@ check "the anonymous view of the closed domain is not complete" "False" \
 curl -s -o "${OUT}/full-auth.json" "${AUTH[@]}" "${BASE}/full?format=json"
 check "the authenticated view of the full domain is complete" "True" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/full-auth.json'))['complete'])")"
+note ""
+
+note "== 10. the re-setting of a domain (MCT-0031) =="
+SUMMARY_DOMAIN="018f4c30-3333-7a3e-9c55-2b8e1f0d3c61"
+# The seed set the summary domain to `summary_open` with the legacy value `public`. A newer
+# `full_open` rule for the same domain raises it: two rules of the same subject are a setting
+# change, and the newest rule wins.
+php "${REPOSITORY_ROOT}/tools/make_visibility_rule_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c10" domain "${SUMMARY_DOMAIN}" full_open \
+    > "${OUT}/reset-open.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/reset-open.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the newer full_open rule was accepted" "1" "${ACCEPTED}"
+curl -s -o "${OUT}/reset-ticket-auth.html" "${AUTH[@]}" "${BASE}/summary@sm1!3"
+contains "the authenticated viewer now sees the instruction" "${MARKER}" \
+    "${OUT}/reset-ticket-auth.html"
+curl -s -o "${OUT}/reset-ticket-auth.json" "${AUTH[@]}" "${BASE}/summary@sm1!3?format=json"
+check "the raised ticket is at full_open for the authenticated viewer" "full_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/reset-ticket-auth.json'))['target']['level'])")"
+curl -s -o "${OUT}/reset-ticket-anon.html" "${BASE}/summary@sm1!3"
+absent "the anonymous viewer sees no instruction" "${MARKER}" \
+    "${OUT}/reset-ticket-anon.html"
+curl -s -o "${OUT}/reset-ticket-anon.json" "${BASE}/summary@sm1!3?format=json"
+check "the raised ticket stays capped for the anonymous viewer" "summary_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/reset-ticket-anon.json'))['target']['level'])")"
+# A still newer `full_closed` rule lowers the same domain again: the node drops to the vitals
+# only.
+php "${REPOSITORY_ROOT}/tools/make_visibility_rule_push.php" \
+    "018f4c31-0000-7a3e-9c55-2b8e1f0d3c11" domain "${SUMMARY_DOMAIN}" full_closed \
+    > "${OUT}/reset-closed-push.json"
+PUSH="$(curl -s -X POST \
+    "http://${HOST}:${PORT}/${REPOSITORY}.mewmew/api/v1/push" \
+    -H "Authorization: Bearer token-boss" \
+    -H "Content-Type: application/json" \
+    --data-binary "@${OUT}/reset-closed-push.json")"
+ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
+check "the newer full_closed rule was accepted" "1" "${ACCEPTED}"
+curl -s -o "${OUT}/reset-closed.json" "${BASE}/summary?format=json"
+check "the lowered domain is at full_closed" "full_closed" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/reset-closed.json'))['target']['level'])")"
+check "the lowered domain still counts its ticket" "1" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/reset-closed.json'))['totals']['total'])")"
+check "the lowered domain lists nothing" "0" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/reset-closed.json'))['items']))")"
+curl -s -o "${OUT}/reset-closed.html" "${BASE}/summary"
+check "the lowered page is at full_closed" "full_closed" "$(level_of "${OUT}/reset-closed.html")"
+contains "the lowered page holds the vitals" 'data-vital="completed"' "${OUT}/reset-closed.html"
+absent "the lowered page holds no ticket" "LEVELS-0003" "${OUT}/reset-closed.html"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/summary!3" > "${OUT}/reset-ticket.status"
+check "the lowered ticket answers a 404" "404" "$(cat "${OUT}/reset-ticket.status")"
 note ""
 
 note "== summary =="
