@@ -83,6 +83,123 @@ final class ProjectionService
     }
 
     /**
+     * Answers whether the visibility rules cut anything out of a target.
+     *
+     * The question is asked of the unauthenticated visitor of a fully published repository: the
+     * rules publish everything there, so the view is the complete view, and the front may say so
+     * without a credential. When the rules cut anything out, the view stays the public one.
+     *
+     * The question is answered by comparing the two projections of the same target: the one the
+     * rules cut and the whole one. When they hold the same items, the same milestones and the
+     * same nodes, the rules cut nothing out of the target.
+     *
+     * The domain of the target itself is not compared. The domain of the target is the place the
+     * target lives in, not a member of it: at the top of the repository it is the repository
+     * itself, and a repository is not published or hidden by the rules of its own domains.
+     *
+     * @param ILedgerRepository $repository The repository the target is in.
+     * @param FrontTarget $target The target the question is asked of.
+     *
+     * @return bool Whether the rules cut nothing out of the target.
+     */
+    public function cutsNothing(ILedgerRepository $repository, FrontTarget $target): bool
+    {
+        $public = $this->project($repository, $target, false);
+        if ($public === null) {
+            // The target addresses nothing in the public view at all. It is not a complete view.
+            return false;
+        }
+
+        $whole = $this->project($repository, $target, true);
+        if ($whole === null) {
+            return false;
+        }
+
+        return $this->sameMembers($public->items, $whole->items)
+            && $this->sameMembers($public->milestones, $whole->milestones)
+            && $this->sameMembers(
+                $this->membersBelowTheTarget($public->nodes, $target),
+                $this->membersBelowTheTarget($whole->nodes, $target),
+            );
+    }
+
+    /**
+     * The nodes of a projection that are members of the target.
+     *
+     * The domain of the target itself is the place the target lives in, and not a member of it.
+     * At the top of a repository that domain is the root of the tree, and a repository is not
+     * published or hidden by the rules of its own domains.
+     *
+     * @param array<int, ProjectionNode> $nodes The nodes of the projection.
+     * @param FrontTarget $target The target.
+     *
+     * @return array<int, ProjectionNode>
+     */
+    private function membersBelowTheTarget(array $nodes, FrontTarget $target): array
+    {
+        $members = [];
+        foreach ($nodes as $node) {
+            if ($target->domainId !== null && $node->domainId === $target->domainId) {
+                continue;
+            }
+            if ($target->domainId === null && $node->parentDomainId === null) {
+                // The root of the tree is the repository itself at the top of the repository.
+                continue;
+            }
+            $members[] = $node;
+        }
+        return $members;
+    }
+
+    /**
+     * Whether two lists of the members of a projection hold the same members.
+     *
+     * The members are compared by their identity, not by their whole form: the visibility flag of
+     * a member is the very thing the comparison is about.
+     *
+     * @param array<int, mixed> $left The members of the first projection.
+     * @param array<int, mixed> $right The members of the second projection.
+     */
+    private function sameMembers(array $left, array $right): bool
+    {
+        if (count($left) !== count($right)) {
+            return false;
+        }
+
+        $identitiesOfRight = [];
+        foreach ($right as $member) {
+            $identitiesOfRight[$this->identityOf($member)] = true;
+        }
+
+        foreach ($left as $member) {
+            if (!isset($identitiesOfRight[$this->identityOf($member)])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The identity of a member of a projection.
+     *
+     * @param mixed $member The member of the projection.
+     */
+    private function identityOf(mixed $member): string
+    {
+        if ($member instanceof ProjectionItem) {
+            return 'item:' . $member->id;
+        }
+        if ($member instanceof ProjectionMilestone) {
+            return 'milestone:' . $member->path . ':' . $member->slug;
+        }
+        if ($member instanceof ProjectionNode) {
+            return 'node:' . $member->domainId;
+        }
+        return 'unknown';
+    }
+
+    /**
      * The projection of a ticket.
      *
      * The page of a ticket shows the ticket itself, the milestone it belongs to and the domain it

@@ -24,7 +24,11 @@ use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteTokenRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
 use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontController;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontOptionsPanel;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontOptionsResolver;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontRenderer;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontStyles;
+use MeOwVERsE\TowerPhp\Presentation\Front\FrontThemes;
 use MeOwVERsE\TowerPhp\Presentation\Front\LoginPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\PlainHtmlRenderer;
 use MeOwVERsE\TowerPhp\Presentation\TowerController;
@@ -97,16 +101,35 @@ final class TowerBootstrap
         // The front of the tower (spec 9). The authentication provider of the human users is
         // replaceable: the local accounts are the first implementation of the boundary, and an
         // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
+        //
+        // The themes of the front are discovered from the directory of the themes, and the
+        // options of the display are resolved out of the request and the cookies of the consent
+        // (MCT-0029, TOWER-6-THEME).
         $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
+        $themes = $this->frontThemes();
+        $panel = new FrontOptionsPanel();
+        FrontStyles::useThemes($themes);
         $front = new FrontController(
             $this->repositories,
             new ProjectionService(),
             $frontAuthentication,
             $this->frontRenderer(),
-            new LoginPageRenderer(),
+            new LoginPageRenderer($themes, $panel),
+            new FrontOptionsResolver($themes),
         );
 
         return new HttpKernel($controller, $front);
+    }
+
+    /**
+     * The registry of the themes of the front (MCT-0029, TOWER-6-THEME).
+     *
+     * The themes are discovered from the directory of the themes: dropping a file of a style
+     * sheet in there makes a new theme selectable.
+     */
+    public function frontThemes(): FrontThemes
+    {
+        return new FrontThemes();
     }
 
     /**
@@ -132,7 +155,7 @@ final class TowerBootstrap
      */
     public function frontRenderer(): FrontRenderer
     {
-        return new PlainHtmlRenderer();
+        return new PlainHtmlRenderer($this->frontThemes(), new FrontOptionsPanel());
     }
 
     /**

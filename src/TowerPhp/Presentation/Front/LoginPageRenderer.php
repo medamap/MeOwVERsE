@@ -8,8 +8,8 @@ namespace MeOwVERsE\TowerPhp\Presentation\Front;
  * The renderer of the page of the sign in of the front.
  *
  * The page is the way a human enters the front of a repository from a browser. It is drawn in
- * the same language as the view of a repository (the style sheet of FrontStyles), so that the
- * sign in and the view it opens are one design.
+ * the same language as the view of a repository (the style sheet of the theme in charge), so
+ * that the sign in and the view it opens are one design.
  *
  * The renderer holds no rule of the tower. It draws a form, and it is told whether the last
  * attempt failed so that it can say so. The credential check itself belongs to the
@@ -23,37 +23,54 @@ final class LoginPageRenderer
     /** The name of the renderer, for the answers of the front. */
     public const NAME = 'story-login';
 
+    /** @var FrontThemes The registry of the themes of the front. */
+    private readonly FrontThemes $themes;
+
+    /** @var FrontOptionsPanel The panel of the display options. */
+    private readonly FrontOptionsPanel $panel;
+
+    /**
+     * @param FrontThemes|null $themes The registry of the themes. When it is null the registry
+     *                                 next to the class is used.
+     * @param FrontOptionsPanel|null $panel The panel of the display options.
+     */
+    public function __construct(?FrontThemes $themes = null, ?FrontOptionsPanel $panel = null)
+    {
+        $this->themes = $themes ?? new FrontThemes();
+        $this->panel = $panel ?? new FrontOptionsPanel();
+    }
+
     /**
      * Renders the page of the sign in.
      *
+     * The page of the sign in never refreshes itself: a refresh would throw the half written
+     * password of the visitor away.
+     *
      * @param string $repository The name of the repository, without the .mewmew suffix.
      * @param bool $failed Whether the last attempt failed.
+     * @param FrontRenderContext|null $context The context of the rendering.
      *
      * @return string The document.
      */
-    public function render(string $repository, bool $failed = false): string
+    public function render(string $repository, bool $failed = false, ?FrontRenderContext $context = null): string
     {
         $fullName = $repository . '.mewmew';
         $action = '/' . $fullName . '/login';
+        $context = $context ?? FrontRenderContext::defaults($action);
+        $theme = $this->themes->find($context->options->theme);
 
         $lines = [];
         $lines[] = '<!DOCTYPE html>';
-        $lines[] = '<html lang="ja">';
+        $lines[] = '<html lang="ja" data-theme="' . self::escape($theme->slug) . '">';
         $lines[] = '<head>';
         $lines[] = '<meta charset="utf-8">';
         $lines[] = '<meta name="viewport" content="width=device-width, initial-scale=1">';
         $lines[] = '<title>サインイン · ' . self::escape($fullName) . '</title>';
-        $lines[] = '<style>' . FrontStyles::sheet() . '</style>';
+        $lines[] = '<style>' . FrontStyles::sheetWithOptions($theme, $context->options) . '</style>';
         $lines[] = '</head>';
         $lines[] = '<body>';
         $lines[] = '<div class="page page-narrow">';
-        $lines[] = '<header class="header">';
-        $lines[] = '<div class="header-main">';
-        $lines[] = '<h1 class="header-title">' . self::escape($fullName) . '</h1>';
-        $lines[] = '</div>';
-        $lines[] = '<p class="header-subtitle">サインインすると認証ビュー（全量）が見えます。</p>';
-        $lines[] = '<div class="header-rule"></div>';
-        $lines[] = '</header>';
+        $lines = array_merge($lines, $this->headerBand($repository));
 
         $lines[] = '<section class="form-card">';
         if ($failed) {
@@ -75,16 +92,83 @@ final class LoginPageRenderer
         $lines[] = '<p class="form-note">公開ビューはサインインなしでそのまま読めます。</p>';
         $lines[] = '</section>';
 
-        $lines[] = '<footer class="footer">';
-        $lines[] = '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span>'
-            . '<span class="footer-repository">' . self::escape($fullName) . '</span></p>';
-        $lines[] = '</footer>';
+        $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
+
+        if ($context->showsBanner()) {
+            $lines = array_merge($lines, $this->panel->consentBanner($context->action));
+        }
+
+        $lines = array_merge($lines, $this->footerBand($repository));
 
         $lines[] = '</div>';
         $lines[] = '</body>';
         $lines[] = '</html>';
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * The header band of the page.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     *
+     * @return array<int, string>
+     */
+    private function headerBand(string $repository): array
+    {
+        $fullName = $repository . '.mewmew';
+        return [
+            '<header class="header">',
+            '<div class="header-main">',
+            '<div class="header-logo">' . FrontLogo::markup($repository) . '</div>',
+            '<div class="header-text">',
+            '<h1 class="header-title">' . self::escape($fullName) . '</h1>',
+            '</div>',
+            '</div>',
+            '<p class="header-subtitle">サインインすると認証ビュー（全量）が見えます。</p>',
+            '<div class="header-rule"></div>',
+            '</header>',
+        ];
+    }
+
+    /**
+     * The header band of the picker of the repositories.
+     *
+     * @return array<int, string>
+     */
+    private function pickerHeaderBand(): array
+    {
+        return [
+            '<header class="header">',
+            '<div class="header-main">',
+            '<div class="header-logo">' . FrontLogo::markup('') . '</div>',
+            '<div class="header-text">',
+            '<h1 class="header-title">MeOwVERsE Tower</h1>',
+            '</div>',
+            '</div>',
+            '<p class="header-subtitle">サインインするリポジトリを選んでください。</p>',
+            '<div class="header-rule"></div>',
+            '</header>',
+        ];
+    }
+
+    /**
+     * The footer band of the page.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     *
+     * @return array<int, string>
+     */
+    private function footerBand(string $repository): array
+    {
+        $fullName = $repository === '' ? '' : $repository . '.mewmew';
+        return [
+            '<footer class="footer">',
+            '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span>'
+                . ($fullName === '' ? '' : '<span class="footer-repository">' . self::escape($fullName) . '</span>')
+                . '</p>',
+            '</footer>',
+        ];
     }
 
     /**
@@ -96,29 +180,27 @@ final class LoginPageRenderer
      *
      * @param array<int, string> $repositories The names of the repositories, without the .mewmew
      *                                          suffix.
+     * @param FrontRenderContext|null $context The context of the rendering.
      *
      * @return string The document.
      */
-    public function renderPicker(array $repositories): string
+    public function renderPicker(array $repositories, ?FrontRenderContext $context = null): string
     {
+        $context = $context ?? FrontRenderContext::defaults('/login');
+        $theme = $this->themes->find($context->options->theme);
+
         $lines = [];
         $lines[] = '<!DOCTYPE html>';
-        $lines[] = '<html lang="ja">';
+        $lines[] = '<html lang="ja" data-theme="' . self::escape($theme->slug) . '">';
         $lines[] = '<head>';
         $lines[] = '<meta charset="utf-8">';
         $lines[] = '<meta name="viewport" content="width=device-width, initial-scale=1">';
         $lines[] = '<title>サインイン · MeOwVERsE Tower</title>';
-        $lines[] = '<style>' . FrontStyles::sheet() . '</style>';
+        $lines[] = '<style>' . FrontStyles::sheetWithOptions($theme, $context->options) . '</style>';
         $lines[] = '</head>';
         $lines[] = '<body>';
         $lines[] = '<div class="page page-narrow">';
-        $lines[] = '<header class="header">';
-        $lines[] = '<div class="header-main">';
-        $lines[] = '<h1 class="header-title">MeOwVERsE Tower</h1>';
-        $lines[] = '</div>';
-        $lines[] = '<p class="header-subtitle">サインインするリポジトリを選んでください。</p>';
-        $lines[] = '<div class="header-rule"></div>';
-        $lines[] = '</header>';
+        $lines = array_merge($lines, $this->pickerHeaderBand());
 
         $lines[] = '<section class="form-card">';
         $lines[] = '<ul class="picker">';
@@ -132,9 +214,13 @@ final class LoginPageRenderer
         $lines[] = '</ul>';
         $lines[] = '</section>';
 
-        $lines[] = '<footer class="footer">';
-        $lines[] = '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span></p>';
-        $lines[] = '</footer>';
+        $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
+
+        if ($context->showsBanner()) {
+            $lines = array_merge($lines, $this->panel->consentBanner($context->action));
+        }
+
+        $lines = array_merge($lines, $this->footerBand(''));
 
         $lines[] = '</div>';
         $lines[] = '</body>';

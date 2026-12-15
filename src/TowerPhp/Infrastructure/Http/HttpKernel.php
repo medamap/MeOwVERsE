@@ -52,6 +52,10 @@ final class HttpKernel
             }
             header($name . ': ' . $value);
         }
+        // A response may set more than one cookie, and the header is written once per value.
+        foreach ($response->cookies as $cookie) {
+            header('Set-Cookie: ' . $cookie, false);
+        }
         echo $this->bodyOf($response);
 
         return $response->status >= 400 ? 1 : 0;
@@ -116,10 +120,14 @@ final class HttpKernel
      *
      * The front may answer with a document of HTML, and the API always answers with JSON. The
      * body of the front carries the document under the member html, so that the kernel does not
-     * have to know the shape of the answer of the front.
+     * have to know the shape of the answer of the front. The static assets of the front carry
+     * their bytes under the member binary, and they are written as they are.
      */
     private function bodyOf(HttpResponse $response): string
     {
+        if (isset($response->body['binary']) && is_string($response->body['binary'])) {
+            return $response->body['binary'];
+        }
         if (isset($response->body['html']) && is_string($response->body['html'])) {
             return $response->body['html'];
         }
