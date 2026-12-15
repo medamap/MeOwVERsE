@@ -282,6 +282,11 @@ final class ProjectionService
         $milestoneSlug = $repository->milestoneOfTicket($ticketId);
         $labels = $repository->labelsOfTicket($ticketId);
         $state = $repository->stateOfTicket($ticketId);
+        // The instruction is a carried field: the ledger resolves it with the semantics of the
+        // state, the newest entry that carries one wins. The entry that registered the ticket
+        // carries the identity of the page, not the instruction of a ticket that was published
+        // again.
+        $instruction = $repository->instructionOfTicket($ticketId);
 
         // The combination checks of the URI grammar: the milestone of the ticket must be the one
         // the path addressed, and the domain of the ticket must live under the chain the path
@@ -322,7 +327,7 @@ final class ProjectionService
                 $state,
                 $labels,
                 $level,
-                $this->instructionOf($entry, $level, $authenticated),
+                $this->instructionOf($instruction, $level, $authenticated),
             ),
         ];
 
@@ -1056,20 +1061,23 @@ final class ProjectionService
      * `full_open`. It never appears in any other projection, JSON or HTML, and it is never
      * carried beside a count of its length.
      *
-     * @param Entry $entry The entry of the ticket.
+     * The instruction itself is resolved by the repository, with the semantics of a carried
+     * field: the newest entry of the ticket that carries one wins. The gating is here and only
+     * here.
+     *
+     * @param string|null $instruction The instruction of the ticket, as the ledger resolves it.
      * @param DisclosureLevel $level The level of the ticket, as the viewer sees it.
      * @param bool $authenticated Whether the viewer is authenticated.
      */
-    private function instructionOf(Entry $entry, DisclosureLevel $level, bool $authenticated): ?string
+    private function instructionOf(?string $instruction, DisclosureLevel $level, bool $authenticated): ?string
     {
         if (!$authenticated || !$level->showsFullText()) {
             return null;
         }
-        $value = $entry->payload['instruction'] ?? null;
-        if (!is_string($value) || $value === '') {
+        if ($instruction === null || $instruction === '') {
             return null;
         }
-        return $value;
+        return $instruction;
     }
 
     /**

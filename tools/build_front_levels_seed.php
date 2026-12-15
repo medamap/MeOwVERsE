@@ -46,6 +46,14 @@ const LEVELS_PROGRESS_DOMAIN = '018f4c30-2222-7a3e-9c55-2b8e1f0d3c61';
 const LEVELS_SUMMARY_DOMAIN = '018f4c30-3333-7a3e-9c55-2b8e1f0d3c61';
 /** The domain at the level `full_open`. */
 const LEVELS_FULL_DOMAIN = '018f4c30-4444-7a3e-9c55-2b8e1f0d3c61';
+/**
+ * The domain of the ticket that is published again in a second entry.
+ *
+ * It is at `full_open`, so that the instruction of the ticket may be seen at all. The ticket is
+ * registered without an instruction, and the smoke test re-publishes it in a second entry, with
+ * the instruction (MCT-0034, TOWER-7-DISCLOSURE-3).
+ */
+const LEVELS_REPUBLISHED_DOMAIN = '018f4c30-8888-7a3e-9c55-2b8e1f0d3c61';
 
 /** The marker string of the instruction and of the note. The smoke test greps for it. */
 const LEVELS_MARKER = 'LEVELMARKER-7b3f9c2a';
@@ -140,6 +148,23 @@ $entries = [
             'domain_id' => LEVELS_FULL_DOMAIN,
             'parent_domain_id' => LEVELS_ROOT_DOMAIN,
             'slug' => 'full',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    // The domain of the ticket that is published again in a second entry. It is at `full_open`, so
+    // that the instruction of its ticket may be seen at all.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c20',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Republished',
+            'domain_id' => LEVELS_REPUBLISHED_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'republished',
             'state' => 'active',
         ],
         null,
@@ -241,6 +266,23 @@ $entries = [
         'actor:operator:kk',
         $at,
     ),
+    // The ticket that is published again in a second entry. It is registered here, without an
+    // instruction: the smoke test re-publishes it in a second entry, with the instruction
+    // (MCT-0034, TOWER-7-DISCLOSURE-3), and the page of the ticket must show it anyway.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c21',
+        'ticket',
+        [
+            'domain_id' => LEVELS_REPUBLISHED_DOMAIN,
+            'kind' => 'implement',
+            'labels' => ['republished'],
+            'status' => 'new',
+            'title' => 'The ticket that was published again',
+        ],
+        'LEVELS-0008',
+        'actor:operator:kk',
+        $at,
+    ),
     // The rules. The domain of the summary level carries the legacy value `public`, so that the
     // smoke test proves that `public` still means `summary_open`.
     levelsEntry(
@@ -281,6 +323,17 @@ $entries = [
         'visibility-rule',
         [
             'subject' => ['type' => 'domain', 'value' => LEVELS_FULL_DOMAIN],
+            'value' => 'full_open',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c22',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_REPUBLISHED_DOMAIN],
             'value' => 'full_open',
         ],
         null,

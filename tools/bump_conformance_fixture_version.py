@@ -216,6 +216,19 @@ DECISIONS = {
                     "their length.",
             "decided_in": "conformance.md#第7章",
         },
+        {
+            "id": "tower-front-disclosure-instruction-source-v1",
+            "item": "The instruction of a ticket is the one of the newest entry of the ticket that "
+                    "carries one: the entries of the ticket are scanned in watermark order and the "
+                    "newest entry that carries a non-empty instruction wins, the same way the "
+                    "state is read. The entry that registered the ticket carries the identity of "
+                    "the page, not the instruction. The instruction is published in the shape the "
+                    "production ledger uses: the ticket is re-published in a second entry of the "
+                    "kind `ticket`, whose payload carries the whole state of the ticket plus the "
+                    "instruction (`domain_id`, `kind`, `status`, `title`, `labels`, `instruction`) "
+                    "and no milestone key.",
+            "decided_in": "conformance.md#第7章",
+        },
     ],
 }
 

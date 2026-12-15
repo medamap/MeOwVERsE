@@ -935,10 +935,12 @@ public sealed class StubTower : IDisposable
             if (state.Length > 0) wire["state"] = state;
             if (labels.Count > 0) wire["labels"] = new JsonArray(labels.Select(label => (JsonNode)label!).ToArray());
             // The instruction belongs to the page of the ticket itself. A list of tickets carries
-            // no instruction, on no level.
+            // no instruction, on no level. The instruction itself is the one of the newest entry
+            // of the ticket that carries it, the carried-field semantics of the state.
             if (target.Kind == "ticket" && ticketId == target.TicketId
-                && authenticated && level == "full_open" && entry.Payload?["instruction"] is { } instruction)
-                wire["instruction"] = instruction.GetValue<string>();
+                && authenticated && level == "full_open"
+                && InstructionOf(ledger, ticketId) is { } instruction)
+                wire["instruction"] = instruction;
             items.Add(wire);
         }
 
@@ -1289,6 +1291,25 @@ public sealed class StubTower : IDisposable
             if (!string.IsNullOrEmpty(candidate)) state = candidate;
         }
         return state;
+    }
+
+    /// <summary>
+    /// The instruction of a ticket.
+    ///
+    /// The instruction is a carried field, and a carried field is read the way the state is read:
+    /// the entries of the ticket are scanned in ledger order and the newest entry that carries
+    /// the field wins. The entry that registered the ticket is only the first of them, so a
+    /// ticket that was published again carries the instruction of the later entry.
+    /// </summary>
+    private static string? InstructionOf(Ledger ledger, string ticketId)
+    {
+        string? instruction = null;
+        foreach (var entry in ledger.Entries.Where(entry => entry.TicketId == ticketId))
+        {
+            var candidate = entry.Payload?["instruction"]?.GetValue<string>();
+            if (!string.IsNullOrEmpty(candidate)) instruction = candidate;
+        }
+        return instruction;
     }
 
     private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)

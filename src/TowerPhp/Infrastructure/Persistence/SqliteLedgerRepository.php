@@ -487,6 +487,28 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $state;
     }
 
+    public function instructionOfTicket(string $ticketId): ?string
+    {
+        // The instruction of a ticket is the instruction of the newest entry that carries one.
+        // The instruction is a carried field, and a carried field is read the way the state is
+        // read: the entries of the ticket are scanned in watermark order and the newest entry
+        // that carries the field wins. The entry that registered the ticket is only the first of
+        // them, so a ticket that was published again carries the instruction of the later entry.
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND ticket_id = :ticket ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':ticket' => $ticketId]);
+        $instruction = null;
+        foreach ($statement->fetchAll() as $row) {
+            $entry = self::toEntry($row);
+            $candidate = self::instructionOf($entry);
+            if ($candidate !== null) {
+                $instruction = $candidate;
+            }
+        }
+        return $instruction;
+    }
+
     public function milestoneOfTicket(string $ticketId): ?string
     {
         $statement = $this->database->connection()->prepare(
@@ -528,6 +550,17 @@ final class SqliteLedgerRepository implements ILedgerRepository
     private static function stateOf(Entry $entry): ?string
     {
         $value = $entry->payload['status'] ?? $entry->payload['state'] ?? null;
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The instruction an entry declares, or null when it declares none.
+     *
+     * @param Entry $entry The entry.
+     */
+    private static function instructionOf(Entry $entry): ?string
+    {
+        $value = $entry->payload['instruction'] ?? null;
         return is_string($value) && $value !== '' ? $value : null;
     }
 

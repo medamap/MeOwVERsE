@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.0",
+  "conformance_version": "1.6.1",
   "fixture_id": "front.levels.golden",
   "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
   "spec_refs": [
@@ -27,6 +27,11 @@
       {
         "id": "tower-front-disclosure-text-v1",
         "item": "The instruction of a ticket and the note of a milestone are carried only at `full_open` and only for an authenticated viewer. They appear in no other projection, JSON or HTML, and they are never carried beside a count of their length.",
+        "decided_in": "conformance.md#第7章"
+      },
+      {
+        "id": "tower-front-disclosure-instruction-source-v1",
+        "item": "The instruction of a ticket is the one of the newest entry of the ticket that carries one: the entries of the ticket are scanned in watermark order and the newest entry that carries a non-empty instruction wins, the same way the state is read. The entry that registered the ticket carries the identity of the page, not the instruction. The instruction is published in the shape the production ledger uses: the ticket is re-published in a second entry of the kind `ticket`, whose payload carries the whole state of the ticket plus the instruction (`domain_id`, `kind`, `status`, `title`, `labels`, `instruction`) and no milestone key.",
         "decided_in": "conformance.md#第7章"
       }
     ]
@@ -468,6 +473,70 @@
             "value": "full_closed"
           },
           "sha256": "83f9fc1862ad5a4fef7d9aaa3455c3d12e3c788e6643a198414cbe399198dd87"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d40",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Republished",
+            "domain_id": "018f4c40-8888-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "republished",
+            "state": "active"
+          },
+          "sha256": "705aa6eac722c4953c9e0cd08f62beaeac466f9f0fcd0f35ecdfc1470627c623"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d41",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-8888-7a3e-9c55-2b8e1f0d3d61",
+            "kind": "implement",
+            "labels": [
+              "republished"
+            ],
+            "status": "new",
+            "title": "The ticket that was published again"
+          },
+          "sha256": "39f3254f7521a83a7850b98d61a50bf35c40095beb2e227f87a8536a78bf271e",
+          "ticket_id": "LEVELS-0008"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d42",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-15T00:00:30.000Z",
+          "payload": {
+            "domain_id": "018f4c40-8888-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the republished ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "republished"
+            ],
+            "status": "new",
+            "title": "The ticket that was published again"
+          },
+          "sha256": "d3ccd2cb40c9994745fba1eae514bb24aca48803e4fa0cc4db5e11abea2cc497",
+          "ticket_id": "LEVELS-0008"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d43",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-15T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-8888-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "c3735dabf118faf1092329817e36285c5330104b5e411b0e5898c72a480fead9"
         }
       ]
     }
@@ -1096,6 +1165,66 @@
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/full@fm1!4?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_republished_ticket_carries_its_instruction",
+      "case_type": "text",
+      "note": "The ticket is published in two entries: the first one registers it and the second one re-publishes it with the instruction, the shape the production ledger has. The page of the ticket carries the instruction for the authenticated viewer, because the instruction is the one of the newest entry of the ticket that carries one.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/republished!8?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_republished_ticket_carries_no_instruction_for_the_anonymous_viewer",
+      "case_type": "text",
+      "note": "The anonymous viewer never sees the instruction of the republished ticket, and the ticket carries none.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/republished!8?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.text.the_republished_ticket_carries_no_instruction_below_full_open",
+      "case_type": "text",
+      "note": "The instruction is carried only on a node whose level is `full_open`: the ticket of the domain at `summary_open` carries none, even for the authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary@sm1!3?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
       },
       "expect": {
         "status": 200,
