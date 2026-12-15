@@ -98,6 +98,7 @@ final class FrontController
             $route->segments,
             $tree,
             fn (string $domainId): array => $repository->milestoneSlugsOf($domainId),
+            fn (int $number): array => $repository->ticketsWithNumber($number),
         );
         if ($target === null) {
             return HttpResponse::error(404, 'not_found', 'The path addresses nothing in the tower.');
@@ -110,6 +111,12 @@ final class FrontController
         $complete = $user !== null;
 
         $projection = $this->projection->project($repository, $target, $complete);
+        if ($projection === null) {
+            // The target addresses a node the rules do not publish, or the combination of the
+            // sigils contradicts itself. The front answers a 404 and not a 403, so that it never
+            // tells that the node exists.
+            return HttpResponse::error(404, 'not_found', 'The path addresses nothing in the tower.');
+        }
 
         if ($this->wantsJson($request)) {
             return new HttpResponse(
@@ -375,5 +382,4 @@ final class FrontController
             return $repository . '.mewmew';
         }
         return $repository . '.mewmew / ' . $path;
-    }
-}
+    }}

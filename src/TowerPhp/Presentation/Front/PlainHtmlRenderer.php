@@ -11,6 +11,16 @@ namespace MeOwVERsE\TowerPhp\Presentation\Front;
  * the page tells the STORY of the progress of the repository, feature by feature, and not only
  * the counts and the percentages (spec 9.5).
  *
+ * The information architecture of the front is the one the boss approved on 2026-12-15:
+ *
+ * - the top of the repository holds the TOTAL OVERVIEW and the MILESTONE INDEX. It does not dump
+ *   the tickets: the front is a map, not a list,
+ * - a domain holds its own shape: the subdomains below it, the milestones under it and the
+ *   totals of the whole subtree,
+ * - a milestone holds the summary of its work and the tickets of the milestone, grouped in the
+ *   four chapters of the status groups,
+ * - a ticket holds its own state and the history of its entries.
+ *
  * The story is told in four movements:
  *
  * - the header names the repository and the shape of it,
@@ -52,6 +62,14 @@ final class PlainHtmlRenderer implements FrontRenderer
     /** The statuses of the tickets that are still ahead. */
     private const UPCOMING_STATES = ['new', 'ready', 'on_hold'];
 
+    /** The four status groups of the front, in the order the chapters of a milestone use. */
+    private const GROUPS = [
+        ['group' => 'moving', 'heading' => '進行中'],
+        ['group' => 'ahead', 'heading' => 'これから'],
+        ['group' => 'done', 'heading' => '完了'],
+        ['group' => 'ended', 'heading' => '終わったもの'],
+    ];
+
     public function name(): string
     {
         return self::NAME;
@@ -65,6 +83,8 @@ final class PlainHtmlRenderer implements FrontRenderer
         $domains = self::listOf($projection['domains'] ?? null);
         $milestones = self::listOf($projection['milestones'] ?? null);
         $items = self::listOf($projection['items'] ?? null);
+        $history = self::listOf($projection['history'] ?? null);
+        $kind = (string) ($target['kind'] ?? '');
 
         $lines = [];
         $lines[] = '<!DOCTYPE html>';
@@ -79,9 +99,16 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<div class="page">';
 
         $lines = array_merge($lines, self::header($repository, $complete, $domains, $milestones));
-        $lines = array_merge($lines, self::storyStrip($items));
-        $lines = array_merge($lines, self::domains($domains, $target));
-        $lines = array_merge($lines, self::chapters($milestones, $items));
+
+        if ($kind === 'ticket') {
+            $lines = array_merge($lines, self::ticketPage($repository, $target, $milestones, $domains, $items, $history));
+        } elseif ($kind === 'milestone') {
+            $lines = array_merge($lines, self::milestonePage($repository, $target, $milestones, $domains, $items));
+        } elseif ($kind === 'domain') {
+            $lines = array_merge($lines, self::domainPage($repository, $target, $domains, $milestones, $items));
+        } else {
+            $lines = array_merge($lines, self::repositoryPage($repository, $target, $domains, $milestones, $items));
+        }
 
         $lines[] = '<footer class="footer">';
         $lines[] = '<p class="footer-line"><span class="footer-brand">MeOwVERsE Tower</span>'
@@ -128,67 +155,177 @@ final class PlainHtmlRenderer implements FrontRenderer
     }
 
     /**
-     * The story strip: one paragraph that tells where the work stands.
+     * The top of the repository: the total overview and the index of the milestones.
      *
-     * The paragraph counts the tickets per status and names the overall progress: the accepted
-     * tickets out of the ones that were not cancelled. A repository that holds nothing yet says
-     * so plainly.
+     * The top of the repository is a map of the work, not the work itself: it holds the totals,
+     * the shape of the tree and one card per milestone, and it does not dump the tickets.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $target The target of the projection.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function repositoryPage(
+        string $repository,
+        array $target,
+        array $domains,
+        array $milestones,
+        array $items,
+    ): array {
+        $lines = [];
+
+        $lines = array_merge($lines, self::breadcrumbs($repository, []));
+
+        $lines = array_merge($lines, self::overviewSection($items));
+        $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items));
+        $lines = array_merge($lines, self::rootDomains($repository, $domains, $items));
+
+        return $lines;
+    }
+
+    /**
+     * The TOTAL OVERVIEW of the repository.
+     *
+     * The section holds the number of the tickets, the counts of the four groups, the counts of
+     * every status, the progress of the whole work and the story of the repository.
      *
      * @param array<int, array<string, mixed>> $items The items of the projection.
      *
      * @return array<int, string>
      */
-    private static function storyStrip(array $items): array
+    private static function overviewSection(array $items): array
     {
         $counts = self::countsByStatus($items);
+        $groups = self::countsByGroup($items);
         $total = count($items);
         $cancelled = $counts['cancelled'] ?? 0;
         $living = $total - $cancelled;
         $accepted = $counts['accepted'] ?? 0;
+        $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
 
         $lines = [];
-        $lines[] = '<section class="story">';
-        if ($total === 0) {
-            $lines[] = '<p class="story-text">まだ何もありません。最初のチケットが登録되면、'
-                . 'この場所で進捗が語られます。</p>';
-            $lines[] = '</section>';
-            return $lines;
-        }
+        $lines[] = '<section class="overview" data-overview="totals">';
+        $lines[] = '<h2 class="section-heading">全体</h2>';
 
-        $parts = [];
-        foreach (self::STATUS_LABELS as $status => $label) {
-            if (!isset($counts[$status])) {
-                continue;
+        $lines[] = '<div class="overview-head">';
+        $lines[] = '<p class="overview-total"><span class="overview-number">' . $total . '</span>'
+            . '<span class="overview-unit">件のチケット</span></p>';
+        $lines[] = '<div class="chapter-progress">';
+        $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+        $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+        $lines[] = '</div>';
+        $lines[] = '</div>';
+
+        $lines[] = '<ul class="group-counts">';
+        foreach (self::GROUPS as $group) {
+            $key = $group['group'];
+            $lines[] = '<li class="group-count" data-group="' . self::escape($key) . '">'
+                . '<span class="group-count-name">' . self::escape($group['heading']) . '</span>'
+                . '<span class="group-count-value">' . ($groups[$key] ?? 0) . '</span></li>';
+        }
+        $lines[] = '</ul>';
+
+        if ($counts !== []) {
+            $lines[] = '<ul class="status-counts">';
+            foreach (self::STATUS_LABELS as $status => $label) {
+                if (!isset($counts[$status])) {
+                    continue;
+                }
+                $lines[] = '<li class="status-count" data-status="' . self::escape($status) . '">'
+                    . '<span class="status-count-label">' . self::escape($label) . '</span>'
+                    . '<span class="status-count-value">' . $counts[$status] . '</span></li>';
             }
-            $parts[] = $label . ' ' . $counts[$status] . ' 件';
+            $lines[] = '</ul>';
         }
 
-        $lines[] = '<p class="story-text">全 ' . $total . ' 件のうち ' . $accepted . ' 件が完了し、';
-        $lines[] = '<span class="story-detail">' . self::escape(implode('、', $parts)) . '</span>';
-        $lines[] = '<span class="story-progress">（完了 ' . $accepted . ' / ' . $living . '）</span>';
-        $lines[] = '</p>';
+        $lines[] = '<p class="story-text">' . self::escape(self::storyOf($items)) . '</p>';
         $lines[] = '</section>';
         return $lines;
     }
 
     /**
-     * The domains of the projection, as a list of cards.
+     * The MILESTONE INDEX of the repository: one card per milestone.
      *
-     * The section is skipped when the projection carries no domain beyond the root: the root is
-     * the repository itself, and a repository that names no domain has nothing to show here.
-     *
-     * @param array<int, array<string, mixed>> $domains The domains of the projection.
-     * @param array<string, mixed> $target The target of the projection.
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
      *
      * @return array<int, string>
      */
-    private static function domains(array $domains, array $target): array
+    private static function milestoneIndex(string $repository, array $milestones, array $items): array
+    {
+        if ($milestones === []) {
+            return [];
+        }
+
+        $byMilestone = self::groupByMilestone($items);
+
+        $lines = [];
+        $lines[] = '<section class="index" data-index="milestones">';
+        $lines[] = '<h2 class="section-heading">マイルストーン</h2>';
+        $lines[] = '<div class="index-grid">';
+        foreach ($milestones as $milestone) {
+            $slug = (string) ($milestone['slug'] ?? '');
+            $tickets = $byMilestone[$slug] ?? [];
+            $counts = self::countsByStatus($tickets);
+            $living = count($tickets) - ($counts['cancelled'] ?? 0);
+            $accepted = $counts['accepted'] ?? 0;
+            $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
+            $groups = self::countsByGroup($tickets);
+
+            $domainPath = self::domainPathOfMilestone($milestone);
+            $link = self::milestoneUrl($repository, $domainPath, $slug);
+
+            $lines[] = '<article class="index-card" data-slug="' . self::escape($slug) . '">';
+            $lines[] = '<header class="index-card-head">';
+            $lines[] = '<h3 class="index-card-title">'
+                . '<a class="index-card-link" href="' . self::escape($link) . '">'
+                . self::escape(self::milestoneTitle($milestone)) . '</a></h3>';
+            $lines[] = '<span class="chapter-slug">' . self::escape($slug) . '</span>';
+            $lines[] = '</header>';
+            $lines[] = '<p class="index-card-name">' . self::escape((string) ($milestone['display_name'] ?? $slug)) . '</p>';
+            $lines[] = '<div class="chapter-progress">';
+            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+            $lines[] = '</div>';
+            $lines[] = '<ul class="group-counts">';
+            foreach (self::GROUPS as $group) {
+                $key = $group['group'];
+                $lines[] = '<li class="group-count" data-group="' . self::escape($key) . '">'
+                    . '<span class="group-count-name">' . self::escape($group['heading']) . '</span>'
+                    . '<span class="group-count-value">' . ($groups[$key] ?? 0) . '</span></li>';
+            }
+            $lines[] = '</ul>';
+            $lines[] = '<p class="chapter-story">' . self::escape(self::storyOf($tickets)) . '</p>';
+            $lines[] = '<p class="index-card-link-line"><a class="index-card-more" href="'
+                . self::escape($link) . '">マイルストーンを開く</a></p>';
+            $lines[] = '</article>';
+        }
+        $lines[] = '</div>';
+        $lines[] = '</section>';
+        return $lines;
+    }
+
+    /**
+     * The child domains of the root, with their totals.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function rootDomains(string $repository, array $domains, array $items): array
     {
         $shown = [];
         foreach ($domains as $domain) {
-            $slug = (string) ($domain['slug'] ?? '');
-            if ($slug === '') {
-                // The root of the tree is the repository itself. It is not a domain to show.
+            $path = (string) ($domain['path'] ?? '');
+            if ($path === '' || str_contains($path, '/')) {
+                // The root of the tree is the repository itself, and a domain of a domain is
+                // shown on the page of its own domain.
                 continue;
             }
             $shown[] = $domain;
@@ -198,17 +335,19 @@ final class PlainHtmlRenderer implements FrontRenderer
         }
 
         $lines = [];
-        $lines[] = '<section class="domains">';
+        $lines[] = '<section class="index" data-index="domains">';
         $lines[] = '<h2 class="section-heading">ドメイン</h2>';
         $lines[] = '<ul class="domain-grid">';
         foreach ($shown as $domain) {
-            $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
             $path = (string) ($domain['path'] ?? '');
+            $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
+            $total = self::ticketsOfDomain($items, $path);
             $state = (string) ($domain['state'] ?? '');
             $mount = $domain['mount_repository'] ?? null;
 
             $lines[] = '<li class="domain-card" data-path="' . self::escape($path) . '">';
-            $lines[] = '<p class="domain-name">' . self::escape($name) . '</p>';
+            $lines[] = '<p class="domain-name"><a class="domain-link" href="'
+                . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
             $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
             if ($state !== '') {
                 $lines[] = '<p class="domain-state">' . self::escape(self::domainStateLabel($state)) . '</p>';
@@ -218,6 +357,7 @@ final class PlainHtmlRenderer implements FrontRenderer
                 // front does not follow the mount: that is the work of TOWER-M2.
                 $lines[] = '<p class="domain-mount">委譲先 ' . self::escape($mount) . '</p>';
             }
+            $lines[] = '<p class="domain-total">チケット ' . $total . ' 件</p>';
             $lines[] = '</li>';
         }
         $lines[] = '</ul>';
@@ -226,231 +366,635 @@ final class PlainHtmlRenderer implements FrontRenderer
     }
 
     /**
-     * The milestone chapters: one card per milestone, in the order of the projection.
+     * The page of a domain.
      *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $target The target of the projection.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
      * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
      * @param array<int, array<string, mixed>> $items The items of the projection.
      *
      * @return array<int, string>
      */
-    private static function chapters(array $milestones, array $items): array
-    {
-        if ($milestones === []) {
+    private static function domainPage(
+        string $repository,
+        array $target,
+        array $domains,
+        array $milestones,
+        array $items,
+    ): array {
+        $domainPath = (string) ($target['domain_path'] ?? '');
+        $lines = [];
+
+        $lines = array_merge($lines, self::breadcrumbs($repository, self::domainChain($domainPath)));
+
+        $lines[] = '<header class="section-head">';
+        $lines[] = '<h2 class="section-title">'
+            . self::escape(self::domainName($domains, $domainPath)) . '</h2>';
+        $lines[] = '<span class="chapter-slug">' . self::escape($domainPath) . '</span>';
+        $lines[] = '</header>';
+
+        $lines = array_merge($lines, self::subdomainSection($repository, $domains, $items, $domainPath));
+        $lines = array_merge($lines, self::overviewSection($items));
+        $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items));
+
+        return $lines;
+    }
+
+    /**
+     * The subdomains of a domain, with their totals.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param string $domainPath The slug path of the domain.
+     *
+     * @return array<int, string>
+     */
+    private static function subdomainSection(
+        string $repository,
+        array $domains,
+        array $items,
+        string $domainPath,
+    ): array {
+        $shown = [];
+        foreach ($domains as $domain) {
+            $path = (string) ($domain['path'] ?? '');
+            if ($path === '' || !str_starts_with($path, $domainPath . '/')) {
+                continue;
+            }
+            // Only the direct children are listed here. The deeper ones are listed on the page of
+            // their own domain.
+            if (substr_count($path, '/') !== substr_count($domainPath, '/') + 1) {
+                continue;
+            }
+            $shown[] = $domain;
+        }
+        if ($shown === []) {
             return [];
         }
 
-        $byMilestone = [];
-        foreach ($items as $item) {
-            $milestone = (string) ($item['milestone'] ?? '');
-            if ($milestone === '') {
-                continue;
-            }
-            $byMilestone[$milestone][] = $item;
+        $lines = [];
+        $lines[] = '<section class="index" data-index="subdomains">';
+        $lines[] = '<h3 class="section-heading">配下のドメイン</h3>';
+        $lines[] = '<ul class="domain-grid">';
+        foreach ($shown as $domain) {
+            $path = (string) ($domain['path'] ?? '');
+            $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
+            $lines[] = '<li class="domain-card" data-path="' . self::escape($path) . '">';
+            $lines[] = '<p class="domain-name"><a class="domain-link" href="'
+                . self::escape(self::domainUrl($repository, $path)) . '">' . self::escape($name) . '</a></p>';
+            $lines[] = '<p class="domain-path">' . self::escape($path) . '</p>';
+            $lines[] = '<p class="domain-total">チケット '
+                . self::ticketsOfDomain($items, $path) . ' 件</p>';
+            $lines[] = '</li>';
         }
+        $lines[] = '</ul>';
+        $lines[] = '</section>';
+        return $lines;
+    }
+
+    /**
+     * The page of a milestone.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $target The target of the projection.
+     * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function milestonePage(
+        string $repository,
+        array $target,
+        array $milestones,
+        array $domains,
+        array $items,
+    ): array {
+        $slug = (string) ($target['milestone'] ?? '');
+        $domainPath = (string) ($target['domain_path'] ?? '');
+        $milestone = $milestones[0] ?? null;
+
+        $lines = [];
+        $lines = array_merge($lines, self::breadcrumbs(
+            $repository,
+            self::milestoneChain($domainPath, $slug),
+        ));
+
+        $lines[] = '<header class="section-head">';
+        $lines[] = '<h2 class="section-title">'
+            . self::escape($milestone === null ? $slug : self::milestoneTitle($milestone)) . '</h2>';
+        if ($milestone !== null) {
+            $displayName = (string) ($milestone['display_name'] ?? $slug);
+            if ($displayName !== '' && $displayName !== self::milestoneTitle($milestone)) {
+                $lines[] = '<span class="chapter-name">' . self::escape($displayName) . '</span>';
+            }
+        }
+        $lines[] = '<span class="chapter-slug">' . self::escape($slug) . '</span>';
+        $lines[] = '</header>';
+
+        $lines = array_merge($lines, self::overviewSection($items));
+        $lines = array_merge($lines, self::ticketChapters($repository, $items));
+
+        return $lines;
+    }
+
+    /**
+     * The ticket chapters of a milestone: the four groups of the statuses.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<int, string>
+     */
+    private static function ticketChapters(string $repository, array $items): array
+    {
+        if ($items === []) {
+            $lines = [];
+            $lines[] = '<section class="chapters">';
+            $lines[] = '<p class="story-text">このマイルストーンにはまだチケットがありません。</p>';
+            $lines[] = '</section>';
+            return $lines;
+        }
+
+        $grouped = self::groupByGroup($items);
 
         $lines = [];
         $lines[] = '<section class="chapters">';
-        $lines[] = '<h2 class="section-heading">マイルストーン</h2>';
-        foreach ($milestones as $milestone) {
-            $slug = (string) ($milestone['slug'] ?? '');
-            $displayName = (string) ($milestone['display_name'] ?? $slug);
-            $title = (string) ($milestone['title'] ?? '');
-            if ($title === '') {
-                $title = $displayName;
+        $lines[] = '<h2 class="section-heading">チケット</h2>';
+        foreach (self::GROUPS as $group) {
+            $key = $group['group'];
+            $rows = $grouped[$key] ?? [];
+            if ($rows === []) {
+                continue;
             }
-            $tickets = $byMilestone[$slug] ?? [];
-
-            $lines[] = '<article class="chapter" data-slug="' . self::escape($slug) . '">';
-            $lines[] = '<header class="chapter-head">';
-            $lines[] = '<h3 class="chapter-title">' . self::escape($title) . '</h3>';
-            if ($displayName !== '' && $displayName !== $title) {
-                // The name the projection shows and the title of the milestone may differ. Both
-                // are shown, so that nothing the projection carries is lost in the page.
-                $lines[] = '<span class="chapter-name">' . self::escape($displayName) . '</span>';
+            $lines[] = '<div class="group" data-group="' . self::escape($key) . '">';
+            $lines[] = '<h3 class="group-heading">' . self::escape($group['heading'])
+                . ' <span class="group-count">' . count($rows) . '</span></h3>';
+            $lines[] = '<ul class="tickets">';
+            foreach ($rows as $ticket) {
+                $lines = array_merge($lines, self::ticketRow($repository, $ticket));
             }
-            $lines[] = '<span class="chapter-slug">' . self::escape($slug) . '</span>';
-            $lines[] = '</header>';
-
-            $accepted = 0;
-            $cancelled = 0;
-            foreach ($tickets as $ticket) {
-                $state = (string) ($ticket['state'] ?? '');
-                if ($state === 'accepted') {
-                    $accepted++;
-                }
-                if ($state === 'cancelled') {
-                    $cancelled++;
-                }
-            }
-            $living = count($tickets) - $cancelled;
-            $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
-
-            $lines[] = '<div class="chapter-progress">';
-            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
-            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+            $lines[] = '</ul>';
             $lines[] = '</div>';
-            $lines[] = '<p class="chapter-story">' . self::escape(self::chapterStory($tickets)) . '</p>';
-
-            $lines = array_merge($lines, self::ticketGroups($tickets));
-            $lines[] = '</article>';
         }
         $lines[] = '</section>';
         return $lines;
     }
 
     /**
-     * The narrative sentence of a milestone.
+     * The page of a ticket.
      *
-     * @param array<int, array<string, mixed>> $tickets The tickets of the milestone.
-     */
-    private static function chapterStory(array $tickets): string
-    {
-        if ($tickets === []) {
-            return 'まだチケットはありません。';
-        }
-
-        $inProgress = [];
-        $accepted = 0;
-        foreach ($tickets as $ticket) {
-            $state = (string) ($ticket['state'] ?? '');
-            if ($state === 'accepted') {
-                $accepted++;
-                continue;
-            }
-            if (in_array($state, self::IN_PROGRESS_STATES, true)) {
-                $inProgress[] = $ticket;
-            }
-        }
-
-        if ($inProgress !== []) {
-            $first = $inProgress[0];
-            $name = (string) ($first['title'] ?? '');
-            if ($name === '') {
-                $name = (string) ($first['ticket_id'] ?? '');
-            }
-            $id = (string) ($first['ticket_id'] ?? '');
-            if ($id !== '') {
-                return 'いまは『' . $name . '』（' . $id . '）が進行中です。';
-            }
-            return 'いまは『' . $name . '』が進行中です。';
-        }
-
-        $living = 0;
-        foreach ($tickets as $ticket) {
-            if ((string) ($ticket['state'] ?? '') !== 'cancelled') {
-                $living++;
-            }
-        }
-        if ($living === 0) {
-            return 'まだチケットはありません。';
-        }
-        if ($accepted === $living) {
-            return '全 ' . $accepted . ' 件が完了し、この章は閉じています。';
-        }
-        if ($accepted === 0) {
-            return 'これから始まります。';
-        }
-        return '全 ' . $living . ' 件のうち ' . $accepted . ' 件が完了しました。';
-    }
-
-    /**
-     * The ticket groups of a milestone.
-     *
-     * The groups come in a fixed order: 完了, 進行中, これから, and 終わったもの when there is
-     * one. A group that holds nothing is not drawn.
-     *
-     * @param array<int, array<string, mixed>> $tickets The tickets of the milestone.
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $target The target of the projection.
+     * @param array<int, array<string, mixed>> $milestones The milestones of the projection.
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param array<int, array<string, mixed>> $history The history of the ticket.
      *
      * @return array<int, string>
      */
-    private static function ticketGroups(array $tickets): array
-    {
-        $done = [];
-        $moving = [];
-        $ahead = [];
-        $ended = [];
-
-        foreach ($tickets as $ticket) {
-            $state = (string) ($ticket['state'] ?? '');
-            if ($state === 'accepted') {
-                $done[] = $ticket;
-                continue;
-            }
-            if (in_array($state, self::IN_PROGRESS_STATES, true)) {
-                $moving[] = $ticket;
-                continue;
-            }
-            if (in_array($state, self::UPCOMING_STATES, true)) {
-                $ahead[] = $ticket;
-                continue;
-            }
-            // failed, rejected, cancelled and every status the tower does not know: the work of
-            // the chapter is over, one way or another.
-            $ended[] = $ticket;
-        }
-
-        $groups = [
-            ['完了', $done],
-            ['進行中', $moving],
-            ['これから', $ahead],
-            ['終わったもの', $ended],
-        ];
-
-        $lines = [];
-        foreach ($groups as [$heading, $rows]) {
-            if ($rows === []) {
-                continue;
-            }
-            $lines[] = '<div class="group">';
-            $lines[] = '<h4 class="group-heading">' . self::escape($heading)
-                . ' <span class="group-count">' . count($rows) . '</span></h4>';
-            $lines[] = '<ul class="tickets">';
-            foreach ($rows as $ticket) {
-                $lines = array_merge($lines, self::ticketRow($ticket));
-            }
-            $lines[] = '</ul>';
-            $lines[] = '</div>';
-        }
-        return $lines;
-    }
-
-    /**
-     * One ticket row: the identity, the title, the status chip and the labels.
-     *
-     * @param array<string, mixed> $ticket The ticket.
-     *
-     * @return array<int, string>
-     */
-    private static function ticketRow(array $ticket): array
-    {
-        $id = (string) ($ticket['ticket_id'] ?? '');
-        $title = (string) ($ticket['title'] ?? '');
+    private static function ticketPage(
+        string $repository,
+        array $target,
+        array $milestones,
+        array $domains,
+        array $items,
+        array $history,
+    ): array {
+        $ticketId = (string) ($target['ticket_id'] ?? '');
+        $ticket = $items[0] ?? null;
+        $state = $ticket === null ? '' : (string) ($ticket['state'] ?? '');
+        $title = $ticket === null ? $ticketId : (string) ($ticket['title'] ?? '');
         if ($title === '') {
-            $title = $id;
+            $title = $ticketId;
         }
-        $state = (string) ($ticket['state'] ?? '');
-        $labels = is_array($ticket['labels'] ?? null) ? $ticket['labels'] : [];
+        $kind = $ticket === null ? '' : (string) ($ticket['kind'] ?? '');
+        $labels = $ticket === null || !is_array($ticket['labels'] ?? null) ? [] : $ticket['labels'];
+        $domainPath = $ticket === null ? (string) ($target['domain_path'] ?? '') : (string) ($ticket['domain_path'] ?? '');
+        $milestoneSlug = $ticket === null ? (string) ($target['milestone'] ?? '') : (string) ($ticket['milestone'] ?? '');
 
         $lines = [];
-        $lines[] = '<li class="ticket" data-ticket="' . self::escape($id) . '">';
-        $lines[] = '<span class="ticket-id">' . self::escape($id) . '</span>';
-        $lines[] = '<span class="ticket-title">' . self::escape($title) . '</span>';
+        $chain = self::domainChain($domainPath);
+        if ($milestoneSlug !== '') {
+            $chain[] = ['kind' => 'milestone', 'slug' => $milestoneSlug, 'path' => $domainPath];
+        }
+        $chain[] = ['kind' => 'ticket', 'slug' => $ticketId, 'path' => $domainPath];
+        $lines = array_merge($lines, self::breadcrumbs($repository, $chain));
+
+        $lines[] = '<header class="section-head">';
+        $lines[] = '<h2 class="section-title">' . self::escape($title) . '</h2>';
+        $lines[] = '<span class="ticket-id">' . self::escape($ticketId) . '</span>';
         if ($state !== '') {
             $lines[] = '<span class="chip chip-' . self::escape(self::chipClass($state)) . '">'
                 . self::escape(self::statusLabel($state)) . '</span>';
         }
+        $lines[] = '</header>';
+
+        $lines[] = '<section class="meta" data-meta="ticket">';
+        $lines[] = '<ul class="meta-list">';
+        if ($kind !== '') {
+            $lines[] = '<li class="meta-item" data-meta="kind">'
+                . '<span class="meta-label">種別</span>'
+                . '<span class="meta-value">' . self::escape($kind) . '</span></li>';
+        }
+        if ($milestoneSlug !== '') {
+            $lines[] = '<li class="meta-item" data-meta="milestone">'
+                . '<span class="meta-label">マイルストーン</span>'
+                . '<span class="meta-value"><a class="meta-link" href="'
+                . self::escape(self::milestoneUrl($repository, $domainPath, $milestoneSlug)) . '">'
+                . self::escape($milestoneSlug) . '</a></span></li>';
+        }
+        if ($domainPath !== '') {
+            $lines[] = '<li class="meta-item" data-meta="domain">'
+                . '<span class="meta-label">ドメイン</span>'
+                . '<span class="meta-value"><a class="meta-link" href="'
+                . self::escape(self::domainUrl($repository, $domainPath)) . '">'
+                . self::escape($domainPath) . '</a></span></li>';
+        }
         if ($labels !== []) {
-            $lines[] = '<span class="tags">';
+            $lines[] = '<li class="meta-item" data-meta="labels">'
+                . '<span class="meta-label">ラベル</span>'
+                . '<span class="meta-value"><span class="tags">';
             foreach ($labels as $label) {
                 if (!is_string($label) || $label === '') {
                     continue;
                 }
                 $lines[] = '<span class="tag">' . self::escape($label) . '</span>';
             }
-            $lines[] = '</span>';
+            $lines[] = '</span></span></li>';
         }
-        $lines[] = '</li>';
+        $lines[] = '</ul>';
+        $lines[] = '</section>';
+
+        $lines = array_merge($lines, self::historySection($history));
+
         return $lines;
+    }
+
+    /**
+     * The HISTORY of a ticket: every ticket entry of the ledger, newest first.
+     *
+     * @param array<int, array<string, mixed>> $history The history of the ticket.
+     *
+     * @return array<int, string>
+     */
+    private static function historySection(array $history): array
+    {
+        $lines = [];
+        $lines[] = '<section class="history" data-history="ticket">';
+        $lines[] = '<h2 class="section-heading">履歴</h2>';
+        if ($history === []) {
+            $lines[] = '<p class="story-text">履歴はまだありません。</p>';
+            $lines[] = '</section>';
+            return $lines;
+        }
+        $lines[] = '<ul class="history-list">';
+        foreach ($history as $entry) {
+            $status = (string) ($entry['status'] ?? '');
+            $actor = (string) ($entry['actor_id'] ?? '');
+            $createdAt = (string) ($entry['created_at'] ?? '');
+            $lines[] = '<li class="history-entry">';
+            if ($status !== '') {
+                $lines[] = '<span class="chip chip-' . self::escape(self::chipClass($status)) . '">'
+                    . self::escape(self::statusLabel($status)) . '</span>';
+            }
+            $lines[] = '<span class="history-actor">' . self::escape($actor) . '</span>';
+            $lines[] = '<span class="history-time">' . self::escape($createdAt) . '</span>';
+            $lines[] = '</li>';
+        }
+        $lines[] = '</ul>';
+        $lines[] = '</section>';
+        return $lines;
+    }
+
+    /**
+     * The breadcrumb of a page: the repository, the chain of the domains and the node itself.
+     *
+     * The chain is a list of parts, and every part knows whether it is a domain or a milestone.
+     * The domains are addressed by their bare path, and the milestones by their sigil, so that
+     * every link of the breadcrumb is an address the front answers.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array{kind: string, slug: string, path: string}> $chain The chain of the
+     *                                                                        parts, from the root
+     *                                                                        down.
+     *
+     * @return array<int, string>
+     */
+    private static function breadcrumbs(string $repository, array $chain): array
+    {
+        $lines = [];
+        $lines[] = '<nav class="breadcrumbs" aria-label="パンくず">';
+        $lines[] = '<a class="breadcrumb" href="/' . self::escape($repository) . '.mewmew">'
+            . self::escape($repository) . '.mewmew</a>';
+        $last = count($chain) - 1;
+        foreach ($chain as $index => $part) {
+            $lines[] = '<span class="breadcrumb-separator">/</span>';
+            if ($index === $last) {
+                $lines[] = '<span class="breadcrumb-current">' . self::escape($part['slug']) . '</span>';
+                continue;
+            }
+            $href = $part['kind'] === 'milestone'
+                ? self::milestoneUrl($repository, $part['path'], $part['slug'])
+                : self::domainUrl($repository, $part['path']);
+            $lines[] = '<a class="breadcrumb" href="' . self::escape($href) . '">'
+                . self::escape($part['slug']) . '</a>';
+        }
+        $lines[] = '</nav>';
+        return $lines;
+    }
+
+    /**
+     * The chain of the parts of a domain path, from the root down.
+     *
+     * @return array<int, array{kind: string, slug: string, path: string}>
+     */
+    private static function domainChain(string $domainPath): array
+    {
+        if ($domainPath === '') {
+            return [];
+        }
+        $chain = [];
+        $parts = explode('/', $domainPath);
+        $path = '';
+        foreach ($parts as $part) {
+            $path = $path === '' ? $part : $path . '/' . $part;
+            $chain[] = ['kind' => 'domain', 'slug' => $part, 'path' => $path];
+        }
+        return $chain;
+    }
+
+    /**
+     * The chain of the parts of a milestone: the domains above it and the milestone itself.
+     *
+     * @return array<int, array{kind: string, slug: string, path: string}>
+     */
+    private static function milestoneChain(string $domainPath, string $slug): array
+    {
+        $chain = self::domainChain($domainPath);
+        $chain[] = ['kind' => 'milestone', 'slug' => $slug, 'path' => $domainPath];
+        return $chain;
+    }
+
+    /**
+     * The name the front shows for a domain.
+     *
+     * @param array<int, array<string, mixed>> $domains The domains of the projection.
+     * @param string $domainPath The slug path of the domain.
+     */
+    private static function domainName(array $domains, string $domainPath): string
+    {
+        foreach ($domains as $domain) {
+            if ((string) ($domain['path'] ?? '') === $domainPath) {
+                $name = (string) ($domain['display_name'] ?? $domain['slug'] ?? '');
+                return $name === '' ? $domainPath : $name;
+            }
+        }
+        return $domainPath;
+    }
+
+    /**
+     * The title the front shows for a milestone.
+     *
+     * @param array<string, mixed> $milestone The milestone.
+     */
+    private static function milestoneTitle(array $milestone): string
+    {
+        $title = (string) ($milestone['title'] ?? '');
+        if ($title !== '') {
+            return $title;
+        }
+        $displayName = (string) ($milestone['display_name'] ?? '');
+        return $displayName === '' ? (string) ($milestone['slug'] ?? '') : $displayName;
+    }
+
+    /**
+     * The slug path of the domain a milestone belongs to.
+     *
+     * The milestone of the projection carries the identity of its domain, and the path of the
+     * milestone itself is the path of the domain and the slug after it. The path of the domain is
+     * therefore the path of the milestone without its last part.
+     *
+     * @param array<string, mixed> $milestone The milestone.
+     */
+    private static function domainPathOfMilestone(array $milestone): string
+    {
+        $path = (string) ($milestone['path'] ?? '');
+        $position = strrpos($path, '/');
+        if ($position === false) {
+            return '';
+        }
+        return substr($path, 0, $position);
+    }
+
+    /**
+     * The address of a milestone.
+     *
+     * The milestone is addressed by its sigil. The last segment of the path carries the suffix,
+     * so the domain of the milestone and the sigil share one segment.
+     *
+     * @param string $repository The name of the repository.
+     * @param string $domainPath The slug path of the domain of the milestone.
+     * @param string $slug The slug of the milestone.
+     */
+    private static function milestoneUrl(string $repository, string $domainPath, string $slug): string
+    {
+        if ($domainPath === '') {
+            return '/' . $repository . '.mewmew/@' . $slug;
+        }
+        $position = (int) strrpos($domainPath, '/');
+        $prefix = substr($domainPath, 0, $position + 1);
+        $last = substr($domainPath, $position + 1);
+        return '/' . $repository . '.mewmew/' . $prefix . $last . '@' . $slug;
+    }
+    /**
+     * The address of a domain.
+     *
+     * @param string $repository The name of the repository.
+     * @param string $domainPath The slug path of the domain.
+     */
+    private static function domainUrl(string $repository, string $domainPath): string
+    {
+        return '/' . $repository . '.mewmew' . ($domainPath === '' ? '' : '/' . $domainPath);
+    }
+
+    /**
+     * The address of a ticket: the fully qualified form of it.
+     *
+     * The form is one segment: the chain of the domain, the milestone behind its sigil and the
+     * number of the ticket behind its own sigil. The parts that are absent are left out, and the
+     * domain chain is written with a slash between its parts.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $ticket The ticket.
+     */
+    private static function ticketUrl(string $repository, array $ticket): string
+    {
+        $domainPath = (string) ($ticket['domain_path'] ?? '');
+        $milestone = (string) ($ticket['milestone'] ?? '');
+        $number = self::numberOfTicket((string) ($ticket['ticket_id'] ?? ''));
+
+        // The last segment of the path carries the suffixes. The domain of the ticket is the
+        // segment itself, when there is one.
+        $position = $domainPath === '' ? -1 : (int) strrpos($domainPath, '/');
+        $segment = $position < 0 ? '' : substr($domainPath, $position + 1);
+        $prefix = $position < 0 ? '' : substr($domainPath, 0, $position + 1);
+
+        if ($milestone !== '') {
+            $segment .= '@' . $milestone;
+        }
+        if ($number !== null) {
+            $segment .= '!' . $number;
+        }
+
+        if ($segment === '') {
+            return '/' . $repository . '.mewmew';
+        }
+
+        return '/' . $repository . '.mewmew/' . $prefix . $segment;
+    }
+
+    /**
+     * The number the trailing digits of the identity of a ticket name, or null when it names none.
+     */
+    private static function numberOfTicket(string $identity): ?int
+    {
+        if (preg_match('/([0-9]+)$/', $identity, $matches) !== 1) {
+            return null;
+        }
+        $digits = ltrim($matches[1], '0');
+        return $digits === '' ? 0 : (int) $digits;
+    }
+
+    /**
+     * The items of the projection, grouped by the milestone they belong to.
+     *
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private static function groupByMilestone(array $items): array
+    {
+        $grouped = [];
+        foreach ($items as $item) {
+            $milestone = (string) ($item['milestone'] ?? '');
+            if ($milestone === '') {
+                continue;
+            }
+            $grouped[$milestone][] = $item;
+        }
+        return $grouped;
+    }
+
+    /**
+     * The items of the projection, grouped by the status group they belong to.
+     *
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<string, array<int, array<string, mixed>>>
+     */
+    private static function groupByGroup(array $items): array
+    {
+        $grouped = [];
+        foreach ($items as $item) {
+            $grouped[self::groupOf((string) ($item['state'] ?? ''))][] = $item;
+        }
+        return $grouped;
+    }
+
+    /**
+     * The status group a status belongs to.
+     */
+    private static function groupOf(string $state): string
+    {
+        if ($state === 'accepted') {
+            return 'done';
+        }
+        if (in_array($state, self::IN_PROGRESS_STATES, true)) {
+            return 'moving';
+        }
+        if (in_array($state, self::UPCOMING_STATES, true)) {
+            return 'ahead';
+        }
+        return 'ended';
+    }
+
+    /**
+     * The counts of the items per group.
+     *
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     *
+     * @return array<string, int>
+     */
+    private static function countsByGroup(array $items): array
+    {
+        $counts = [];
+        foreach ($items as $item) {
+            $group = self::groupOf((string) ($item['state'] ?? ''));
+            $counts[$group] = ($counts[$group] ?? 0) + 1;
+        }
+        return $counts;
+    }
+
+    /**
+     * The number of the items that belong to a domain or to its subtree.
+     *
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     * @param string $domainPath The slug path of the domain.
+     */
+    private static function ticketsOfDomain(array $items, string $domainPath): int
+    {
+        $total = 0;
+        foreach ($items as $item) {
+            $path = (string) ($item['domain_path'] ?? '');
+            if ($path === $domainPath || str_starts_with($path, $domainPath . '/')) {
+                $total++;
+            }
+        }
+        return $total;
+    }
+
+    /**
+     * The story of a set of items: the sentence that tells where the work stands.
+     *
+     * @param array<int, array<string, mixed>> $items The items of the projection.
+     */
+    private static function storyOf(array $items): string
+    {
+        $counts = self::countsByStatus($items);
+        $total = count($items);
+        if ($total === 0) {
+            return 'まだ何もありません。最初のチケットが登録されると、この場所で進捗が語られます。';
+        }
+
+        $cancelled = $counts['cancelled'] ?? 0;
+        $living = $total - $cancelled;
+        $accepted = $counts['accepted'] ?? 0;
+
+        $parts = [];
+        foreach (self::STATUS_LABELS as $status => $label) {
+            if (!isset($counts[$status])) {
+                continue;
+            }
+            $parts[] = $label . ' ' . $counts[$status] . ' 件';
+        }
+
+        $sentence = '全 ' . $total . ' 件のうち ' . $accepted . ' 件が完了し、'
+            . implode('、', $parts) . '（完了 ' . $accepted . ' / ' . $living . '）';
+
+        $moving = self::groupByGroup($items)['moving'] ?? [];
+        if ($moving !== []) {
+            $first = $moving[0];
+            $name = (string) ($first['title'] ?? '');
+            if ($name === '') {
+                $name = (string) ($first['ticket_id'] ?? '');
+            }
+            $sentence .= '。いまは『' . $name . '』が進行中です。';
+        }
+
+        return $sentence . '。';
     }
 
     /**
@@ -515,6 +1059,47 @@ final class PlainHtmlRenderer implements FrontRenderer
             'mounted' => '委譲済み',
             default => $state,
         };
+    }
+
+    /**
+     * One ticket row: the identity, the title, the status chip and the labels.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $ticket The ticket.
+     *
+     * @return array<int, string>
+     */
+    private static function ticketRow(string $repository, array $ticket): array
+    {
+        $id = (string) ($ticket['ticket_id'] ?? '');
+        $title = (string) ($ticket['title'] ?? '');
+        if ($title === '') {
+            $title = $id;
+        }
+        $state = (string) ($ticket['state'] ?? '');
+        $labels = is_array($ticket['labels'] ?? null) ? $ticket['labels'] : [];
+
+        $lines = [];
+        $lines[] = '<li class="ticket" data-ticket="' . self::escape($id) . '">';
+        $lines[] = '<span class="ticket-id">' . self::escape($id) . '</span>';
+        $lines[] = '<span class="ticket-title"><a class="ticket-link" href="'
+            . self::escape(self::ticketUrl($repository, $ticket)) . '">' . self::escape($title) . '</a></span>';
+        if ($state !== '') {
+            $lines[] = '<span class="chip chip-' . self::escape(self::chipClass($state)) . '">'
+                . self::escape(self::statusLabel($state)) . '</span>';
+        }
+        if ($labels !== []) {
+            $lines[] = '<span class="tags">';
+            foreach ($labels as $label) {
+                if (!is_string($label) || $label === '') {
+                    continue;
+                }
+                $lines[] = '<span class="tag">' . self::escape($label) . '</span>';
+            }
+            $lines[] = '</span>';
+        }
+        $lines[] = '</li>';
+        return $lines;
     }
 
     /**

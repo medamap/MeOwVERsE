@@ -8,6 +8,7 @@ use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Entries\EntryKind;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\Projection;
+use MeOwVERsE\TowerPhp\Domain\Front\ProjectionHistoryEntry;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionItem;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionMilestone;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionNode;
@@ -35,6 +36,9 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
  * The authenticated projection holds everything. The difference between the two projections is
  * the visibility cut and nothing else: they are built by the same code, so a private item cannot
  * leak into the unauthenticated view by a mistake in one of the two paths.
+ *
+ * A path that addresses a node the rules do not publish is answered with a 404 and not with a
+ * 403: the front must not tell that the node exists (the URI grammar of the boss, 2026-12-15).
  */
 final class ProjectionService
 {
@@ -45,17 +49,201 @@ final class ProjectionService
      * @param FrontTarget $target The target the projection is built for.
      * @param bool $complete Whether the projection is the full view. It is false for the
      *                        unauthenticated projection, which is cut by the visibility rules.
+     *
+     * @return Projection|null The projection, or null when the target addresses nothing.
      */
-    public function project(ILedgerRepository $repository, FrontTarget $target, bool $complete): Projection
-    {
+    public function project(
+        ILedgerRepository $repository,
+        FrontTarget $target,
+        bool $complete,
+    ): ?Projection {
         $tree = $repository->domainTree();
         $rules = $repository->visibilityRules();
+
+        if ($target->isTicket()) {
+            return $this->ticketProjection($repository, $tree, $target, $rules, $complete);
+        }
 
         $nodes = $this->nodes($repository, $tree, $target, $rules, $complete);
         $milestones = $this->milestones($repository, $tree, $target, $rules, $complete);
         $items = $this->items($repository, $tree, $target, $rules, $complete);
 
+        // A target that addresses a node the rules do not publish is a path that addresses
+        // nothing in the unauthenticated view. The answer is a 404 and not a 403, so that the
+        // front never tells that the node exists.
+        //
+        // The rule applies to the targets a path addressed with a sigil. The bare routes keep
+        // the behaviour the conformance suite locks: the view of a domain that is not published
+        // answers with the published part of the subtree below it.
+        if (!$complete && $target->addressed && !$this->targetIsPublished($rules, $tree, $target)) {
+            return null;
+        }
+
         return new Projection($target, $nodes, $milestones, $items, $complete);
+    }
+
+    /**
+     * The projection of a ticket.
+     *
+     * The page of a ticket shows the ticket itself, the milestone it belongs to and the domain it
+     * belongs to, and the history of the ticket: every ticket entry of the ledger that belongs to
+     * it, newest first.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param bool $complete Whether the projection is the full view.
+     */
+    private function ticketProjection(
+        ILedgerRepository $repository,
+        DomainTree $tree,
+        FrontTarget $target,
+        array $rules,
+        bool $complete,
+    ): ?Projection {
+        $ticketId = $target->ticketId;
+        if ($ticketId === null) {
+            return null;
+        }
+
+        // The ticket the path named must exist. The resolver has already made sure that exactly
+        // one ticket answers the number, but the ledger is the authority and it may have moved on.
+        $entry = $repository->ticketEntryOf($ticketId);
+        if ($entry === null) {
+            return null;
+        }
+
+        $domainId = $entry->declaredDomainId() ?? $repository->domainOfTicket($ticketId);
+        $milestoneSlug = $repository->milestoneOfTicket($ticketId);
+        $labels = $repository->labelsOfTicket($ticketId);
+        $state = $repository->stateOfTicket($ticketId);
+
+        // The combination checks of the URI grammar: the milestone of the ticket must be the one
+        // the path addressed, and the domain of the ticket must live under the chain the path
+        // addressed. A path that names both and contradicts itself addresses nothing.
+        if ($target->milestoneSlug !== null && $milestoneSlug !== $target->milestoneSlug) {
+            return null;
+        }
+        if ($target->domainId !== null && $domainId !== null) {
+            if (!$tree->isWithinSubtree($domainId, $target->domainId)) {
+                return null;
+            }
+        }
+
+        // The ticket is published or it is not. A ticket that the rules do not publish is a path
+        // that addresses nothing in the unauthenticated view.
+        if (!$complete && !$this->isPublished($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId)) {
+            return null;
+        }
+
+        $node = $domainId === null ? null : $tree->find($domainId);
+        $items = [
+            new ProjectionItem(
+                $entry->id,
+                $entry->kind,
+                $this->titleOf($entry),
+                $ticketId,
+                $domainId,
+                $node === null ? null : $this->pathOf($tree, $node),
+                $milestoneSlug,
+                $entry->createdAt,
+                (int) $entry->watermark,
+                $state,
+                $labels,
+            ),
+        ];
+
+        $milestones = [];
+        if ($milestoneSlug !== null && $node !== null) {
+            $milestone = $repository->milestoneOf($domainId ?? '', $milestoneSlug);
+            if ($milestone !== null) {
+                $milestones[] = new ProjectionMilestone(
+                    $milestoneSlug,
+                    $this->displayNameOf($milestone, $milestoneSlug),
+                    $domainId ?? '',
+                    $this->pathOf($tree, $node) . '/' . $milestoneSlug,
+                    $this->titleOf($milestone),
+                    $complete,
+                );
+            }
+        }
+
+        $nodes = [];
+        if ($node !== null) {
+            // The context of the domain of the ticket: the domain itself and the chain above it.
+            foreach ($tree->all() as $candidate) {
+                if (!$this->isOnTheChainOf($tree, $candidate, $node)) {
+                    continue;
+                }
+                $nodes[] = new ProjectionNode(
+                    $candidate->domainId,
+                    $candidate->slug,
+                    $candidate->displayName,
+                    $candidate->parentDomainId,
+                    $this->pathOf($tree, $candidate),
+                    $candidate->state,
+                    $this->mountRepositoryOf($candidate),
+                    $complete,
+                );
+            }
+        }
+
+        return new Projection(
+            $target,
+            $nodes,
+            $milestones,
+            $items,
+            $complete,
+            $this->history($repository, $ticketId),
+        );
+    }
+
+    /**
+     * The history of a ticket: every ticket entry of the ledger that belongs to it, newest first.
+     *
+     * Only the entries of the kind ticket take part. The other kinds of the trail (the reports,
+     * the claims and the verdicts) are the raw material of the audit and the front does not show
+     * them here.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param string $ticketId The identity of the ticket.
+     *
+     * @return ProjectionHistoryEntry[]
+     */
+    private function history(ILedgerRepository $repository, string $ticketId): array
+    {
+        $entries = [];
+        foreach ($repository->entriesOfTicket($ticketId) as $entry) {
+            if ($entry->kind !== EntryKind::TICKET) {
+                continue;
+            }
+            $entries[] = new ProjectionHistoryEntry(
+                $entry->id,
+                $this->statusOf($entry),
+                $entry->actorId,
+                $entry->createdAt,
+                (int) $entry->watermark,
+            );
+        }
+        // The newest entry comes first.
+        usort(
+            $entries,
+            static fn (ProjectionHistoryEntry $left, ProjectionHistoryEntry $right): int
+                => $right->watermark <=> $left->watermark,
+        );
+        return $entries;
+    }
+
+    /**
+     * Whether the domain is on the chain that leads to the node, the node included.
+     */
+    private function isOnTheChainOf(DomainTree $tree, DomainNode $candidate, DomainNode $node): bool
+    {
+        if ($candidate->domainId === $node->domainId) {
+            return true;
+        }
+        return $tree->isAncestorOf($candidate->domainId, $node->domainId);
     }
 
     /**
@@ -218,6 +406,30 @@ final class ProjectionService
     }
 
     /**
+     * Whether the node the target addresses is published by the rules.
+     *
+     * A repository addresses the whole tree, so it is published whenever the tree holds something
+     * at all. A domain and a milestone are published when the rules publish them.
+     *
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     */
+    private function targetIsPublished(array $rules, DomainTree $tree, FrontTarget $target): bool
+    {
+        if ($target->isRepository()) {
+            return true;
+        }
+        if ($target->domainId === null) {
+            return false;
+        }
+        if ($target->isMilestone()) {
+            return $this->isPublished($rules, $tree, $target->domainId, null, $target->milestoneSlug);
+        }
+        return $this->isPublished($rules, $tree, $target->domainId, null, null);
+    }
+
+    /**
      * Whether the node is at or below the target.
      *
      * The repository top holds every node. A domain holds itself and its subtree. A milestone
@@ -316,6 +528,15 @@ final class ProjectionService
     private function titleOf(Entry $entry): string
     {
         $value = $entry->payload['title'] ?? null;
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * The status an entry carries, or an empty string when it carries none.
+     */
+    private function statusOf(Entry $entry): string
+    {
+        $value = $entry->payload['status'] ?? $entry->payload['state'] ?? null;
         return is_string($value) ? $value : '';
     }
 }

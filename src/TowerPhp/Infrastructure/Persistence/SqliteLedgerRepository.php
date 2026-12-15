@@ -393,6 +393,80 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $tickets;
     }
 
+    public function ticketEntryOf(string $ticketId): ?Entry
+    {
+        // The entry that registered the ticket is the oldest entry of the kind ticket that
+        // carries its identity. A ticket that the ledger does not know has none.
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND kind = :kind AND ticket_id = :ticket
+             ORDER BY watermark'
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':kind' => EntryKind::TICKET,
+            ':ticket' => $ticketId,
+        ]);
+        $row = $statement->fetch();
+        return $row === false ? null : self::toEntry($row);
+    }
+
+    public function entriesOfTicket(string $ticketId): array
+    {
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries WHERE repository = :repository AND ticket_id = :ticket ORDER BY watermark'
+        );
+        $statement->execute([':repository' => $this->repository, ':ticket' => $ticketId]);
+        $entries = [];
+        foreach ($statement->fetchAll() as $row) {
+            $entries[] = self::toEntry($row);
+        }
+        return $entries;
+    }
+
+    public function ticketsWithNumber(int $number): array
+    {
+        // The number of a ticket is the trailing digits of its identity, read as an integer.
+        // Every ticket of the ledger is asked, because the caller needs to know that exactly one
+        // of them answers.
+        //
+        // A ticket that holds several entries is still one ticket, so the identity is counted
+        // once: the number names a ticket and not an entry.
+        $found = [];
+        foreach ($this->tickets() as $entry) {
+            $ticketId = $entry->ticketId;
+            if ($ticketId === null || $ticketId === '') {
+                continue;
+            }
+            if (isset($found[$ticketId])) {
+                continue;
+            }
+            if (self::trailingNumberOf($ticketId) !== $number) {
+                continue;
+            }
+            $found[$ticketId] = true;
+        }
+        return array_keys($found);
+    }
+
+    /**
+     * The number the trailing digits of an identity name, or null when it names none.
+     *
+     * The digits are read as an integer, so that the leading zeros do not change the number:
+     * the identity TEM-0411 names the number 411, and the identity TEM-411 names it as well.
+     */
+    private static function trailingNumberOf(string $identity): ?int
+    {
+        if (preg_match('/([0-9]+)$/', $identity, $matches) !== 1) {
+            return null;
+        }
+        $digits = ltrim($matches[1], '0');
+        if ($digits === '') {
+            // The identity ends in zeros only, so it names the number zero.
+            return 0;
+        }
+        return (int) $digits;
+    }
+
     public function stateOfTicket(string $ticketId): string
     {
         // The state of a ticket is the state of the newest entry that carries one. The tower is

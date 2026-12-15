@@ -15,6 +15,9 @@ namespace MeOwVERsE\TowerPhp\Domain\Front;
  * milestones below the target, and the items of the work. Which of them appear is decided by the
  * visibility rules: the unauthenticated projection holds only what the rules publish, and the
  * authenticated projection holds everything.
+ *
+ * A ticket target carries one more thing: the history of the ticket, which is the trail of the
+ * work. The history holds no payload, like the rest of the projection.
  */
 final class Projection
 {
@@ -25,6 +28,8 @@ final class Projection
      * @param ProjectionItem[] $items The items of the work below the target.
      * @param bool $complete Whether the projection is the full view. It is false for the
      *                        unauthenticated projection, which is cut by the visibility rules.
+     * @param ProjectionHistoryEntry[] $history The history of the ticket of the target. It is
+     *                                           empty for every target but a ticket.
      */
     public function __construct(
         public readonly FrontTarget $target,
@@ -32,6 +37,7 @@ final class Projection
         public readonly array $milestones,
         public readonly array $items,
         public readonly bool $complete = false,
+        public readonly array $history = [],
     ) {
     }
 
@@ -42,7 +48,7 @@ final class Projection
      */
     public function toWire(): array
     {
-        return [
+        $wire = [
             'repository' => $this->target->repository,
             'target' => [
                 'kind' => $this->target->kind,
@@ -65,5 +71,23 @@ final class Projection
                 $this->items
             ),
         ];
+
+        // The target of a ticket carries its identity, so that the page of the ticket knows which
+        // ticket it shows even when the item itself was cut away by the visibility rules.
+        if ($this->target->isTicket()) {
+            $wire['target']['ticket_id'] = $this->target->ticketId;
+            $wire['target']['ticket_number'] = $this->target->ticketNumber;
+        }
+
+        // The history belongs to a ticket. It is left out of the other targets, so that their
+        // wire form stays exactly as it was.
+        if ($this->history !== []) {
+            $wire['history'] = array_map(
+                static fn (ProjectionHistoryEntry $entry): array => $entry->toWire(),
+                $this->history
+            );
+        }
+
+        return $wire;
     }
 }
