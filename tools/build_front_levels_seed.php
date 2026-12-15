@@ -64,6 +64,18 @@ const LEVELS_REPUBLISHED_DOMAIN = '018f4c30-8888-7a3e-9c55-2b8e1f0d3c61';
  */
 const LEVELS_COLLAPSED_DOMAIN = '018f4c30-aaaa-7a3e-9c55-2b8e1f0d3c61';
 
+/**
+ * The domain of the ticket that carries no milestone (TOWER-8-UNASSIGNED).
+ *
+ * It is at `full_open`, so that the instruction of the ticket may be seen at all. The ticket is
+ * registered WITHOUT a milestone key, the shape the production ledger has: the keys of the
+ * payload are `domain_id`, `instruction`, `kind`, `labels`, `status` and `title`.
+ */
+const LEVELS_UNASSIGNED_DOMAIN = '018f4c30-bbbb-7a3e-9c55-2b8e1f0d3c61';
+
+/** The slug of the milestone the unassigned ticket is bound to by the smoke test. */
+const LEVELS_UNASSIGNED_MILESTONE = 'um1';
+
 /** The slug of the milestone that is published again in a second entry. */
 const LEVELS_COLLAPSED_MILESTONE = 'cm2';
 
@@ -346,6 +358,57 @@ $entries = [
         'actor:operator:kk',
         $at,
     ),
+    // The domain of the ticket that carries NO milestone. It is at `full_open`, so that the
+    // instruction of the ticket may be seen at all (TOWER-8-UNASSIGNED).
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c40',
+        'domain',
+        [
+            'authority_repository' => 'front.mewmew',
+            'display_name' => 'Unassigned',
+            'domain_id' => LEVELS_UNASSIGNED_DOMAIN,
+            'parent_domain_id' => LEVELS_ROOT_DOMAIN,
+            'slug' => 'unassigned',
+            'state' => 'active',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    // The milestone of the domain of the unassigned ticket. The ticket is bound to it by a later
+    // entry, so the milestone list of the domain is empty until then.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c41',
+        'milestone',
+        [
+            'display_name' => 'Unassigned milestone',
+            'domain_id' => LEVELS_UNASSIGNED_DOMAIN,
+            'slug' => LEVELS_UNASSIGNED_MILESTONE,
+            'title' => 'Unassigned milestone',
+        ],
+        null,
+        'actor:auditor:tetra',
+        $at,
+    ),
+    // The ticket that carries NO milestone. The payload has NO `milestone` key at all: this is
+    // the shape the production ledger has (the keys are `domain_id`, `instruction`, `kind`,
+    // `labels`, `status` and `title`). The smoke test binds it to the milestone in a second
+    // entry (TOWER-8-UNASSIGNED).
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c42',
+        'ticket',
+        [
+            'domain_id' => LEVELS_UNASSIGNED_DOMAIN,
+            'instruction' => 'The instruction of the unassigned ticket: ' . LEVELS_MARKER,
+            'kind' => 'implement',
+            'labels' => ['unassigned'],
+            'status' => 'new',
+            'title' => 'The ticket that carries no milestone',
+        ],
+        'LEVELS-0010',
+        'actor:operator:kk',
+        $at,
+    ),
     // The rules. The domain of the summary level carries the legacy value `public`, so that the
     // smoke test proves that `public` still means `summary_open`.
     levelsEntry(
@@ -408,6 +471,18 @@ $entries = [
         'visibility-rule',
         [
             'subject' => ['type' => 'domain', 'value' => LEVELS_COLLAPSED_DOMAIN],
+            'value' => 'full_open',
+        ],
+        null,
+        'actor:boss',
+        $at,
+    ),
+    // The rule that puts the domain of the unassigned ticket at `full_open`.
+    levelsEntry(
+        '018f4c31-0000-7a3e-9c55-2b8e1f0d3c43',
+        'visibility-rule',
+        [
+            'subject' => ['type' => 'domain', 'value' => LEVELS_UNASSIGNED_DOMAIN],
             'value' => 'full_open',
         ],
         null,

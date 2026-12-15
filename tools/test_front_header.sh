@@ -255,13 +255,15 @@ check "the JSON of the ticket holds the kind of the target" "ticket" \
 check "the JSON of the ticket holds the milestone of the target" "fm1" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/ticket.json'))['target']['milestone'])")"
 
-# The keys of the JSON are the ones of the tower before the header: the header adds none.
+# The keys of the JSON are the ones of the tower before the header: the header adds none. The
+# `unassigned` key is the section of the tickets that carry no milestone (TOWER-8-UNASSIGNED): it
+# is present at the top of the repository, because the seed holds milestone-less tickets.
 KEYS="$(python3 -c "
 import json
 print(','.join(sorted(json.load(open('${OUT}/top.json')).keys())))
 ")"
 check "the JSON of the top holds the same keys" \
-    "complete,domains,items,milestones,repository,target,totals" "${KEYS}"
+    "complete,domains,items,milestones,repository,target,totals,unassigned" "${KEYS}"
 
 # The JSON answer carries no trace of the header at all.
 absent "the JSON of the top holds no sign in" "Sign in" "${OUT}/top.json"

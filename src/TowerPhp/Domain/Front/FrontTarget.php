@@ -48,6 +48,12 @@ final class FrontTarget
      *                        was addressed by a sigil is hidden from the unauthenticated view
      *                        when the rules do not publish it: the front must not tell that the
      *                        node exists.
+     * @param bool $rootTicket Whether the path addressed the ticket by the ROOT address: the
+     *                          form `/{repository}.mewmew/!{number}`, which carries no milestone
+     *                          segment. The root address names a ticket whose current milestone
+     *                          binding is null. A ticket that carries a milestone is addressed by
+     *                          the milestone form, and the root address of it answers a 404
+     *                          (TOWER-8-UNASSIGNED).
      */
     public function __construct(
         public readonly string $kind,
@@ -60,6 +66,7 @@ final class FrontTarget
         public readonly ?string $ticketId = null,
         public readonly ?int $ticketNumber = null,
         public readonly bool $addressed = false,
+        public readonly bool $rootTicket = false,
     ) {
     }
 

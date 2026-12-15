@@ -100,6 +100,11 @@ final class ProjectionService
 
         $level = $this->levelOfTarget($tree, $rules, $target, $authenticated, $nodes, $milestones, $items);
 
+        // The items whose current milestone binding is null are carried beside the lists of the
+        // root of the repository and of the root domain only: they belong to no milestone, so
+        // there is no milestone list that could hold them (TOWER-8-UNASSIGNED).
+        $unassigned = $this->unassigned($repository, $tree, $target, $rules, $authenticated, $level);
+
         return new Projection(
             $target,
             $nodes,
@@ -109,6 +114,7 @@ final class ProjectionService
             [],
             $level,
             $this->totals($repository, $tree, $target, $rules, $authenticated),
+            $unassigned,
         );
     }
 
@@ -312,6 +318,16 @@ final class ProjectionService
             if (!$tree->isWithinSubtree($domainId, $target->domainId)) {
                 return null;
             }
+        }
+
+        // The ROOT address of a ticket (`/{repository}.mewmew/!{number}`) names a ticket whose
+        // current milestone binding is null. A ticket that carries a milestone is addressed by the
+        // milestone form, so the root address of it answers a 404 (TOWER-8-UNASSIGNED).
+        //
+        // The resolver has already made sure that only such a ticket answers the path, but the
+        // ledger is the authority and it may have moved on: the binding is read again here.
+        if ($target->rootTicket && $milestoneSlug !== null) {
+            return null;
         }
 
         $level = $this->effectiveLevel(
@@ -716,6 +732,121 @@ final class ProjectionService
             );
         }
         return $items;
+    }
+
+    /**
+     * The items whose current milestone binding is null (TOWER-8-UNASSIGNED).
+     *
+     * A ticket that carries no milestone belongs to no milestone list, so it would be counted in
+     * the totals and listed in no list at all. The section of the unassigned tickets holds them:
+     * it is carried by the root of the repository and by the root domain, and by no other target,
+     * because the milestone lists of the other targets are the lists of their own milestone.
+     *
+     * The section is a list, so it follows the level rules of the lists: it is present at
+     * `summary_open` and above, and below that the items are counted in the aggregates and
+     * listed nowhere.
+     *
+     * The items are the same items the lists carry: the identity, the title, the state and the
+     * labels. Their `milestone` field is null, because they carry no milestone.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     * @param VisibilityRule[] $rules The visibility rules.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     * @param DisclosureLevel|null $level The level of the target, for the viewer.
+     *
+     * @return ProjectionItem[]
+     */
+    private function unassigned(
+        ILedgerRepository $repository,
+        DomainTree $tree,
+        FrontTarget $target,
+        array $rules,
+        bool $authenticated,
+        ?DisclosureLevel $level,
+    ): array {
+        if ($level === null || !$level->showsLists()) {
+            // The section is a list: below `summary_open` it is not present at all.
+            return [];
+        }
+        if (!$this->isRootOfTheRepository($tree, $target)) {
+            // Only the root of the repository and the root domain carry the section.
+            return [];
+        }
+
+        $items = [];
+        foreach ($repository->ticketIdentities() as $identity) {
+            $ticketId = $identity->ticketId;
+            $domainId = $identity->domainId
+                ?? ($ticketId === null ? null : $repository->domainOfTicket($ticketId));
+            $node = $domainId === null ? null : $tree->find($domainId);
+            if ($node !== null && !$this->isBelowTarget($tree, $node, $target)) {
+                continue;
+            }
+            $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
+            if ($milestoneSlug !== null) {
+                // The ticket carries a milestone: it belongs to the list of that milestone.
+                continue;
+            }
+            $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
+            $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
+
+            $itemLevel = $this->effectiveLevel(
+                $this->levelOfTicket($rules, $tree, $domainId, $labels, null, $ticketId),
+                $authenticated,
+            );
+            if ($itemLevel->isHidden()) {
+                // A ticket that the rules do not publish is not part of the view of the viewers
+                // who may not see it.
+                continue;
+            }
+            if (!$itemLevel->showsLists()) {
+                // A ticket below `summary_open` is counted in the aggregates and not listed.
+                continue;
+            }
+
+            $items[] = new ProjectionItem(
+                $identity->id(),
+                $identity->kind(),
+                $identity->textOf('title') ?? '',
+                $ticketId,
+                $domainId,
+                $node === null ? null : $this->pathOf($tree, $node),
+                null,
+                $identity->createdAt(),
+                $identity->watermark(),
+                $state,
+                $labels,
+                $itemLevel,
+                // The instruction belongs to the page of the ticket itself. A list of tickets
+                // carries no instruction, on no level.
+                null,
+            );
+        }
+        return $items;
+    }
+
+    /**
+     * Whether the target is the root of the repository or the root domain itself.
+     *
+     * The root of the repository is the top of the tree, and the root domain is the node the
+     * whole tree hangs on. They are the two pages that carry the section of the unassigned
+     * tickets: they are the pages that hold every domain of the repository.
+     *
+     * @param DomainTree $tree The domain tree.
+     * @param FrontTarget $target The target.
+     */
+    private function isRootOfTheRepository(DomainTree $tree, FrontTarget $target): bool
+    {
+        if ($target->isRepository()) {
+            return true;
+        }
+        if ($target->domainId === null) {
+            return false;
+        }
+        $root = $tree->root();
+        return $root !== null && $root->domainId === $target->domainId;
     }
 
     /**
