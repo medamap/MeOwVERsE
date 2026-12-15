@@ -70,11 +70,30 @@ final class HttpKernel
             return $this->controller->handle($request);
         }
 
+        // The sign in at the root of the tower carries no repository, so it is answered before a
+        // repository is resolved. The path of a repository carries the .mewmew suffix, so the
+        // path /login names no repository and no existing route is broken by it.
+        if ($this->front !== null && $this->addressesRootLogin($request->path)) {
+            return $this->front->handleRootLogin($request);
+        }
+
         $frontRoute = FrontRoute::parse($request->path);
         if ($frontRoute === null || $this->front === null) {
             return $this->controller->handle($request);
         }
         return $this->front->handle($frontRoute, $request);
+    }
+
+    /**
+     * Whether the path addresses the sign in at the root of the tower.
+     *
+     * The path is exactly /login. A path that names a repository is not one of them, because the
+     * name of a repository carries the .mewmew suffix.
+     */
+    private function addressesRootLogin(string $path): bool
+    {
+        $segments = array_values(array_filter(explode('/', $path), static fn (string $s): bool => $s !== ''));
+        return count($segments) === 1 && $segments[0] === FrontController::LOGIN_SEGMENT;
     }
 
     /**

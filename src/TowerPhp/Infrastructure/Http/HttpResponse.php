@@ -35,6 +35,20 @@ final class HttpResponse
     }
 
     /**
+     * The response that sends the browser somewhere else.
+     *
+     * The body is empty, because the address of the answer is in the Location header.
+     *
+     * @param string $location The address the browser is sent to.
+     * @param array<string, string> $headers The headers of the response.
+     */
+    public static function redirect(string $location, array $headers = []): self
+    {
+        $headers['Location'] = $location;
+        return new self(302, ['html' => ''], $headers);
+    }
+
+    /**
      * The response of a request the tower refused.
      *
      * @param string $code The machine readable reason code.

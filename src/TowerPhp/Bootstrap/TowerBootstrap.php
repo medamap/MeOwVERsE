@@ -25,6 +25,7 @@ use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
 use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontController;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontRenderer;
+use MeOwVERsE\TowerPhp\Presentation\Front\LoginPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\PlainHtmlRenderer;
 use MeOwVERsE\TowerPhp\Presentation\TowerController;
 
@@ -102,6 +103,7 @@ final class TowerBootstrap
             new ProjectionService(),
             $frontAuthentication,
             $this->frontRenderer(),
+            new LoginPageRenderer(),
         );
 
         return new HttpKernel($controller, $front);
@@ -124,8 +126,9 @@ final class TowerBootstrap
     /**
      * The renderer of the front (the scope item 5 of the instruction).
      *
-     * The design of the front is not decided yet, so the renderer is plain HTML and it is
-     * replaceable: another implementation of FrontRenderer takes its place here.
+     * The renderer is the designed front: it draws the story of the progress, feature by feature,
+     * and not only the counts. It is replaceable: another implementation of FrontRenderer takes
+     * its place here, and the rules of the tower do not change.
      */
     public function frontRenderer(): FrontRenderer
     {

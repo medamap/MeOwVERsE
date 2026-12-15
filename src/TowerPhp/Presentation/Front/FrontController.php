@@ -47,11 +47,18 @@ final class FrontController
     /** The segment that asks the front to open a session of a human user. */
     public const SIGN_IN_SEGMENT = 'sign-in';
 
+    /** The segment that shows the page of the sign in of a human user. */
+    public const LOGIN_SEGMENT = 'login';
+
+    /** The segment that closes the session of a human user. */
+    public const LOGOUT_SEGMENT = 'logout';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly ProjectionService $projection,
         private readonly FrontAuthenticationService $authentication,
         private readonly FrontRenderer $renderer,
+        private readonly LoginPageRenderer $loginPage = new LoginPageRenderer(),
     ) {
     }
 
@@ -67,6 +74,16 @@ final class FrontController
         // user, and it is the only place the password of a user is handled.
         if ($route->segments === [self::SIGN_IN_SEGMENT]) {
             return $this->handleSignIn($request);
+        }
+
+        // The page of the sign in and the closing of a session are the browser way of the same
+        // operation. They are reserved segments of the front, so they are answered before the
+        // path is resolved into a target of the tree.
+        if ($route->segments === [self::LOGIN_SEGMENT]) {
+            return $this->handleLogin($route, $request);
+        }
+        if ($route->segments === [self::LOGOUT_SEGMENT]) {
+            return $this->handleLogout($route, $request);
         }
 
         if ($request->method !== 'GET') {
@@ -120,6 +137,47 @@ final class FrontController
     }
 
     /**
+     * Answers the sign in at the root of the tower.
+     *
+     * The path /login carries no repository, so it is answered before the repository of a path is
+     * resolved. When the tower holds exactly one repository, the answer is a redirect to the
+     * page of the sign in of that repository. When it holds several, the answer is a page that
+     * lists them.
+     *
+     * @param HttpRequest $request The request.
+     */
+    public function handleRootLogin(HttpRequest $request): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The sign in is a GET request.');
+        }
+
+        $names = [];
+        foreach ($this->repositories->all() as $descriptor) {
+            $names[] = $descriptor->name;
+        }
+        sort($names);
+
+        if (count($names) === 1) {
+            return HttpResponse::redirect('/' . $names[0] . '.mewmew' . '/' . self::LOGIN_SEGMENT, [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+            ]);
+        }
+        if ($names === []) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no repository yet.');
+        }
+
+        return new HttpResponse(
+            200,
+            ['html' => $this->loginPage->renderPicker($names)],
+            [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+                'X-Tower-Front-Renderer' => LoginPageRenderer::NAME,
+            ],
+        );
+    }
+
+    /**
      * The sign in of a human front user (spec 5.5).
      *
      * The answer is the token of the session. The front keeps it and presents it in the
@@ -162,11 +220,120 @@ final class FrontController
     }
 
     /**
+     * The page of the sign in of a human front user, and the sign in itself.
+     *
+     * A GET answers the page with the form. A POST answers the sign in: the credential check
+     * belongs to the authentication service of the front, so the controller only asks it.
+     *
+     * On success the answer is a redirect to the top of the repository, and the token of the
+     * session travels in the cookie of the session. On failure the page is answered again, with
+     * a generic error and without a cookie.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     */
+    private function handleLogin(FrontRoute $route, HttpRequest $request): HttpResponse
+    {
+        if ($request->method === 'GET') {
+            return $this->loginPageResponse($route->repository, 200, false);
+        }
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The sign in is a POST request.');
+        }
+
+        $fields = $request->formBody() ?? [];
+        $userName = $fields['user_name'] ?? '';
+        $password = $fields['password'] ?? '';
+
+        $outcome = $this->authentication->signIn($userName, $password);
+        if ($outcome === null || !$outcome->hasSession() || $outcome->token === null) {
+            // The message is the same for a missing user name and for a wrong password, so that
+            // the page does not tell which of the two was wrong.
+            return $this->loginPageResponse($route->repository, 401, true);
+        }
+        if ($outcome->hasRedirect()) {
+            // A provider that delegates to an identity provider of a company sends the browser
+            // there, and the session comes back as a cookie of that provider.
+            return HttpResponse::redirect((string) $outcome->redirectTo, [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+            ]);
+        }
+
+        return HttpResponse::redirect('/' . $route->repositoryFullName(), [
+            'Set-Cookie' => FrontSessionCookie::open($outcome->token, $this->isSecure($request)),
+            'Content-Type' => self::HTML_CONTENT_TYPE,
+        ]);
+    }
+
+    /**
+     * The closing of the session of a human front user.
+     *
+     * The cookie of the session is expired, and the browser is sent back to the top of the
+     * repository. The token of the session itself belongs to the authentication provider, and
+     * the provider of this tower cannot revoke it: the store of the local accounts holds the
+     * sessions until they expire.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     */
+    private function handleLogout(FrontRoute $route, HttpRequest $request): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The sign out is a GET request.');
+        }
+        return HttpResponse::redirect('/' . $route->repositoryFullName(), [
+            'Set-Cookie' => FrontSessionCookie::clear($this->isSecure($request)),
+            'Content-Type' => self::HTML_CONTENT_TYPE,
+        ]);
+    }
+
+    /**
+     * The answer of the page of the sign in.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param int $status The status of the answer.
+     * @param bool $failed Whether the last attempt failed.
+     */
+    private function loginPageResponse(string $repository, int $status, bool $failed): HttpResponse
+    {
+        return new HttpResponse(
+            $status,
+            ['html' => $this->loginPage->render($repository, $failed)],
+            [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+                'X-Tower-Front-Renderer' => LoginPageRenderer::NAME,
+            ],
+        );
+    }
+
+    /**
+     * Whether the request came in over HTTPS.
+     *
+     * The cookie of the session is marked Secure only when the request itself was secure, so
+     * that the tower works behind a plain HTTP proxy in a local run and does not hand the token
+     * of a session over an encrypted connection that the request did not use.
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function isSecure(HttpRequest $request): bool
+    {
+        $forwarded = $request->headers['x-forwarded-proto'] ?? '';
+        if (is_string($forwarded) && strtolower(trim(explode(',', $forwarded)[0])) === 'https') {
+            return true;
+        }
+        return ($request->headers['https'] ?? '') === 'on';
+    }
+
+    /**
      * The credential of the request.
      *
      * The credential travels in the query of the request, because the front of this ticket is a
      * read only view and the answer is a document: a browser cannot send a header of its own.
      * The form the credential takes belongs to the authentication provider, not to the tower.
+     *
+     * The browser of a human presents its credential in the cookie of the session. The cookie is
+     * read only when no authorization header is present, so that the header keeps its precedence:
+     * an API client that presents a header is never overruled by a cookie of the browser.
      */
     private function credentialOf(HttpRequest $request): ?string
     {
@@ -174,7 +341,15 @@ final class FrontController
         if (is_string($credential) && $credential !== '') {
             return $credential;
         }
-        return $request->bearer();
+        $bearer = $request->bearer();
+        if ($bearer !== null && $bearer !== '') {
+            return $bearer;
+        }
+        $cookie = $request->cookie(FrontSessionCookie::NAME);
+        if ($cookie !== null && $cookie !== '') {
+            return $cookie;
+        }
+        return null;
     }
 
     /**
