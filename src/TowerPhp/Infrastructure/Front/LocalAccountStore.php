@@ -85,6 +85,25 @@ final class LocalAccountStore
     }
 
     /**
+     * Deletes an account and takes its sessions away with it.
+     *
+     * The sessions of a deleted user are all lost: the rows of the sessions of the user are
+     * deleted, and there is no way back. A user that is registered again is a different user
+     * (TOWER-M2 design 3.3.5 and 8.7).
+     *
+     * @param string $userId The identity of the user.
+     */
+    public function delete(string $userId): void
+    {
+        $this->database->connection()->prepare(
+            'DELETE FROM front_sessions WHERE user_id = :user_id'
+        )->execute([':user_id' => $userId]);
+        $this->database->connection()->prepare(
+            'DELETE FROM front_accounts WHERE user_id = :user_id'
+        )->execute([':user_id' => $userId]);
+    }
+
+    /**
      * Opens a session for a user and returns the token of the session.
      *
      * The token is a random value of 32 bytes. The store keeps only its hash, so that a leak of
