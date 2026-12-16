@@ -125,4 +125,99 @@ final class Projection
 
         return $wire;
     }
+
+    /**
+     * Builds a projection out of its wire form (TOWER-10-FRONT-CACHE).
+     *
+     * The wire form is the whole projection, so a projection that was read out of the cache is
+     * the projection that was built. The round trip is exact: the wire form of the projection
+     * that is rebuilt here is the wire form that was read.
+     *
+     * @param FrontTarget $target The target the projection was built for.
+     * @param array<string, mixed> $wire The wire form of the projection.
+     *
+     * @return Projection|null The projection, or null when the wire form is broken.
+     */
+    public static function fromWire(FrontTarget $target, array $wire): ?self
+    {
+        $level = null;
+        $levelName = $wire['target']['level'] ?? null;
+        if (is_string($levelName) && $levelName !== '') {
+            $level = DisclosureLevel::of($levelName);
+        }
+
+        $nodes = [];
+        foreach (self::listOf($wire['domains'] ?? null) as $entry) {
+            $node = ProjectionNode::fromWire($entry);
+            if ($node === null) {
+                return null;
+            }
+            $nodes[] = $node;
+        }
+
+        $milestones = [];
+        foreach (self::listOf($wire['milestones'] ?? null) as $entry) {
+            $milestone = ProjectionMilestone::fromWire($entry);
+            if ($milestone === null) {
+                return null;
+            }
+            $milestones[] = $milestone;
+        }
+
+        $items = [];
+        foreach (self::listOf($wire['items'] ?? null) as $entry) {
+            $item = ProjectionItem::fromWire($entry);
+            if ($item === null) {
+                return null;
+            }
+            $items[] = $item;
+        }
+
+        $unassigned = [];
+        foreach (self::listOf($wire['unassigned'] ?? null) as $entry) {
+            $item = ProjectionItem::fromWire($entry);
+            if ($item === null) {
+                return null;
+            }
+            $unassigned[] = $item;
+        }
+
+        $history = [];
+        foreach (self::listOf($wire['history'] ?? null) as $entry) {
+            $item = ProjectionHistoryEntry::fromWire($entry);
+            if ($item === null) {
+                return null;
+            }
+            $history[] = $item;
+        }
+
+        $totals = [];
+        if (isset($wire['totals']) && is_array($wire['totals'])) {
+            $totals = $wire['totals'];
+        }
+
+        return new self(
+            $target,
+            $nodes,
+            $milestones,
+            $items,
+            (bool) ($wire['complete'] ?? false),
+            $history,
+            $level,
+            $totals,
+            $unassigned,
+        );
+    }
+
+    /**
+     * A list of the wire form, or an empty list when the wire holds none.
+     *
+     * @param mixed $value The value of the wire form.
+     *
+     * @return array<int, mixed>
+     */
+    private static function listOf(mixed $value): array
+    {
+        return is_array($value) ? array_values($value) : [];
+    }
 }

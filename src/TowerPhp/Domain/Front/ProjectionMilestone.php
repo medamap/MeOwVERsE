@@ -70,4 +70,44 @@ final class ProjectionMilestone
         }
         return $wire;
     }
+
+    /**
+     * Builds a milestone out of its wire form (TOWER-10-FRONT-CACHE).
+     *
+     * @param array<string, mixed> $wire The wire form of the milestone.
+     *
+     * @return ProjectionMilestone|null The milestone, or null when the wire form is broken.
+     */
+    public static function fromWire(array $wire): ?self
+    {
+        $slug = $wire['slug'] ?? null;
+        $displayName = $wire['display_name'] ?? null;
+        $domainId = $wire['domain_id'] ?? null;
+        $path = $wire['path'] ?? null;
+        if (!is_string($slug) || !is_string($displayName) || !is_string($domainId)) {
+            return null;
+        }
+        if (!is_string($path)) {
+            return null;
+        }
+
+        $title = $wire['title'] ?? null;
+        $note = $wire['note'] ?? null;
+        $level = null;
+        $levelName = $wire['level'] ?? null;
+        if (is_string($levelName) && $levelName !== '') {
+            $level = DisclosureLevel::of($levelName);
+        }
+
+        return new self(
+            $slug,
+            $displayName,
+            $domainId,
+            $path,
+            is_string($title) ? $title : null,
+            true,
+            $level,
+            is_string($note) ? $note : null,
+        );
+    }
 }

@@ -7,6 +7,7 @@ namespace MeOwVERsE\TowerPhp\Bootstrap;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
@@ -21,6 +22,7 @@ use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapStateStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\ProjectionCache;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpKernel;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteNodeRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteRepositoryRegistry;
@@ -54,6 +56,12 @@ final class TowerBootstrap
 
     /** The name of the environment variable that turns the seeding of the tower on. */
     public const SEED_VARIABLE = 'TOWER_SEED';
+
+    /** The name of the environment variable that carries the path of the cache of the front. */
+    public const CACHE_PATH_VARIABLE = 'TOWER_CACHE_PATH';
+
+    /** The value of the environment variable that turns the cache of the front off. */
+    public const CACHE_OFF = 'off';
 
     private TowerDatabase $database;
     private SqliteRepositoryRegistry $repositories;
@@ -143,7 +151,12 @@ final class TowerBootstrap
         FrontStyles::useThemes($themes);
         $front = new FrontController(
             $this->repositories,
-            new ProjectionService(),
+            // The projections of the front are cached (TOWER-10-FRONT-CACHE). The cache holds the
+            // projection, and not the rendered document: the theme, the size of the font and the
+            // interval of the refresh are read out of the cookies of the visitor, so they differ
+            // from one visitor to the next. The rendering happens on every request, with the
+            // options of the visitor in hand.
+            new CachedProjectionService(new ProjectionService(), $this->frontProjectionCache()),
             $frontAuthentication,
             $this->frontRenderer(),
             new LoginPageRenderer($themes, $panel),
@@ -154,6 +167,49 @@ final class TowerBootstrap
         );
 
         return new HttpKernel($controller, $front);
+    }
+
+    /**
+     * The cache of the projections of the front (TOWER-10-FRONT-CACHE).
+     *
+     * The cache lives in the data directory of the tower, under `cache/`, so that it is outside
+     * the web root. The path may be named by the environment variable TOWER_CACHE_PATH, so that
+     * a host may put the cache on another disk. The tower creates the directory when it is
+     * missing, so that the deployment does not have to create it by hand.
+     *
+     * The value `off` turns the cache off. The tower then builds the projection on every request,
+     * exactly as it did before the cache existed. The value is the way the measurement compares
+     * the two, and the way an operator turns the cache off when something is wrong with it.
+     */
+    public function frontProjectionCache(): ?ProjectionCache
+    {
+        $path = self::cachePath();
+        if ($path === null) {
+            return null;
+        }
+        return new ProjectionCache($path);
+    }
+
+    /**
+     * The path of the directory of the cache of the projections.
+     *
+     * The answer is null when the cache is turned off, which the value `off` of the environment
+     * variable TOWER_CACHE_PATH does.
+     */
+    public static function cachePath(): ?string
+    {
+        $configured = getenv(self::CACHE_PATH_VARIABLE);
+        if (is_string($configured)) {
+            $configured = trim($configured);
+            if (strtolower($configured) === self::CACHE_OFF) {
+                return null;
+            }
+            if ($configured !== '') {
+                return $configured;
+            }
+        }
+        return self::repositoryRoot() . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR
+            . ProjectionCache::DIRECTORY_NAME;
     }
 
     /**

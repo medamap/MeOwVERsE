@@ -59,7 +59,8 @@ ssh -i ~/.ssh/sakura-cyancobra6 cyancobra6@cyancobra6.sakura.ne.jp \
 │       │           ├── config.php      ← データベースパスの既定値
 │       │           └── router.php      ← PHP ビルトインサーバ用（本番では使わない）
 │       └── data/
-│           └── tower.sqlite            ← データベース（**ウェブルートの外**）
+│           ├── tower.sqlite            ← データベース（**ウェブルートの外**）
+│           └── cache/                  ← フロント射影のキャッシュ（**ウェブルートの外**／§5.11）
 └── www/
     └── cscp.meowverse.poppo.farm/      ← ドキュメントルート（**塔を持たない**）
         ├── index.php                   ← シム（本物のフロントコントローラを require するだけのもの）
@@ -89,7 +90,7 @@ dirname("/home/cyancobra6/apps/meowverse/src/TowerPhp/public", 3)
 |---|---|---|
 | `~/www/cscp.meowverse.poppo.farm/` | `index.php`（シム）と `.htaccess` のみ | **入口だけ**。塔の実体を持たない |
 | `/home/cyancobra6/apps/meowverse/src/TowerPhp/` | 塔の実装 | シムが require する先 |
-| `/home/cyancobra6/apps/meowverse/data/` | SQLite データベース | ウェブルートの外 |
+| `/home/cyancobra6/apps/meowverse/data/` | SQLite データベースとフロント射影のキャッシュ（`cache/`） | ウェブルートの外 |
 
 ドキュメントルートを塔の実体で埋めないのは、**実装の更新と公開を分離**するためである。公開の判断はドキュメントルートの 2 ファイルだけで済み、ロールバックも 2 ファイルだけで済む（第 10 章）。
 
@@ -107,6 +108,9 @@ dirname("/home/cyancobra6/apps/meowverse/src/TowerPhp/public", 3)
 | `tools/test_provision_production.sh` | 本番プロビジョニングのローカル検査 |
 | `tools/test_deploy_sakura.sh` | 配置レイアウトのローカル検査 |
 | `tools/test_tower_backup.sh` | バックアップのローカル検査 |
+| `tools/test_front_cache.sh` | フロント射影のキャッシュのローカル検査（TOWER-10-FRONT-CACHE） |
+| `tools/measure_front_cache.sh` | フロントの応答時間の実測（**キャッシュあり／なし**） |
+| `tools/build_benchmark_ledger.php` | 本番と同じ規模（912 エントリ）の台帳の生成 |
 
 ローカルの検査は `tools/out/` を使う。`tools/out/` は `.gitignore` に入れてあり（**成果物は追跡しない**）。
 
@@ -343,6 +347,95 @@ sqlite3 ~/apps/meowverse/data/tower.sqlite "DROP INDEX IF EXISTS entries_by_iden
 echo "the index is dropped"
 ```
 
+### 5.11 フロント射影のキャッシュの置き場（TOWER-10-FRONT-CACHE）
+
+フロントは**射影**（同一性集約と開示レベルの評価の結果）を **head watermark を鍵に**キャッシュする。台帳は追記型なので、**head watermark が動かない限り射影は変わらない**。キャッシュは**射影のデータ**であって**描画済みの HTML ではない**（テーマ・文字サイズ・自動更新の選択肢は Cookie 由来で閲覧者ごとに違うため）。
+
+- **置き場**: `~/apps/meowverse/data/cache/`（**ウェブルートの外**）。
+- **作るもの**: ディレクトリ 1 つ。**塔が足りなくなったときに作る**ので、配置時点では作る**必要がない**（§5.11.1）。
+- **設定**: 環境変数 `TOWER_CACHE_PATH` で置き場を変えられる。**`off` を入れるとキャッシュが全面的に止まる**（障害時の切り分け用）。
+- **書き込み**: 一時ファイル＋rename の原子的な形。**壊れたキャッシュを読んだ場合はキャッシュ無しとして作り直す**（fail-soft。**キャッシュの不具合でページが落ちてはならない**）。
+- **掃除**: **TTL は使わない**。**無効化は watermark のみ**で、古い watermark のキャッシュは書き込みのときに掃除される（置き場が際限なく膨らまない）。
+
+#### 5.11.1 置き場を作る（**任意**。塔が足りなくなったときでもよい）
+
+```sh
+cd ~ && \
+mkdir -p ~/apps/meowverse/data/cache && \
+chmod 0755 ~/apps/meowverse/data/cache && \
+ls -ld ~/apps/meowverse/data/cache && \
+echo "the cache directory is in place"
+```
+
+**期待される出力**
+
+```
+drwxrwxr-x 1 cyancobra6 cyancobra6 4096 ... /home/cyancobra6/apps/meowverse/data/cache
+the cache directory is in place
+```
+
+> **注**: **この手順は任意**である。塔は起動時にこのディレクトリを**自分で作る**（`mkdir`）。ただし**権限を明示したほうが行儀がいい**。Web サーバのユーザーが `www-data` のとき、**Web サーバが書き込む必要**があるので、所有者は `cyancobra6` と同じにするか、**0666** にする（§5.11.2）。
+
+#### 5.11.2 権限（**Web サーバが書き込む**）
+
+**キャッシュは塔が書く**ので、**Web サーバのユーザーが書き込める**必要がある。
+
+```sh
+cd ~ && \
+chmod 0775 ~/apps/meowverse/data/cache && \
+chown -R cyancobra6:www-data ~/apps/meowverse/data/cache 2>/dev/null || \
+  chown -R cyancobra6 ~/apps/meowverse/data/cache && \
+ls -ld ~/apps/meowverse/data/cache && \
+echo "the cache directory is writable by the web server"
+```
+
+**期待される出力**
+
+```
+drwxrwxr-x 2 cyancobra6 www-data 4096 ... /home/cyancobra6/apps/meowverse/data/cache
+the cache directory is writable by the web server
+```
+
+**グループ `www-data` が無いとき**（`chown` が失敗したとき）は **0777** にする（**共有ホストの Apache は `www-data` でないことがある**）。
+
+```sh
+cd ~ && \
+chmod 0777 ~/apps/meowverse/data/cache && \
+ls -ld ~/apps/meowverse/data/cache
+```
+
+> **注**: キャッシュの中身は**射影のデータだけ**で、**秘密情報は含まれない**（射影は可視性で切られた読み専用のビューだから）。したがって**0777 でも危険はない**。ただし**0775** で足りるならそちらが好ましい。
+
+#### 5.11.3 キャッシュが効いていることを確かめる
+
+```sh
+cd ~ && \
+ls -1 ~/apps/meowverse/data/cache/ | head -5 && \
+echo "the cache holds: $(ls -1 ~/apps/meowverse/data/cache/ | wc -l) file(s)"
+```
+
+**期待される出力**: フロントに 1 回アクセスした**後**なら、`projection-<sha256>.json` という名前のファイルが 1 個以上ある。
+
+**キャッシュが**止まって**いない**ことの確認は、**応答時間**で見る（§6.9）。
+
+#### 5.11.4 キャッシュを止める（障害時の切り分け）
+
+```sh
+cd ~ && \
+# Apache の設定で環境変数を渡せないとき（共有ホストの多くはできない）は、
+# キャッシュの置き場を空にすれば、キャッシュは読まれない
+rm -f ~/apps/meowverse/data/cache/projection-*.json && \
+echo "the cache is emptied"
+```
+
+**空にしたキャッシュは次のリクエストで作り直される**（**壊れてもページは落ちない**）。
+
+**環境変数が渡せる環境**（Docker や systemd のとき）なら、`TOWER_CACHE_PATH=off` でキャッシュを**止められる**。
+
+#### 5.11.5 キャッシュの**バックアップは要らない**
+
+キャッシュは**台帳から作り直せる**（**純粋な関数**だから）。**バックアップに含めない**（§7.1）。**復元（§7.4）の後も、キャッシュは空のままでよい**。
+
 ---
 
 ## 6. 確認手順
@@ -496,6 +589,29 @@ for PATH in data/tower.sqlite tower.sqlite; do
 done
 ```
 
+### 6.9 応答時間（TOWER-10-FRONT-CACHE）
+
+**2 回目**の応答が**速い**ことを確かめる。**1 回目**は射影を作るので遅い（**キャッシュが空**だから）。**2 回目以降**は射影を**キャッシュから読む**ので速い。
+
+```sh
+cd ~ && \
+for N in 1 2 3; do
+    curl -sS -o /dev/null -w "run ${N}: %{time_total} s\n" \
+      "https://cscp.meowverse.poppo.farm/cscp.meowmew?format=json"
+done
+```
+
+**期待される出力**: **2 回目以降が 1 回目に比べて 1 桁**で速い（**ローカル実測**では **0.70 秒 → 0.006 秒**、**約 120 倍**。§11.6 参照）。**1 回目が 2 回目と同程度**なら、**キャッシュが効いていない**。
+
+**キャッシュが効いていないときの原因**:
+
+| 症状 | 疑うもの | 確かめ方 |
+|---|---|---|
+| 2 回目が遅いまま | **キャッシュの置き場が書けない** | `ls -ld ~/apps/meowverse/data/cache`（**Web サーバのユーザーが書き込めるか**）、`ls -1 ~/apps/meowverse/data/cache/`（**ファイルが増えるか**） |
+| 2 回目が遅いまま | **キャッシュが `off` になっている** | 環境変数 `TOWER_CACHE_PATH` の値 |
+| 2 回目が遅いまま | **台帳が動いている**（**push が続いている**） | **watermark が動けばキャッシュは死む**（§5.11）。**動かないなら**上の 2 つを見る |
+| ページが 500 | **キャッシュのファイルが壊れている** | **起こらない**（fail-soft）。** الخطوات**: `rm -f ~/apps/meowverse/data/cache/projection-*.json` して**作り直させる** |
+
 ---
 
 ## 7. バックアップ手順
@@ -510,6 +626,8 @@ done
 | アプリケーションツリー | `~/apps/meowverse/src/TowerPhp/` | 配置の前後 |
 
 **秘密情報ファイルは毎回のバックアップに含めない**（漏らす場所を増やすため）。
+
+**フロント射影のキャッシュ（`~/apps/meowverse/data/cache/`）はバックアップに含めない**（TOWER-10-FRONT-CACHE）。**キャッシュは台帳から作り直せる**（射影は台帳の純粋な関数だから）。**復元（§7.4）の後もキャッシュは空のままでよい**——次のリクエストで作り直される。
 
 ### 7.2 フルバックアップ
 
@@ -624,6 +742,14 @@ curl -sS -o /dev/null -w 'front after the restore: %{http_code}\n' \
   "https://cscp.meowverse.poppo.farm/cscp.mewmew?format=json"
 ```
 
+**復元後にキャッシュを空にする**（**任意**。**空にしなければ**、**古い watermark のキャッシュ**が**残ったままで**、次の push で**掃き落とされる**）。
+
+```sh
+cd ~ && \
+rm -f ~/apps/meowverse/data/cache/projection-*.json && \
+echo "the cache is emptied after the restore"
+```
+
 ---
 
 ## 8. 日常の運用
@@ -643,11 +769,13 @@ curl -sS -o /dev/null -w 'front after the restore: %{http_code}\n' \
 
 | 症状 | 疑うもの | 確かめ方 |
 |---|---|---|
-| フロントが 404 | シムの require 先が違う／`.htaccess` の読み直し | `curl -i .../cscp.mewmew?format=json`、Apache のエラーログ |
+| フロントが 404 | シムの require 先が違う／`.htaccess` の読み直し | `curl -i .../cscp.meowmew?format=json`、Apache のエラーログ |
 | フロントが 500 | データベースのパスが違う／権限 | §5.9 の `database path` の出力、`ls -la ~/apps/meowverse/data/` |
 | API が 401 | 秘密情報が古い／トークンの期限（90 日） | `sqlite3 ... "SELECT actor_id, expires_at FROM actor_tokens;"` |
 | 書き込みが保存されない | ディレクトリの権限／ディスク | `ls -ld ~/apps/meowverse/data/`、`df -h` |
 | 適合トークンが通る | **本番に適合シードが入っている** | §6.4（**すべて 401 でなければ直ちに止める**） |
+| **フロントが遅い**（**2 回目も**） | **キャッシュが効いていない**／**置き場が書けない**／**キャッシュが `off`** | **§6.9**、**§5.11.2**（`ls -ld ~/apps/meowverse/data/cache`）、**§5.11.3**（`ls -1 ~/apps/meowverse/data/cache/`） |
+| **フロントが 500**（**キャッシュの直後**） | **キャッシュのファイルが壊れている** | **起こらない**（fail-soft）。**§5.11.4** の手順で空にして**作り直させる** |
 
 ---
 
@@ -783,6 +911,29 @@ sh ~/apps/meowverse/tools/tower_backup.sh restore \
 | 解決できなかったこと | なし（C# タワーの配置先は本チケットの範囲外で未決のまま。仕様どおり boss と相談して決める） |
 | 次のアクション | CSCP 側ノードの接続開始（cscp-node のトークンは PoppoMac の MeOwVERsE-deploy/tower-secrets.json に保管。値の引き渡しは当該ファイル経由）。PHP 8.3 実機での動作は本配置で確認済みとなり、TOWER-4-PHP 報告 §9.4 の未検証事項は解消した |
 
+### 11.6 フロント射影のキャッシュの実測（TOWER-10-FRONT-CACHE）
+
+> 記入: ワーカー（PoppoMac ローカル）、2026-12-16。**本番の値は未実施**（**キャッシュは 2026-12-16 に実装された**ので、**本番にはまだ入っていない**）。**以下はローカルの実測**である。
+
+**台帳**: 912 エントリ（**本番の台帳と同じ規模**。`tools/build_benchmark_ledger.php` が作る）。**同じデータベース**を 2 つの塔が共有し、**片方だけ**キャッシュが**有効**（`TOWER_CACHE_PATH=off` が**無効**）。
+
+| パス | キャッシュなし（中央値） | キャッシュあり（中央値） | 速さ |
+|---|---|---|---|
+| トップページ（HTML） | 0.714 秒 | 0.008 秒 | **89 倍** |
+| `@m6` のページ（HTML） | 0.340 秒 | 0.006 秒 | **55 倍** |
+| トップページ（JSON） | 0.694 秒 | 0.006 秒 | **125 倍** |
+| `@m6` のページ（JSON） | 0.343 秒 | 0.005 秒 | **73 倍** |
+| チケットのページ（JSON） | 0.005 秒 | 0.005 秒 | 1.0 倍（**もともとは速い**） |
+
+**再現**:
+
+```sh
+cd /Volumes/PoppoSSD2T/Projects/MuseProjects/MeOwVERsE && \
+bash tools/measure_front_cache.sh
+```
+
+**キャッシュの大きさ**: **1 ターゲットあたり 1 ファイル**（512 エントリの射影で **約 270 KB**）。**TTL は無い**ので、**古い watermark のキャッシュは書き込みのときに掃き落とされる**。
+
 ---
 
 ## 12. 参照
@@ -795,7 +946,8 @@ sh ~/apps/meowverse/tools/tower_backup.sh restore \
 - 配置のテンプレート: `tools/deploy/sakura/`
 - バックアップ: `tools/tower_backup.sh`、`tools/tower_backup_replay.php`
 - ローカルの検査: `tools/test_provision_production.sh`、`tools/test_deploy_sakura.sh`、`tools/test_tower_backup.sh`
-- 指示書: `docs/instructions/TOWER-5_instruction.md`
-- 作業報告: `docs/instructions/TOWER-5_worker-report.md`
+- フロント射影のキャッシュ: `tools/test_front_cache.sh`（スモーク）、`tools/measure_front_cache.sh`（**応答時間の実測**）、`tools/build_benchmark_ledger.php`（**本番と同じ規模の台帳**）
+- 指示書: `docs/instructions/TOWER-5_instruction.md`、`docs/instructions/TOWER-10-FRONT-CACHE_instruction.md`
+- 作業報告: `docs/instructions/TOWER-5_worker-report.md`、`docs/instructions/TOWER-10-FRONT-CACHE_worker-report.md`
 
 以上。

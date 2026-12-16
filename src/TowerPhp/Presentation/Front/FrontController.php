@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace MeOwVERsE\TowerPhp\Presentation\Front;
 
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
+use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontResolver;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
+use MeOwVERsE\TowerPhp\Domain\Front\Projection;
+use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
@@ -58,7 +61,7 @@ final class FrontController
 
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
-        private readonly ProjectionService $projection,
+        private readonly ProjectionService|CachedProjectionService $projection,
         private readonly FrontAuthenticationService $authentication,
         private readonly FrontRenderer $renderer,
         private readonly LoginPageRenderer $loginPage = new LoginPageRenderer(),
@@ -141,7 +144,11 @@ final class FrontController
         $user = $this->authentication->authenticate($this->credentialOf($request));
         $authenticated = $user !== null;
 
-        $projection = $this->projection->project($repository, $target, $authenticated);
+        // The projection is asked of the projection service, which may read it out of the cache
+        // (TOWER-10-FRONT-CACHE). The identity of the viewer travels with the request, because the
+        // disclosure level of the projection depends on it: the anonymous viewer never sees more
+        // than `summary_open`, and an authenticated viewer sees every node at its own level.
+        $projection = $this->projectionOf($repository, $target, $authenticated, $user);
         if ($projection === null) {
             // The target addresses a node the rules do not publish, or the combination of the
             // sigils contradicts itself. The front answers a 404 and not a 403, so that it never
@@ -188,6 +195,60 @@ final class FrontController
             ],
             $resolution->cookies,
         );
+    }
+
+    /**
+     * The projection of a target, for a viewer.
+     *
+     * The projection service of the front may be the cached one (TOWER-10-FRONT-CACHE): the
+     * projection is a pure function of the content of the ledger, of the target and of the
+     * identity of the viewer, so it may be read out of the cache while the head watermark of the
+     * repository does not move.
+     *
+     * The identity of the viewer travels with the request as the key of the cache, because every
+     * input that decides the disclosure level of the projection belongs to the key: the
+     * authentication itself, the identity of the user, and the domains the user is responsible for
+     * (TOWER-M2 design 3.4). A projection of a level may never be handed to a viewer of another
+     * level: to give the full view to an anonymous visitor would be an accident.
+     *
+     * @param ILedgerRepository $repository The repository the target is in.
+     * @param FrontTarget $target The target the projection is built for.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     * @param FrontUser|null $user The identity of the viewer, when it has one.
+     */
+    private function projectionOf(
+        ILedgerRepository $repository,
+        FrontTarget $target,
+        bool $authenticated,
+        ?FrontUser $user,
+    ): ?Projection {
+        if ($this->projection instanceof CachedProjectionService) {
+            return $this->projection->project(
+                $repository,
+                $target,
+                $authenticated,
+                $this->viewerKey($user),
+            );
+        }
+        return $this->projection->project($repository, $target, $authenticated);
+    }
+
+    /**
+     * The key of the viewer, as the disclosure level of the projection depends on it.
+     *
+     * The key of the anonymous viewer is empty: the anonymous viewer sees the public projection,
+     * and the public projection is the same for every anonymous visitor.
+     *
+     * @param FrontUser|null $user The identity of the viewer, when it has one.
+     */
+    private function viewerKey(?FrontUser $user): string
+    {
+        if ($user === null) {
+            return '';
+        }
+        $domains = $user->domainIds;
+        sort($domains);
+        return $user->userId . "\0" . $user->role . "\0" . implode(',', $domains);
     }
 
     /**

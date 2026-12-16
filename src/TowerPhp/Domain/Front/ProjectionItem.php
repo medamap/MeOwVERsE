@@ -104,4 +104,70 @@ final class ProjectionItem
         }
         return $wire;
     }
+
+    /**
+     * Builds an item out of its wire form (TOWER-10-FRONT-CACHE).
+     *
+     * @param array<string, mixed> $wire The wire form of the item.
+     *
+     * @return ProjectionItem|null The item, or null when the wire form is broken.
+     */
+    public static function fromWire(array $wire): ?self
+    {
+        $id = $wire['id'] ?? null;
+        $kind = $wire['kind'] ?? null;
+        $title = $wire['title'] ?? null;
+        if (!is_string($id) || !is_string($kind) || !is_string($title)) {
+            return null;
+        }
+
+        $ticketId = $wire['ticket_id'] ?? null;
+        $domainId = $wire['domain_id'] ?? null;
+        $domainPath = $wire['domain_path'] ?? null;
+        $milestone = $wire['milestone'] ?? null;
+        $createdAt = $wire['created_at'] ?? null;
+        $state = $wire['state'] ?? null;
+        $instruction = $wire['instruction'] ?? null;
+
+        $labels = [];
+        foreach (self::listOf($wire['labels'] ?? null) as $label) {
+            if (is_string($label)) {
+                $labels[] = $label;
+            }
+        }
+
+        $level = null;
+        $levelName = $wire['level'] ?? null;
+        if (is_string($levelName) && $levelName !== '') {
+            $level = DisclosureLevel::of($levelName);
+        }
+
+        return new self(
+            $id,
+            $kind,
+            $title,
+            is_string($ticketId) && $ticketId !== '' ? $ticketId : null,
+            is_string($domainId) && $domainId !== '' ? $domainId : null,
+            is_string($domainPath) && $domainPath !== '' ? $domainPath : null,
+            is_string($milestone) && $milestone !== '' ? $milestone : null,
+            is_string($createdAt) ? $createdAt : null,
+            (int) ($wire['watermark'] ?? 0),
+            is_string($state) ? $state : '',
+            $labels,
+            $level,
+            is_string($instruction) && $instruction !== '' ? $instruction : null,
+        );
+    }
+
+    /**
+     * A list of the wire form, or an empty list when the wire holds none.
+     *
+     * @param mixed $value The value of the wire form.
+     *
+     * @return array<int, mixed>
+     */
+    private static function listOf(mixed $value): array
+    {
+        return is_array($value) ? array_values($value) : [];
+    }
 }
