@@ -228,6 +228,12 @@ final class TowerDatabase
                 user_id    TEXT NOT NULL,
                 expires_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS tower_bootstrap_state (
+                id                       INTEGER PRIMARY KEY,
+                administrator_registered_at TEXT,
+                bootstrap_used_at        TEXT
+            );
             SQL
         );
     }

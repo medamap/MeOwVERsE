@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Presentation\Front;
 
+use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
+use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontResolver;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
+use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpResponse;
 use MeOwVERsE\TowerPhp\Presentation\FrontRoute;
@@ -60,6 +63,9 @@ final class FrontController
         private readonly FrontRenderer $renderer,
         private readonly LoginPageRenderer $loginPage = new LoginPageRenderer(),
         private readonly ?FrontOptionsResolver $options = null,
+        private readonly ?BootstrapPageRenderer $bootstrapPage = null,
+        private readonly ?BootstrapConfigProvider $bootstrapConfig = null,
+        private readonly ?BootstrapService $bootstrap = null,
     ) {
     }
 
@@ -91,6 +97,19 @@ final class FrontController
         }
         if ($route->segments === [self::LOGOUT_SEGMENT]) {
             return $this->handleLogout($route, $request);
+        }
+
+        // The screen of the initialization takes the place of the projection while the tower
+        // holds no administrator (TOWER-M2 design 2.3). Every path of the repository answers
+        // the screen, and the screen carries no form: the registration is done by an API call.
+        //
+        // The screen is asked for only when the tower really holds no administrator. The state
+        // of the tower decides it, and not the configuration file: the screen never comes back
+        // once an administrator was registered, not even when that administrator was deleted
+        // (design 2.3 and 2.5).
+        $bootstrapScreen = $this->bootstrapScreen();
+        if ($bootstrapScreen !== null) {
+            return $this->handleBootstrapScreen($route, $request, $bootstrapScreen);
         }
 
         if ($request->method !== 'GET') {
@@ -163,6 +182,109 @@ final class FrontController
                 'X-Tower-Front-View' => $complete ? 'full' : 'public',
                 'X-Tower-Front-Provider' => $this->authentication->providerName(),
                 'X-Tower-Front-Renderer' => $this->renderer->name(),
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
+            ],
+            $resolution->cookies,
+        );
+    }
+
+    /**
+     * The configuration of the bootstrap, when the tower is wired for the initialization.
+     *
+     * The value is null when the tower holds no service of the bootstrap at all, and then the
+     * front shows the projection as it always did.
+     *
+     * The screen of the initialization is shown while the tower holds no administrator. It is
+     * shown never again once an administrator was registered: the state of the tower remembers
+     * that an administrator was there, even after that administrator was deleted (design 2.3
+     * and 2.5). A tower that was seeded with an administrator never shows the screen at all.
+     */
+    private function bootstrapScreen(): ?BootstrapConfig
+    {
+        if ($this->bootstrapPage === null || $this->bootstrapConfig === null || $this->bootstrap === null) {
+            return null;
+        }
+        // An administrator was registered already: the screen of the initialization is over and
+        // it never comes back (design 2.3 and 2.5).
+        if ($this->bootstrap->administratorRegistered()) {
+            return null;
+        }
+        // An administrator is in the tower right now: the tower is not uninitialized, so the
+        // screen of the initialization is not its page (design 2.3).
+        if ($this->bootstrap->administratorExists()) {
+            return null;
+        }
+        return $this->bootstrapConfig->config();
+    }
+
+    /**
+     * Answers the screen of the initialization of the tower (TOWER-M2 design 2.3 and 2.4).
+     *
+     * The guidance screen is shown when the configuration file exists and is enabled. The
+     * uninitialized screen is shown when it is missing or turned off: the steps of the guidance
+     * screen do not hold then, so another screen says which part is missing (design 2.4).
+     *
+     * A request that asks for the JSON form of the front gets the JSON form of the
+     * initialization, so that the convention of the front holds on every path (design 7.1). The
+     * document carries the state of the initialization and nothing else: no path of the
+     * configuration file, no part of its content, and no name of a user (design 8.4).
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     * @param BootstrapConfig $config The configuration of the bootstrap.
+     */
+    private function handleBootstrapScreen(
+        FrontRoute $route,
+        HttpRequest $request,
+        BootstrapConfig $config,
+    ): HttpResponse {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The front is a GET request.');
+        }
+
+        $resolution = $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request->path,
+            false,
+        );
+
+        if ($this->wantsJson($request)) {
+            return new HttpResponse(
+                200,
+                [
+                    'status' => 'ok',
+                    'repository' => $route->repositoryFullName(),
+                    'initialized' => false,
+                    'bootstrap_available' => $config->holdsCredential(),
+                    'administrator_registered' => false,
+                    'guidance' => [
+                        'steps' => BootstrapPageRenderer::STEPS,
+                        'endpoint' => '/' . $route->repositoryFullName() . '/api/v1/bootstrap/register',
+                        'status_endpoint' => '/' . $route->repositoryFullName() . '/api/v1/bootstrap/status',
+                    ],
+                    'notice' => BootstrapPageRenderer::NOTICE,
+                ],
+                [
+                    'Content-Type' => self::JSON_CONTENT_TYPE,
+                    'X-Tower-Front-Renderer' => BootstrapPageRenderer::NAME,
+                ],
+            );
+        }
+
+        $html = $config->holdsCredential()
+            ? $this->bootstrapPage->renderGuidance($route->repository, $context)
+            : $this->bootstrapPage->renderUninitialized($route->repository, $config, $context);
+
+        return new HttpResponse(
+            200,
+            ['html' => $html],
+            [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+                'X-Tower-Front-Renderer' => BootstrapPageRenderer::NAME,
                 'X-Tower-Front-Theme' => $resolution->options->theme,
                 'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
                 'X-Tower-Front-Refresh' => $resolution->options->refresh,

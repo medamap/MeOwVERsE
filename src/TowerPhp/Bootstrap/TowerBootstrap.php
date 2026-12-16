@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeOwVERsE\TowerPhp\Bootstrap;
 
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
@@ -15,6 +16,8 @@ use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
 use MeOwVERsE\TowerPhp\Application\Registry\NodeRegistrationService;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontAuthProvider;
 use MeOwVERsE\TowerPhp\Domain\Time\IClock;
+use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
+use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapStateStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpKernel;
@@ -23,6 +26,7 @@ use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteTokenRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
 use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
+use MeOwVERsE\TowerPhp\Presentation\Front\BootstrapPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontController;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontOptionsPanel;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontOptionsResolver;
@@ -87,6 +91,19 @@ final class TowerBootstrap
         $dequeue = new DequeueService($this->clock);
         $leaseExtend = new LeaseExtendService($this->clock);
 
+        // The bootstrap of the tower (TOWER-M2 design 2). The configuration file is looked for
+        // outside the web root, and the state of the bootstrap lives in the database of the
+        // tower. The credential of the bootstrap is never stored in the database.
+        $bootstrapConfig = new BootstrapConfigProvider(
+            $this->baseDirectory,
+            getcwd() === false ? '.' : getcwd(),
+        );
+        $bootstrap = new BootstrapService(
+            new BootstrapStateStore($this->database),
+            $this->accounts,
+            $this->clock,
+        );
+
         $controller = new TowerController(
             $this->repositories,
             $authentication,
@@ -96,6 +113,8 @@ final class TowerBootstrap
             $dequeue,
             $leaseExtend,
             $this->clock,
+            $bootstrap,
+            $bootstrapConfig,
         );
 
         // The front of the tower (spec 9). The authentication provider of the human users is
@@ -116,6 +135,9 @@ final class TowerBootstrap
             $this->frontRenderer(),
             new LoginPageRenderer($themes, $panel),
             new FrontOptionsResolver($themes),
+            new BootstrapPageRenderer($themes, $panel),
+            $bootstrapConfig,
+            $bootstrap,
         );
 
         return new HttpKernel($controller, $front);
