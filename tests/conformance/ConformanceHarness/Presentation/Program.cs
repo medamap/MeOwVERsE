@@ -91,7 +91,7 @@ public static class Program
     /// </summary>
     private static int VerifyHarness(CommandLineOptions options, FixtureSetLoader loader)
     {
-        var defects = new[] { "idempotency", "hash", "scope", "authority", "name", "version", "visibility", "lease", "epoch", "extend", "addressing", "front", "routing" };
+        var defects = new[] { "idempotency", "hash", "scope", "authority", "content", "name", "version", "visibility", "lease", "epoch", "extend", "addressing", "front", "routing", "deleted" };
         var failures = 0;
 
         var clean = RunAgainstStub(options, defect: null, report: false);

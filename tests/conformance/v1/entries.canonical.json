@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.4",
+  "conformance_version": "1.7.0",
   "fixture_id": "entries.canonical",
   "title": "Entry canonical form samples",
   "spec_refs": [
@@ -717,6 +717,27 @@
       },
       "canonical_payload": "{\"subject\":{\"type\":\"ticket\",\"value\":\"TOWER-0001\"},\"value\":\"private\"}",
       "sha256": "0b964e27d0a461571db7f0be1b9e73bdff4b60d1d6de547898e7433c14d11240"
+    },
+    {
+      "case_id": "entry.milestone.deleted",
+      "case_type": "representative",
+      "kind": "milestone",
+      "note": "A milestone that carries the mark of the deletion. The mark is a member of the payload of the milestone, like every other member: it takes its place in the canonical form by the name.",
+      "entry": {
+        "id": "018f4c2a-6d1b-7a3e-9c55-2b8e1f0d3a83",
+        "kind": "milestone",
+        "actor_id": "actor:auditor:tetra",
+        "created_at": "2026-12-14T00:00:32.000Z",
+        "payload": {
+          "deleted": true,
+          "display_name": "M8",
+          "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+          "slug": "m8",
+          "title": "M8"
+        }
+      },
+      "canonical_payload": "{\"deleted\":true,\"display_name\":\"M8\",\"domain_id\":\"018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61\",\"slug\":\"m8\",\"title\":\"M8\"}",
+      "sha256": "2369ef688c7ab950ed05e311d89430b57d9f8ec5615879be77e9f8f0474173f4"
     }
   ],
   "ordering_cases": [

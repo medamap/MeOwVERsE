@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.4",
+  "conformance_version": "1.7.0",
   "fixture_id": "dequeue.golden",
   "title": "Dequeue request and response goldens",
   "spec_refs": [

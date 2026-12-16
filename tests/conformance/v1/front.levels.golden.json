@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.4",
+  "conformance_version": "1.7.0",
   "fixture_id": "front.levels.golden",
   "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
   "spec_refs": [
@@ -53,6 +53,16 @@
         "id": "tower-front-milestone-binding-v1",
         "item": "The current milestone binding of a ticket is read through the identity aggregation: it is the milestone of the newest entry of the ticket that CARRIES a milestone, and an entry without the key does not clear an earlier binding. A ticket that gains a milestone in a later entry leaves the section of the unassigned tickets, and its root address answers a 404 while the milestone address answers.",
         "decided_in": "conformance.md#第7章-710"
+      },
+      {
+        "id": "tower-front-milestone-deleted-v1",
+        "item": "The payload of a milestone carries the mark of the deletion: `deleted` (boolean), at the top of the payload. The absence of the mark is the absence of the deletion (backward compatibility). A milestone that is deleted is hidden with the tickets below it: no card, no ticket of it in the lists, no count in the aggregates, and the pages of the milestone and of its tickets answer a 404. The deletion is a state, so a later entry that says `deleted: false` **explicitly** brings everything back. The deletion hides the tickets from the authenticated viewer too: it is a system of its own and not a cut of the visibility.",
+        "decided_in": "conformance.md#第7章-712"
+      },
+      {
+        "id": "tower-milestone-deleted-mark-v1",
+        "item": "The mark of the deletion is the boolean `deleted` at the top of the payload of a milestone. The closed state of the client is not the ground of it (a milestone that was completed and closed stays in the history): the ground is the list of the slugs of the publisher of the CSCP (`MewMew/tower-milestone-deleted.json`), and the first set of it is M8〜M16・M18. The set belongs to the publisher: the tower reads the mark and nothing else.",
+        "decided_in": "conformance.md#第7章-712"
       }
     ]
   },
@@ -708,6 +718,98 @@
             "value": "full_open"
           },
           "sha256": "90d223097ed1a0f6e144a8ef28bf17aa81edccf18e3754d2fea54bc31aad9a32"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d70",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Deleted",
+            "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "deleted",
+            "state": "active"
+          },
+          "sha256": "10b1f148924b887f9b5bfcc01f6e3908ae6a5a38d3e296d4b80aa5a5fe8211f5"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d71",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "deleted": true,
+            "display_name": "Deleted milestone",
+            "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "dm1",
+            "title": "Deleted milestone"
+          },
+          "sha256": "33dfe28fae0e37b89c57d82f92aabb91df377244e85671df44b09e44703b4b91"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d72",
+          "kind": "milestone",
+          "actor_id": "actor:auditor:tetra",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "display_name": "Plain milestone",
+            "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "dm2",
+            "title": "Plain milestone"
+          },
+          "sha256": "79aa8ff53120c54eb91c3a7bf68ea94e82bdb2b3344ca60c62f3bba3ed54e05f"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d73",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+            "kind": "implement",
+            "labels": [
+              "deleted"
+            ],
+            "milestone": "dm1",
+            "status": "new",
+            "title": "The ticket of the deleted milestone"
+          },
+          "sha256": "9b981bbf77289ed6c51bec5a76ce4cf68d548c024bb0c62b329502bf028da9ad",
+          "ticket_id": "LEVELS-0011"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d74",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+            "kind": "implement",
+            "labels": [
+              "deleted"
+            ],
+            "milestone": "dm2",
+            "status": "new",
+            "title": "The ticket of the plain milestone"
+          },
+          "sha256": "ad1db3154b78900ed50d5b14775d855037b8a693f8b49ee9c02989b62ce46175",
+          "ticket_id": "LEVELS-0012"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d75",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "19ec3305e109be92394bbfa186b19dd0dc9ba5a762d118a8ed7d4ae6ac7e31dd"
         }
       ]
     }
@@ -1960,6 +2062,284 @@
             "path": "$.visible",
             "op": "equals",
             "value": "true"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_deleted_milestone_is_not_listed",
+      "case_type": "deleted",
+      "note": "The milestone whose payload carries `deleted: true` has no card: the page of the domain lists the milestone that is not deleted only.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_excludes_slug",
+            "value": "dm1"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "dm2"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_tickets_of_the_deleted_milestone_are_not_listed",
+      "case_type": "deleted",
+      "note": "The ticket of the deleted milestone is not in the list of the tickets of the domain: a milestone that is deleted hides the tickets below it too.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0011"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0012"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_tickets_of_the_deleted_milestone_are_not_counted",
+      "case_type": "deleted",
+      "note": "The aggregates of the domain count the ticket of the deleted milestone not: the vitals follow the identities that are shown.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.completed",
+            "op": "equals",
+            "value": "0"
+          },
+          {
+            "path": "$.totals.cancelled",
+            "op": "equals",
+            "value": "0"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_ticket_page_is_not_found",
+      "case_type": "deleted",
+      "note": "The page of the ticket of the deleted milestone answers a 404: the tower does not tell that the ticket exists.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted!11?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_deleted_milestone_page_is_not_found",
+      "case_type": "deleted",
+      "note": "The page of the deleted milestone answers a 404 as well: a node that the rules do not publish is answered the same way.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted@dm1?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_undeleted_milestone_is_listed",
+      "case_type": "deleted",
+      "note": "The milestone that is not deleted is listed as it is: its card is there, its ticket is in the list and the ticket is counted in the aggregates. The deletion of the other milestone does not touch it.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "dm2"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0012"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_deletion_is_reversible",
+      "case_type": "deleted",
+      "note": "The milestone is published again with `deleted: false` **explicitly**. The state of the deletion is the state of the newest entry that carries the mark, so everything comes back: the card, the ticket in the list, the count and the page. Publishing the milestone again **without** the mark would not bring it back: an entry that omits a field does not erase it.",
+      "before": {
+        "method": "POST",
+        "path": "/levels.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d76",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-16T00:01:00.000Z",
+              "payload": {
+                "deleted": false,
+                "display_name": "Deleted milestone",
+                "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+                "slug": "dm1",
+                "title": "Deleted milestone"
+              },
+              "sha256": "a8a14dc72ca9fede9e78f1c06ab453d4ea61bb352b9e4f299d91beb5734fe437"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "dm1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "LEVELS-0011"
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "2"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.a_milestone_without_the_mark_is_not_deleted",
+      "case_type": "deleted",
+      "note": "A milestone whose payload carries no mark of the deletion is not deleted: the absence of the mark is the absence of the deletion (backward compatibility). Its page answers.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted@dm2?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "milestone"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "dm2"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.deleted.the_deletion_hides_the_tickets_for_the_authenticated_viewer_too",
+      "case_type": "deleted",
+      "note": "The deletion hides the tickets from the authenticated viewer too: the deletion is a system of its own and not a cut of the visibility. The milestone is marked as deleted again first, so that the case observes a deleted milestone.",
+      "before": {
+        "method": "POST",
+        "path": "/levels.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d77",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-16T00:02:00.000Z",
+              "payload": {
+                "deleted": true,
+                "display_name": "Deleted milestone",
+                "domain_id": "018f4c40-cccc-7a3e-9c55-2b8e1f0d3d61",
+                "slug": "dm1",
+                "title": "Deleted milestone, marked again"
+              },
+              "sha256": "4fba30bcb3c5fb89dbed8e3ccca0191a5cc72bd3cf59620e92c378b35b9f0f4e"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/deleted?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_excludes_slug",
+            "value": "dm1"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "LEVELS-0011"
           }
         ]
       }

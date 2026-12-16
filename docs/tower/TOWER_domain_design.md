@@ -69,6 +69,7 @@ payload:
 ### 2.2 milestone と ticket のドメイン帰属
 
 - 既存 kind `milestone` の payload に次を足す: `domain_id`（所属ドメインノード）、`slug`、`display_name`。milestone はちょうど1つのドメインノードに所属する。
+- `milestone` の payload の直下に **`deleted`（boolean）**も加わる（基本仕様第2章 2.1／9.1）。**`deleted` は公開属性ではなく、対象の存在を隠す作用をもつ**（配下チケットごと隠す）。**欠落は false**（後方互換）。**戻すのは `deleted: false` の明示**である。
 - 既存 kind `ticket` の payload に `domain_id` を足す。値は所属 milestone の domain_id の写しとし、チケット作成時に固定する（フィルタリングを milestone 参照なしに行えるようにするための冗長な保持。milestone の所属ドメインが変わる場合は、その milestone 配下の全チケットについて訂正エントリを積む運用とする）。
 - ticket に従属するエントリ（instruction／report／claim-evidence／verdict／claim／queue-item 等）のドメイン帰属は、対象チケットの domain_id で決まる（エントリごとに domain_id を重複して持たない）。タワー側は受理時にチケットから帰属を引いて entries.domain_id へ記録する。
 
@@ -152,7 +153,8 @@ https://cscp.meowverse.poppo.farm/cscp.mewmew/emulator/sound/m18     … サブ�
 5. **スコープ検査**: エントリの帰属ドメインが発行ノードの書き込みスコープ外なら却下（理由 `out_of_scope`）。
 6. **正本検査**: 帰属ドメインの正本がこのリポジトリでなければ却下（理由 `not_authoritative`、正本リポジトリ名を添える。第1章 1.3）。
 
-- 状態遷移エントリについては基本仕様の expected-version 検査（3.6）が先に効く順序は変えない。順序の確定は実装設計で行うが、「認証 → 冪等 → ハッシュ → スコープ → 正本 → 状態」の大枠を本書の案とする。
+- **内容単位の冪等**（基本仕様第2章 2.3）は、**検査 5（スコープ検査）と 6（正本検査）の後**、**検査 7（名前衝突・凍結）と 8（状態遷移）の前**に置かれる。基本仕様第3章 3.3 の検査 6 がこれに当たる。**「重複」と答えるのは同一性鍵の存在を漏らすので、漏洩しない検査の後**でなければならない。
+- 状態遷移エントリについては基本仕様の expected-version 検査（3.6）が先に効く順序は変えない。順序の確定は実装設計で行うが、「認証 → 冪等 → ハッシュ → スコープ → 正本 → 内容単位の冪等 → 状態」の大枠を本書の案とする。
 
 ### 4.3 Dequeue との関係
 
