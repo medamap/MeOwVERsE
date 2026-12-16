@@ -183,6 +183,19 @@ DECISIONS = {
                     "entry of another actor is rejected with the reason permission_denied.",
             "decided_in": "conformance.md#第7章-74",
         },
+        {
+            "id": "tower-bootstrap-registration-v1",
+            "item": "The endpoint of the registration of the first administrator: POST "
+                    "{repository}.mewmew/api/v1/bootstrap/register. The request carries the "
+                    "bootstrap credential as the members `bootstrap_user` and "
+                    "`bootstrap_password`, beside the members `user_name`, `password` and the "
+                    "optional `display_name` of the administrator to register. The answer carries "
+                    "the identity, the role and the token of the session that was opened. The "
+                    "reason codes are `bootstrap_unavailable` (the credential does not match, the "
+                    "configuration file is missing or it is turned off) and `administrator_exists` "
+                    "(an administrator is in the tower already).",
+            "decided_in": "conformance.md#第7章-711",
+        },
     ],
     "front.levels.golden.json": [
         {

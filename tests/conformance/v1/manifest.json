@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.3",
+  "conformance_version": "1.6.4",
   "fixture_set": "tower-conformance",
   "spec_refs": [
     "TOWER_spec.md",
@@ -13,55 +13,55 @@
     {
       "name": "entries.canonical.json",
       "fixture_id": "entries.canonical",
-      "sha256": "9dd3ca6f3bec181ae06490d6107f6e96940e2f30ecd072a058bff798ebe094cb",
+      "sha256": "78642c489d8bd63ba5c1b72980487f9640dbf1b64350d77c9b13f532ce150515",
       "cases": 32
     },
     {
       "name": "push.golden.json",
       "fixture_id": "push.golden",
-      "sha256": "f173aa06b657c4f3ef96f40664e00f8f78e72936debb872333c29091bf20077c",
+      "sha256": "1043c17b7c56452e2b847aca20999f72714caeea04c70e8d4ca4baed7d1633c6",
       "cases": 23
     },
     {
       "name": "pull.golden.json",
       "fixture_id": "pull.golden",
-      "sha256": "983a7a148c883fde3c78e4dedb095bed311748cdab3cfbd180f2e1257da0dd0f",
+      "sha256": "cd6f7bf68ffc303dc12af805f7f4b6d21036d705d32fd86eb86a692165630788",
       "cases": 8
     },
     {
       "name": "queue.golden.json",
       "fixture_id": "queue.golden",
-      "sha256": "b58fd92b8c7cb75211ba873bb269e99de7cbb76c1edf79513b16dc3d00b8e560",
+      "sha256": "c7960321df400be032ec56e8e5fce3c47261559018b3e493664f621d28a149e3",
       "cases": 7
     },
     {
       "name": "dequeue.golden.json",
       "fixture_id": "dequeue.golden",
-      "sha256": "926ae301ce20a334d0c074df6518684c29e75c5739060b7934ce86d9ae2a8fd4",
+      "sha256": "8043933c09c5651de01227a5e7ae8118ae3ef8fe22fcbf51e714745269fab154",
       "cases": 8
     },
     {
       "name": "rules.cases.json",
       "fixture_id": "rules.cases",
-      "sha256": "5b7a337559a3ccb5193d6a6855d9cc6e2fb9f857cf60243bf9534a7f3e5bd6d7",
+      "sha256": "ead1af4ad2ade1b1d032a97360c9b2af5a371a52f0d7c7bcd8a5b7fc21e24857",
       "cases": 24
     },
     {
       "name": "lease.golden.json",
       "fixture_id": "lease.golden",
-      "sha256": "e92a57135a2ac5bcd709b66fec91a83592e2f6521f85b80e4356d77b9a717b4b",
+      "sha256": "677615e181c3acfd0d8d6b9f3eecd3b71e865f264283cdaaacef2e30b3f6a902",
       "cases": 11
     },
     {
       "name": "front.golden.json",
       "fixture_id": "front.golden",
-      "sha256": "d5c7eb00bebce1eeabb068feb5eebdf47acd7fb4cfe8b24e93caaee626401f27",
+      "sha256": "f2aa03ed3dbc3abbf65c3aaa9479877153c1de9b201d3a7238b4f2e68074b6e0",
       "cases": 22
     },
     {
       "name": "front.levels.golden.json",
       "fixture_id": "front.levels.golden",
-      "sha256": "7053f9ad8c62b11b34b21a8101dcec0e10b18b4cfaa5af869f5034fdf782e3db",
+      "sha256": "88683f5d5dfcf363dceedb6e98a564058ea2ed065b5fe9fab41bbe3195a8021f",
       "cases": 47
     }
   ]

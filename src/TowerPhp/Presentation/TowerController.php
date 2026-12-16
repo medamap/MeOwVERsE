@@ -6,6 +6,7 @@ namespace MeOwVERsE\TowerPhp\Presentation;
 
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationException;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtensionRefusedException;
@@ -13,12 +14,15 @@ use MeOwVERsE\TowerPhp\Application\Pull\PullService;
 use MeOwVERsE\TowerPhp\Application\Push\PushService;
 use MeOwVERsE\TowerPhp\Application\Queue\InvalidQueueRequestException;
 use MeOwVERsE\TowerPhp\Application\Queue\QueueService;
+use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
+use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapRegistration;
 use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Domain\Time\IClock;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityEvaluator;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
+use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpResponse;
 
@@ -34,6 +38,12 @@ final class TowerController
     /** The protocol version the tower speaks. */
     public const PROTOCOL_VERSION = 'v1';
 
+    /** The operation that registers the first administrator of the tower. */
+    public const BOOTSTRAP_REGISTER = 'bootstrap/register';
+
+    /** The operation that asks whether the tower may still be initialized. */
+    public const BOOTSTRAP_STATUS = 'bootstrap/status';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly AuthenticationService $authentication,
@@ -43,6 +53,8 @@ final class TowerController
         private readonly DequeueService $dequeue,
         private readonly LeaseExtendService $leaseExtend,
         private readonly IClock $clock,
+        private readonly ?BootstrapService $bootstrap = null,
+        private readonly ?BootstrapConfigProvider $bootstrapConfig = null,
     ) {
     }
 
@@ -76,6 +88,16 @@ final class TowerController
      */
     private function dispatch(Route $route, HttpRequest $request): HttpResponse
     {
+        // The operations of the bootstrap are pre-authenticated (design 3.1). The credential of
+        // the bootstrap is not a credential of the machine plane: it opens the registration of
+        // the first administrator and nothing else, so the actor authentication does not apply
+        // to it. The service of the bootstrap decides on its own whether the credential may be
+        // used, and it decides that before it reads the credential (design 8.2).
+        if ($route->operation === self::BOOTSTRAP_REGISTER
+            || $route->operation === self::BOOTSTRAP_STATUS) {
+            return $this->handleBootstrap($route, $request);
+        }
+
         try {
             $caller = $this->authentication->authenticate($request->bearer());
         } catch (AuthenticationException $failure) {
@@ -386,6 +408,83 @@ final class TowerController
             'expired' => $expired > 0,
             'repository' => $route->repositoryFullName(),
         ]);
+    }
+
+    /**
+     * The operations of the bootstrap of the tower (TOWER-M2 design 3.2).
+     *
+     * The two operations share one shape: they need the service of the bootstrap and the
+     * configuration of the bootstrap, and they need no credential of the machine plane.
+     */
+    private function handleBootstrap(Route $route, HttpRequest $request): HttpResponse
+    {
+        if ($this->bootstrap === null || $this->bootstrapConfig === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+        $config = $this->bootstrapConfig->config();
+
+        if ($route->operation === self::BOOTSTRAP_STATUS) {
+            return $this->handleBootstrapStatus($request, $config);
+        }
+        return $this->handleBootstrapRegister($request, $config);
+    }
+
+    /**
+     * The registration of the first administrator of the tower (TOWER-M2 design 3.2.1).
+     *
+     * The credential of the bootstrap travels in the body of the request as two members, and not
+     * in an authorization header: the request is self contained, so that a curl call reproduces
+     * it exactly.
+     */
+    private function handleBootstrapRegister(HttpRequest $request, BootstrapConfig $config): HttpResponse
+    {
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The registration is a POST request.');
+        }
+
+        $body = $request->jsonBody();
+        if ($body === null) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The registration carries a JSON object.',
+            );
+        }
+
+        $outcome = $this->bootstrap->register($config, $body);
+
+        if ($outcome->succeeded()) {
+            return HttpResponse::ok($outcome->toWire());
+        }
+
+        return match ($outcome->outcome) {
+            BootstrapRegistration::OUTCOME_ADMINISTRATOR_EXISTS => HttpResponse::error(
+                409,
+                $outcome->reason,
+                $outcome->detail,
+            ),
+            BootstrapRegistration::OUTCOME_UNAVAILABLE => HttpResponse::error(
+                401,
+                $outcome->reason,
+                $outcome->detail,
+            ),
+            default => HttpResponse::error(400, $outcome->reason, $outcome->detail),
+        };
+    }
+
+    /**
+     * The status of the bootstrap of the tower (TOWER-M2 design 3.2.2).
+     *
+     * The status needs no credential. It holds no password and no path of the configuration
+     * file: it says whether the tower may be initialized and whether an administrator was
+     * registered already.
+     */
+    private function handleBootstrapStatus(HttpRequest $request, BootstrapConfig $config): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The status is a GET request.');
+        }
+        return HttpResponse::ok($this->bootstrap->status($config)->toWire());
     }
 
     /**
