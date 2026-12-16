@@ -269,8 +269,75 @@ final class PlainHtmlRenderer implements FrontRenderer
             $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
             $lines = array_merge($lines, self::unassignedSection($repository, $unassigned));
             $lines = array_merge($lines, self::rootDomains($repository, $domains, $items, $totals));
+        } elseif ($level->showsRates()) {
+            // The stage 2 sees the rates and the rates of every milestone, and no card and no
+            // list (TOWER-11-DISCLOSURE-STAGES design 6.5). The cards carry the name of the
+            // milestone, and the stage 2 names no node, so the rates come out of the aggregates
+            // instead. The section reuses the CSS of the cards of the milestones, and it is no
+            // new visual language.
+            $lines = array_merge($lines, self::milestoneRates($totals));
         }
 
+        return $lines;
+    }
+
+    /**
+     * The rates of every milestone, without the cards.
+     *
+     * The section is the section of the milestones of the repository, without the cards: the
+     * cards carry the name of the milestone, and the stage 2 sees the rates only. The section
+     * reuses the CSS of the cards of the milestones, and it is no new visual language
+     * (TOWER-11-DISCLOSURE-STAGES design 6.5 and the decision D-10).
+     *
+     * @param array<string, mixed> $totals The aggregates of the subtree of the target.
+     *
+     * @return array<int, string>
+     */
+    private static function milestoneRates(array $totals): array
+    {
+        $byMilestone = self::groupOfTotals($totals, 'by_milestone');
+        if ($byMilestone === []) {
+            return [];
+        }
+
+        $lines = [];
+        $lines[] = '<section class="index" data-index="milestone-rates">';
+        $lines[] = '<h2 class="section-heading">マイルストーンの進捗</h2>';
+        $lines[] = '<div class="index-grid">';
+        foreach ($byMilestone as $slug => $aggregate) {
+            if (!is_array($aggregate)) {
+                continue;
+            }
+            $total = (int) ($aggregate['total'] ?? 0);
+            $cancelled = (int) ($aggregate['cancelled'] ?? 0);
+            $living = $total - $cancelled;
+            $accepted = (int) ($aggregate['completed'] ?? 0);
+            $percent = $living > 0 ? (int) floor($accepted * 100 / $living) : 0;
+
+            $lines[] = '<article class="index-card" data-slug="' . self::escape((string) $slug) . '">';
+            $lines[] = '<header class="index-card-head">';
+            $lines[] = '<h3 class="index-card-title">' . self::escape((string) $slug) . '</h3>';
+            $lines[] = '<span class="chapter-slug">' . self::escape((string) $slug) . '</span>';
+            $lines[] = '</header>';
+            $lines[] = '<div class="chapter-progress">';
+            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+            $lines[] = '</div>';
+            $lines[] = '<ul class="vitals">';
+            $lines[] = '<li class="vital" data-vital="total">'
+                . '<span class="vital-name">チケット</span>'
+                . '<span class="vital-value">' . $total . '</span></li>';
+            $lines[] = '<li class="vital" data-vital="completed">'
+                . '<span class="vital-name">完了</span>'
+                . '<span class="vital-value">' . $accepted . '</span></li>';
+            $lines[] = '<li class="vital" data-vital="cancelled">'
+                . '<span class="vital-name">中止</span>'
+                . '<span class="vital-value">' . $cancelled . '</span></li>';
+            $lines[] = '</ul>';
+            $lines[] = '</article>';
+        }
+        $lines[] = '</div>';
+        $lines[] = '</section>';
         return $lines;
     }
 
@@ -342,12 +409,13 @@ final class PlainHtmlRenderer implements FrontRenderer
         $lines[] = '<div class="overview-head">';
         $lines[] = '<p class="overview-total"><span class="overview-number">' . $total . '</span>'
             . '<span class="overview-unit">件のチケット</span></p>';
-        if ($level->showsRates()) {
-            $lines[] = '<div class="chapter-progress">';
-            $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
-            $lines[] = '<span class="bar-label">' . $percent . '%</span>';
-            $lines[] = '</div>';
-        }
+        // The clear rate is part of the vitals (TOWER-11-DISCLOSURE-STAGES design 6.5): the
+        // anonymous viewer sees the total and the clear rate, and nothing else. The rate is
+        // therefore shown at every level, and not only at `progress_open` and above.
+        $lines[] = '<div class="chapter-progress">';
+        $lines[] = '<div class="bar"><div class="bar-fill" style="width:' . $percent . '%"></div></div>';
+        $lines[] = '<span class="bar-label">' . $percent . '%</span>';
+        $lines[] = '</div>';
         $lines[] = '</div>';
 
         if (!$level->showsLists()) {
@@ -600,6 +668,10 @@ final class PlainHtmlRenderer implements FrontRenderer
         if ($level->showsLists()) {
             $lines = array_merge($lines, self::milestoneIndex($repository, $milestones, $items, $totals));
             $lines = array_merge($lines, self::unassignedSection($repository, $unassigned));
+        } elseif ($level->showsRates()) {
+            // The stage 2 sees the rates of every milestone and no card and no list
+            // (TOWER-11-DISCLOSURE-STAGES design 6.5).
+            $lines = array_merge($lines, self::milestoneRates($totals));
         }
 
         return $lines;

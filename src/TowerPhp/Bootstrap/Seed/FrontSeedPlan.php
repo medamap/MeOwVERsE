@@ -54,6 +54,41 @@ final class FrontSeedPlan
     public const VIEWER_USER_ID = 'user:viewer';
 
     /**
+     * The accounts of the stages (TOWER-11-DISCLOSURE-STAGES).
+     *
+     * The conformance harness drives the front of the stages with one session token per stage.
+     * The account of the stage 1 has no stage at all: an account without a stage is the stage 1.
+     *
+     * @var array<string, array{user_name: string, user_id: string, password: string, display_name: string, stage: string|null, token: string}>
+     */
+    public const STAGE_ACCOUNTS = [
+        'one' => [
+            'user_name' => 'stage-one',
+            'user_id' => 'user:stage-one',
+            'password' => 'tower-stage-one',
+            'display_name' => 'Stage One',
+            'stage' => null,
+            'token' => 'front-session-stage-one',
+        ],
+        'two' => [
+            'user_name' => 'stage-two',
+            'user_id' => 'user:stage-two',
+            'password' => 'tower-stage-two',
+            'display_name' => 'Stage Two',
+            'stage' => FrontUser::STAGE_TWO,
+            'token' => 'front-session-stage-two',
+        ],
+        'three' => [
+            'user_name' => 'stage-three',
+            'user_id' => 'user:stage-three',
+            'password' => 'tower-stage-three',
+            'display_name' => 'Stage Three',
+            'stage' => FrontUser::STAGE_THREE,
+            'token' => 'front-session-stage-three',
+        ],
+    ];
+
+    /**
      * Applies the plan to the tower.
      *
      * The seeding is idempotent: it may be run against a database that is already seeded.
@@ -79,9 +114,26 @@ final class FrontSeedPlan
             [],
         ));
 
+        // The accounts of the stages. The account of the stage 1 carries no stage: an account
+        // without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES design 3.1).
+        foreach (self::STAGE_ACCOUNTS as $account) {
+            $store->save(new LocalAccount(
+                $account['user_id'],
+                $account['user_name'],
+                self::fixedHash($account['password']),
+                $account['display_name'],
+                FrontUser::ROLE_VIEWER,
+                [],
+                $account['stage'],
+            ));
+        }
+
         // The session of the conformance run. The tower keeps only the hash of the token, so the
         // session is opened with the fixed value and the store keeps its hash.
         $store->openSessionWithToken(self::BOSS_USER_ID, self::BOSS_SESSION_TOKEN);
+        foreach (self::STAGE_ACCOUNTS as $account) {
+            $store->openSessionWithToken($account['user_id'], $account['token']);
+        }
     }
 
     /**

@@ -66,8 +66,12 @@ final class ProjectionService
      * @param ILedgerRepository $repository The repository the target is in.
      * @param FrontTarget $target The target the projection is built for.
      * @param bool $authenticated Whether the viewer is authenticated. An authenticated viewer sees
-     *                           every node at its own level; an anonymous viewer never sees more
-     *                           than `summary_open`.
+     *                           every node at its own level, up to the cap of its stage; an
+     *                           anonymous viewer never sees more than `full_closed`.
+     * @param string|null $stage The stage of the account of the viewer
+     *                           (TOWER-11-DISCLOSURE-STAGES). It is `'1'`, `'2'` or `'3'`, and
+     *                           null is the stage 1. The stage is the cap of the viewer: the more
+     *                           closed side of the rule and of the stage wins.
      *
      * @return Projection|null The projection, or null when the target addresses nothing.
      */
@@ -75,12 +79,13 @@ final class ProjectionService
         ILedgerRepository $repository,
         FrontTarget $target,
         bool $authenticated,
+        ?string $stage = null,
     ): ?Projection {
         $tree = $repository->domainTree();
         $rules = $repository->visibilityRules();
 
         if ($target->isTicket()) {
-            return $this->ticketProjection($repository, $tree, $target, $rules, $authenticated);
+            return $this->ticketProjection($repository, $tree, $target, $rules, $authenticated, $stage);
         }
 
         // A milestone that is deleted is hidden from the front: its page answers a 404, exactly
@@ -92,9 +97,27 @@ final class ProjectionService
             return null;
         }
 
-        $nodes = $this->nodes($repository, $tree, $target, $rules, $authenticated);
-        $milestones = $this->milestones($repository, $tree, $target, $rules, $authenticated);
-        $items = $this->items($repository, $tree, $target, $rules, $authenticated);
+        // A milestone below `summary_open` has no page: the page of a milestone carries the list
+        // of its tickets and its note, and the viewers whose cap is below the lists reach neither.
+        // The front must not tell that the milestone exists (TOWER-11-DISCLOSURE-STAGES design
+        // 4.1).
+        if ($target->isMilestone() && $target->domainId !== null && $target->milestoneSlug !== null) {
+            $milestoneRaw = $this->levelOfMilestone($rules, $tree, $target->domainId, $target->milestoneSlug);
+            $milestoneLevel = $this->effectiveLevel($milestoneRaw, $authenticated, $stage);
+            if (!$milestoneLevel->showsLists()) {
+                return null;
+            }
+            if ($milestoneRaw->isHidden() && $this->capOfStage($stage) !== null) {
+                // `private` is the cut of the visibility, and no stage exceeds it: the node does
+                // not appear at all (design 4.4). The administrators are outside the stages and
+                // see the whole repository, so the private node answers them the full view.
+                return null;
+            }
+        }
+
+        $nodes = $this->nodes($repository, $tree, $target, $rules, $authenticated, $stage);
+        $milestones = $this->milestones($repository, $tree, $target, $rules, $authenticated, $stage);
+        $items = $this->items($repository, $tree, $target, $rules, $authenticated, $stage);
 
         // A target that addresses a node the rules do not publish is a path that addresses
         // nothing in the unauthenticated view. The answer is a 404 and not a 403, so that the
@@ -107,22 +130,22 @@ final class ProjectionService
             return null;
         }
 
-        $level = $this->levelOfTarget($tree, $rules, $target, $authenticated, $nodes, $milestones, $items);
+        $level = $this->levelOfTarget($tree, $rules, $target, $authenticated, $stage);
 
         // The items whose current milestone binding is null are carried beside the lists of the
         // root of the repository and of the root domain only: they belong to no milestone, so
         // there is no milestone list that could hold them (TOWER-8-UNASSIGNED).
-        $unassigned = $this->unassigned($repository, $tree, $target, $rules, $authenticated, $level);
+        $unassigned = $this->unassigned($repository, $tree, $target, $rules, $authenticated, $level, $stage);
 
         return new Projection(
             $target,
             $nodes,
             $milestones,
             $items,
-            $this->isComplete($repository, $tree, $target, $rules, $authenticated),
+            $this->isComplete($repository, $tree, $target, $rules, $authenticated, $stage),
             [],
             $level,
-            $this->totals($repository, $tree, $target, $rules, $authenticated),
+            $this->totals($repository, $tree, $target, $rules, $authenticated, $level),
             $unassigned,
         );
     }
@@ -173,6 +196,7 @@ final class ProjectionService
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      */
     private function isComplete(
         ILedgerRepository $repository,
@@ -180,6 +204,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?string $stage = null,
     ): bool {
         foreach ($tree->all() as $node) {
             if (!$this->isBelowTarget($tree, $node, $target)) {
@@ -192,7 +217,7 @@ final class ProjectionService
                 continue;
             }
             $raw = $this->levelOfDomain($rules, $tree, $node->domainId);
-            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated, $stage), $authenticated)) {
                 return false;
             }
         }
@@ -214,7 +239,7 @@ final class ProjectionService
                 continue;
             }
             $raw = $this->levelOfMilestone($rules, $tree, $domainId, $slug);
-            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated, $stage), $authenticated)) {
                 return false;
             }
         }
@@ -232,7 +257,7 @@ final class ProjectionService
             }
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
             $raw = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
-            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated, $stage), $authenticated)) {
                 return false;
             }
         }
@@ -282,6 +307,7 @@ final class ProjectionService
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      */
     private function ticketProjection(
         ILedgerRepository $repository,
@@ -289,6 +315,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?string $stage = null,
     ): ?Projection {
         $ticketId = $target->ticketId;
         if ($ticketId === null) {
@@ -352,15 +379,20 @@ final class ProjectionService
             return null;
         }
 
-        $level = $this->effectiveLevel(
-            $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId),
-            $authenticated,
-        );
+        $raw = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
+        $level = $this->effectiveLevel($raw, $authenticated, $stage);
 
         // A ticket below `summary_open` has no page: it contributes its counts to the aggregates
         // of its subtree and nothing else. A path that addresses it directly answers a 404, so
         // that the front does not show a ticket the viewer may not read.
         if (!$level->showsLists()) {
+            return null;
+        }
+        if ($raw->isHidden() && $this->capOfStage($stage) !== null) {
+            // `private` is the cut of the visibility, and no stage exceeds it: the node does not
+            // appear at all (TOWER-11-DISCLOSURE-STAGES design 4.4). The administrators are
+            // outside the stages and see the whole repository, so the private node answers them
+            // the full view.
             return null;
         }
 
@@ -390,6 +422,7 @@ final class ProjectionService
                 $milestoneLevel = $this->effectiveLevel(
                     $this->levelOfMilestone($rules, $tree, $domainId ?? '', $milestoneSlug),
                     $authenticated,
+                    $stage,
                 );
                 $milestones[] = new ProjectionMilestone(
                     $milestoneSlug,
@@ -416,6 +449,7 @@ final class ProjectionService
                 $candidateLevel = $this->effectiveLevel(
                     $this->levelOfDomain($rules, $tree, $candidate->domainId),
                     $authenticated,
+                    $stage,
                 );
                 $nodes[] = new ProjectionNode(
                     $candidate->domainId,
@@ -436,7 +470,7 @@ final class ProjectionService
             $nodes,
             $milestones,
             $items,
-            $this->isTicketComplete($repository, $tree, $target, $rules, $authenticated, $level),
+            $this->isTicketComplete($repository, $tree, $target, $rules, $authenticated, $level, $stage),
             $this->history($repository, $ticketId),
             $level,
             $this->totalsOfTicket($state),
@@ -456,6 +490,7 @@ final class ProjectionService
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
      * @param DisclosureLevel $level The level of the ticket, as the viewer sees it.
+     * @param string|null $stage The stage of the account of the viewer.
      */
     private function isTicketComplete(
         ILedgerRepository $repository,
@@ -464,6 +499,7 @@ final class ProjectionService
         array $rules,
         bool $authenticated,
         DisclosureLevel $level,
+        ?string $stage = null,
     ): bool {
         if ($this->isWithheld($level, $level, $authenticated)) {
             return false;
@@ -476,13 +512,13 @@ final class ProjectionService
         $milestoneSlug = $repository->milestoneOfTicket($ticketId);
         if ($milestoneSlug !== null && $domainId !== null) {
             $raw = $this->levelOfMilestone($rules, $tree, $domainId, $milestoneSlug);
-            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated, $stage), $authenticated)) {
                 return false;
             }
         }
         if ($domainId !== null) {
             $raw = $this->levelOfDomain($rules, $tree, $domainId);
-            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated), $authenticated)) {
+            if ($this->isWithheld($raw, $this->effectiveLevel($raw, $authenticated, $stage), $authenticated)) {
                 return false;
             }
         }
@@ -498,10 +534,14 @@ final class ProjectionService
      */
     private function totalsOfTicket(string $state): array
     {
+        $completed = $state === 'accepted' ? 1 : 0;
+        $cancelled = $state === 'cancelled' ? 1 : 0;
         return [
             'total' => 1,
-            'completed' => $state === 'accepted' ? 1 : 0,
-            'cancelled' => $state === 'cancelled' ? 1 : 0,
+            'completed' => $completed,
+            'cancelled' => $cancelled,
+            // The clear rate is part of the vitals (TOWER-11-DISCLOSURE-STAGES design 4.2).
+            'clear_rate' => self::clearRate(1, $completed, $cancelled),
             'by_status' => $state === '' ? [] : [$state => 1],
             'by_milestone' => [],
             'by_domain' => [],
@@ -567,6 +607,7 @@ final class ProjectionService
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      *
      * @return ProjectionNode[]
      */
@@ -576,6 +617,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?string $stage = null,
     ): array {
         $nodes = [];
         foreach ($tree->all() as $node) {
@@ -585,10 +627,17 @@ final class ProjectionService
             $level = $this->effectiveLevel(
                 $this->levelOfDomain($rules, $tree, $node->domainId),
                 $authenticated,
+                $stage,
             );
             if ($level->isHidden()) {
                 // A node that the rules do not publish is not part of the view of the viewers who
                 // may not see it.
+                continue;
+            }
+            if (!$level->showsNames()) {
+                // The tree of the domains carries the names of the domains. The vitals name no node,
+                // and the stage 2 sees the rates only, so the tree is empty for them
+                // (TOWER-11-DISCLOSURE-STAGES design 4.6).
                 continue;
             }
             $nodes[] = new ProjectionNode(
@@ -619,6 +668,7 @@ final class ProjectionService
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      *
      * @return ProjectionMilestone[]
      */
@@ -628,6 +678,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?string $stage = null,
     ): array {
         $milestones = [];
         foreach ($repository->milestoneIdentities() as $identity) {
@@ -657,8 +708,16 @@ final class ProjectionService
             $level = $this->effectiveLevel(
                 $this->levelOfMilestone($rules, $tree, $domainId, $slug),
                 $authenticated,
+                $stage,
             );
             if ($level->isHidden()) {
+                continue;
+            }
+            if (!$level->showsNames()) {
+                // The card of a milestone carries the name of the milestone. The vitals name no node,
+                // and the stage 2 sees the rates only, so the card is empty for them. The rate of
+                // the milestone is carried by the aggregates instead (the `by_milestone` group)
+                // (TOWER-11-DISCLOSURE-STAGES design 4.6).
                 continue;
             }
             $milestones[] = new ProjectionMilestone(
@@ -699,6 +758,7 @@ final class ProjectionService
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      *
      * @return ProjectionItem[]
      */
@@ -708,6 +768,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?string $stage = null,
     ): array {
         $deleted = $this->deletedMilestones($repository);
         $items = [];
@@ -731,6 +792,7 @@ final class ProjectionService
             $level = $this->effectiveLevel(
                 $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId),
                 $authenticated,
+                $stage,
             );
             if ($level->isHidden()) {
                 // A ticket that the rules do not publish is not part of the view of the viewers
@@ -788,6 +850,7 @@ final class ProjectionService
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
      * @param DisclosureLevel|null $level The level of the target, for the viewer.
+     * @param string|null $stage The stage of the account of the viewer.
      *
      * @return ProjectionItem[]
      */
@@ -798,6 +861,7 @@ final class ProjectionService
         array $rules,
         bool $authenticated,
         ?DisclosureLevel $level,
+        ?string $stage = null,
     ): array {
         if ($level === null || !$level->showsLists()) {
             // The section is a list: below `summary_open` it is not present at all.
@@ -835,6 +899,7 @@ final class ProjectionService
             $itemLevel = $this->effectiveLevel(
                 $this->levelOfTicket($rules, $tree, $domainId, $labels, null, $ticketId),
                 $authenticated,
+                $stage,
             );
             if ($itemLevel->isHidden()) {
                 // A ticket that the rules do not publish is not part of the view of the viewers
@@ -899,11 +964,21 @@ final class ProjectionService
      * The counts follow the identities, not the entries: a ticket that was published again is
      * counted once, in its merged current state (TOWER-7-DISCLOSURE-4).
      *
+     * The aggregates carry the clear rate, and they carry the breakdown only to the viewers whose
+     * level shows the content of the node (TOWER-11-DISCLOSURE-STAGES design 4.2 and 4.3):
+     *
+     * - the vitals carry the total, the completed count, the cancelled count and the clear rate,
+     *   and nothing else: the keys of the breakdown are gone and not empty,
+     * - the stage 2 carries the clear rate and the rate of every milestone, and no counts by
+     *   status and no counts by domain: those are content and not rates,
+     * - the stage 3 and the administrators carry the whole breakdown.
+     *
      * @param ILedgerRepository $repository The repository.
      * @param DomainTree $tree The domain tree.
      * @param FrontTarget $target The target.
      * @param VisibilityRule[] $rules The visibility rules.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param DisclosureLevel|null $level The level of the target, for the viewer.
      *
      * @return array<string, mixed>
      */
@@ -913,6 +988,7 @@ final class ProjectionService
         FrontTarget $target,
         array $rules,
         bool $authenticated,
+        ?DisclosureLevel $level = null,
     ): array {
         $total = 0;
         $completed = 0;
@@ -945,9 +1021,10 @@ final class ProjectionService
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
             $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
 
-            $level = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
-            if ($level->isHidden() && !$authenticated) {
-                // A private ticket is not counted for the viewers who may not see it.
+            $ticketLevel = $this->levelOfTicket($rules, $tree, $domainId, $labels, $milestoneSlug, $ticketId);
+            if ($ticketLevel->isHidden() && !$authenticated) {
+                // A private ticket is not counted for the viewers who may not see it. The full
+                // view of the authenticated viewer holds it (spec 9.1).
                 continue;
             }
 
@@ -970,14 +1047,79 @@ final class ProjectionService
             }
         }
 
-        return [
+        $totals = [
             'total' => $total,
             'completed' => $completed,
             'cancelled' => $cancelled,
-            'by_status' => $byStatus,
-            'by_milestone' => $byMilestone,
-            'by_domain' => $byDomain,
+            // The clear rate is part of the vitals: it is the number the reader of the public view
+            // comes for (the definition of the house: the completed count divided by the total
+            // count minus the cancelled count) (TOWER-11-DISCLOSURE-STAGES design 4.2).
+            'clear_rate' => self::clearRate($total, $completed, $cancelled),
         ];
+
+        // The breakdown is carried by the viewers whose level shows the content of the node. The
+        // stage 2 sees the rate of every milestone (that is the reason it exists) and nothing
+        // else: the counts by status and the counts by domain are content and not rates. The
+        // stage 3 and the administrators see the whole breakdown.
+        $seesBreakdown = $level === null || $level->showsNames();
+        $seesRates = $level === null || $level->showsRates();
+
+        if ($seesBreakdown) {
+            $totals['by_status'] = $byStatus;
+            $totals['by_domain'] = self::groupsOf($byDomain, $seesRates);
+        }
+        if ($seesBreakdown || $seesRates) {
+            $totals['by_milestone'] = self::groupsOf($byMilestone, $seesRates);
+        }
+
+        return $totals;
+    }
+
+    /**
+     * The clear rate of a group of tickets.
+     *
+     * The rate is the completed count divided by the total count minus the cancelled count (the
+     * definition of the house, `docs/guide/progress-viewer.md`). The denominator of zero gives a
+     * rate of zero, and no exception is thrown.
+     *
+     * @param int $total The number of the tickets of the group.
+     * @param int $completed The number of the accepted tickets of the group.
+     * @param int $cancelled The number of the cancelled tickets of the group.
+     */
+    private static function clearRate(int $total, int $completed, int $cancelled): float
+    {
+        $living = $total - $cancelled;
+        if ($living <= 0) {
+            return 0.0;
+        }
+        return $completed / $living;
+    }
+
+    /**
+     * The groups of the aggregates, with the rate of every group when the viewer sees the rates.
+     *
+     * @param array<string, array<string, mixed>> $groups The groups of the aggregates.
+     * @param bool $withRate Whether the viewer sees the rates.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private static function groupsOf(array $groups, bool $withRate): array
+    {
+        $carried = [];
+        foreach ($groups as $key => $group) {
+            $total = (int) ($group['total'] ?? 0);
+            $completed = (int) ($group['completed'] ?? 0);
+            $cancelled = (int) ($group['cancelled'] ?? 0);
+            $carried[$key] = [
+                'total' => $total,
+                'completed' => $completed,
+                'cancelled' => $cancelled,
+            ];
+            if ($withRate) {
+                $carried[$key]['clear_rate'] = self::clearRate($total, $completed, $cancelled);
+            }
+        }
+        return $carried;
     }
 
     /**
@@ -994,7 +1136,6 @@ final class ProjectionService
                 'total' => 0,
                 'completed' => 0,
                 'cancelled' => 0,
-                'by_status' => [],
             ];
         }
         $groups[$key]['total']++;
@@ -1003,11 +1144,6 @@ final class ProjectionService
         }
         if ($state === 'cancelled') {
             $groups[$key]['cancelled']++;
-        }
-        if ($state !== '') {
-            $statuses = $groups[$key]['by_status'];
-            $statuses[$state] = ($statuses[$state] ?? 0) + 1;
-            $groups[$key]['by_status'] = $statuses;
         }
     }
 
@@ -1022,40 +1158,44 @@ final class ProjectionService
      * @param VisibilityRule[] $rules The visibility rules.
      * @param FrontTarget $target The target.
      * @param bool $authenticated Whether the viewer is authenticated.
-     * @param ProjectionNode[] $nodes The nodes of the projection.
-     * @param ProjectionMilestone[] $milestones The milestones of the projection.
-     * @param ProjectionItem[] $items The items of the projection.
+     * @param string|null $stage The stage of the account of the viewer.
      */
     private function levelOfTarget(
         DomainTree $tree,
         array $rules,
         FrontTarget $target,
         bool $authenticated,
-        array $nodes,
-        array $milestones,
-        array $items,
+        ?string $stage = null,
     ): DisclosureLevel {
         if ($target->isDomain() && $target->domainId !== null) {
             return $this->effectiveLevel(
                 $this->levelOfDomain($rules, $tree, $target->domainId),
                 $authenticated,
+                $stage,
             );
         }
         if ($target->isMilestone() && $target->domainId !== null && $target->milestoneSlug !== null) {
             return $this->effectiveLevel(
                 $this->levelOfMilestone($rules, $tree, $target->domainId, $target->milestoneSlug),
                 $authenticated,
+                $stage,
             );
         }
 
         // The top of the repository: the level of the root domain when it is published, and the
-        // most open level among the members otherwise. The root domain holds the repository
-        // itself, so its rule governs the whole page.
+        // most open level among the domains of the tree otherwise. The root domain holds the
+        // repository itself, so its rule governs the whole page.
+        //
+        // The levels are read out of the tree and not out of the members of the projection: the
+        // tree of the domains is empty for the viewers whose cap shows no name, and the level of
+        // the page does not depend on what the page shows (TOWER-11-DISCLOSURE-STAGES design
+        // 4.5).
         $root = $tree->root();
         if ($root !== null) {
             $rootLevel = $this->effectiveLevel(
                 $this->levelOfDomain($rules, $tree, $root->domainId),
                 $authenticated,
+                $stage,
             );
             if (!$rootLevel->isHidden()) {
                 return $rootLevel;
@@ -1063,15 +1203,17 @@ final class ProjectionService
         }
 
         $level = null;
-        foreach ([$nodes, $milestones, $items] as $members) {
-            foreach ($members as $member) {
-                $candidate = $member->level;
-                if ($candidate === null || $candidate->isHidden()) {
-                    continue;
-                }
-                if ($level === null || $candidate->rank() > $level->rank()) {
-                    $level = $candidate;
-                }
+        foreach ($tree->all() as $node) {
+            $candidate = $this->effectiveLevel(
+                $this->levelOfDomain($rules, $tree, $node->domainId),
+                $authenticated,
+                $stage,
+            );
+            if ($candidate->isHidden()) {
+                continue;
+            }
+            if ($level === null || $candidate->rank() > $level->rank()) {
+                $level = $candidate;
             }
         }
         return $level ?? DisclosureLevel::hidden();
@@ -1152,22 +1294,83 @@ final class ProjectionService
     /**
      * The level of a node, as the viewer sees it.
      *
-     * The anonymous viewer never sees more than `summary_open`, whatever the level says. The
-     * authenticated viewer sees every node at its own level, and the private nodes at the
-     * summary level: the full view holds every node of the repository (spec 9.1).
+     * The anonymous viewer never sees more than `full_closed`, whatever the level says. The
+     * authenticated viewer sees every node at its own level, up to the cap of the stage of the
+     * account, and the private nodes at the summary level: the full view holds every node of the
+     * repository (spec 9.1).
+     *
+     * The cap of the stage is composed with the level the rules declare, and the more closed side
+     * of the two wins (TOWER-11-DISCLOSURE-STAGES design 3.3): the stage 3 does not lift a rule
+     * that says `full_closed`, and the stage 3 does not open a rule that says `private` either.
+     *
+     * The roles of the administrators are outside the stages (design 3.2): the boss and the top
+     * audit see the node at its own level, whatever the stage of the account says.
      *
      * @param DisclosureLevel $level The level the rules declare.
      * @param bool $authenticated Whether the viewer is authenticated.
+     * @param string|null $stage The stage of the account of the viewer.
      */
-    private function effectiveLevel(DisclosureLevel $level, bool $authenticated): DisclosureLevel
-    {
+    private function effectiveLevel(
+        DisclosureLevel $level,
+        bool $authenticated,
+        ?string $stage = null,
+    ): DisclosureLevel {
         if (!$authenticated) {
+            // The cap of the anonymous viewer is the vitals (MCT-0030's `full_closed`). A rule of
+            // `full_open` does not lift it (TOWER-11-DISCLOSURE-STAGES design 3.3).
             return $level->cappedBy(DisclosureLevel::anonymousCap());
         }
+        $cap = $this->capOfStage($stage);
         if ($level->isHidden()) {
-            return DisclosureLevel::of(DisclosureLevel::SUMMARY_OPEN);
+            // The private nodes are shown to the full view of the administrator, as the summary
+            // level. The full view holds every node of the repository (spec 9.1), and the
+            // administrators are outside the stages, so their cap is null.
+            //
+            // A staged viewer is not the full view, and `private` is the cut of the visibility:
+            // no stage opens a private node (TOWER-11-DISCLOSURE-STAGES design 4.4). The node
+            // stays hidden, and the caller reads it as a 404.
+            if ($cap === null) {
+                return DisclosureLevel::of(DisclosureLevel::SUMMARY_OPEN);
+            }
+            return DisclosureLevel::hidden();
         }
-        return $level;
+        if ($cap === null) {
+            // The stage caps nothing: the viewer is outside the stages.
+            return $level;
+        }
+        return $level->cappedBy($cap);
+    }
+
+    /**
+     * The cap of the stage of an account, or null when the stage caps nothing.
+     *
+     * The stage is the attribute of the front account (TOWER-11-DISCLOSURE-STAGES design 3.1).
+     * The stage 1 (the default, and the account without a stage) is capped at the vitals, exactly
+     * as the anonymous viewer is: the boss ruling of 2026-12-16. The stage 2 is capped at
+     * `progress_open` (the rates, no lists) and the stage 3 at `full_open` (the instruction and the
+     * note).
+     *
+     * A null stage is the stage of an administrator, which is outside the stages and caps
+     * nothing. A stage the tower does not know fails closed to the stage 1.
+     *
+     * @param string|null $stage The stage of the account of the viewer.
+     */
+    private function capOfStage(?string $stage): ?DisclosureLevel
+    {
+        if ($stage === null) {
+            // The viewer is outside the stages: the boss and the top audit see the node at its own
+            // level, whatever the stage of the account says (design 3.2).
+            return null;
+        }
+        $stage = trim($stage);
+        return match ($stage) {
+            '1' => DisclosureLevel::of(DisclosureLevel::FULL_CLOSED),
+            '2' => DisclosureLevel::of(DisclosureLevel::PROGRESS_OPEN),
+            '3' => DisclosureLevel::of(DisclosureLevel::FULL_OPEN),
+            // A stage the tower does not know fails closed to the stage 1: an unknown stage shows
+            // no more than the stage 1 shows.
+            default => DisclosureLevel::of(DisclosureLevel::FULL_CLOSED),
+        };
     }
 
     /**

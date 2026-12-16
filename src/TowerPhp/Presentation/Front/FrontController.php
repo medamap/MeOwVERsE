@@ -222,15 +222,26 @@ final class FrontController
         bool $authenticated,
         ?FrontUser $user,
     ): ?Projection {
+        // The stage of the account caps the view of the viewer (TOWER-11-DISCLOSURE-STAGES). It
+        // travels with the request, because the stage is one of the inputs that decide the
+        // disclosure level of the projection.
+        //
+        // The roles of the administrators are outside the stages: the boss and the top audit see
+        // the node at its own level, whatever the stage of the account says. The cap of the stage
+        // of such an account is null, and a null cap caps nothing (design 3.2).
+        $stage = $user === null
+            ? null
+            : FrontUser::stageCapOf($user->role, $user->stage);
         if ($this->projection instanceof CachedProjectionService) {
             return $this->projection->project(
                 $repository,
                 $target,
                 $authenticated,
                 $this->viewerKey($user),
+                $stage,
             );
         }
-        return $this->projection->project($repository, $target, $authenticated);
+        return $this->projection->project($repository, $target, $authenticated, $stage);
     }
 
     /**
@@ -238,6 +249,12 @@ final class FrontController
      *
      * The key of the anonymous viewer is empty: the anonymous viewer sees the public projection,
      * and the public projection is the same for every anonymous visitor.
+     *
+     * The stage of the account is part of the key (TOWER-11-DISCLOSURE-STAGES design 6.4): the
+     * stage decides how much of the node the viewer sees, and a projection of the stage 3 may
+     * never be handed to a viewer of the stage 1. The stage of an administrator is null, and it
+     * is part of the key as an empty string, so that the boss and a stage 1 account never share a
+     * cache entry.
      *
      * @param FrontUser|null $user The identity of the viewer, when it has one.
      */
@@ -248,7 +265,8 @@ final class FrontController
         }
         $domains = $user->domainIds;
         sort($domains);
-        return $user->userId . "\0" . $user->role . "\0" . implode(',', $domains);
+        return $user->userId . "\0" . $user->role . "\0" . implode(',', $domains)
+            . "\0" . ($user->stage ?? '');
     }
 
     /**

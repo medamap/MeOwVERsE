@@ -231,7 +231,8 @@ final class TowerDatabase
                 password_hash TEXT NOT NULL,
                 display_name  TEXT NOT NULL,
                 role          TEXT NOT NULL,
-                domain_ids    TEXT NOT NULL DEFAULT '[]'
+                domain_ids    TEXT NOT NULL DEFAULT '[]',
+                stage         TEXT
             );
 
             CREATE TABLE IF NOT EXISTS front_sessions (
@@ -247,5 +248,33 @@ final class TowerDatabase
             );
             SQL
         );
+
+        $this->addStageColumnToTheFrontAccounts();
+    }
+
+    /**
+     * Adds the column of the stage to the accounts of the front when it is missing.
+     *
+     * The `CREATE TABLE IF NOT EXISTS` above does not touch a table that is already there: a
+     * database that was made before the stage existed keeps its own shape, and the column of the
+     * stage is added to it here. The rows that are already there keep their value, and a row
+     * without a stage is the stage 1.
+     *
+     * The migration runs every time the tower starts, and it is a no-op once the column is there.
+     */
+    private function addStageColumnToTheFrontAccounts(): void
+    {
+        $statement = $this->connection->prepare("PRAGMA table_info('front_accounts')");
+        $statement->execute();
+        $columns = [];
+        foreach ($statement->fetchAll() as $row) {
+            $columns[] = (string) $row['name'];
+        }
+        if ($columns === [] || in_array('stage', $columns, true)) {
+            // The table is not there yet (it is made by the migration above), or the column is
+            // already there.
+            return;
+        }
+        $this->connection->exec("ALTER TABLE front_accounts ADD COLUMN stage TEXT");
     }
 }

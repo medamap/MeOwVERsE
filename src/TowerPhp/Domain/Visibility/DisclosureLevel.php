@@ -107,10 +107,16 @@ final class DisclosureLevel
         return new self(self::PRIVATE);
     }
 
-    /** The level of the anonymous viewer: never more open than `summary_open`. */
+    /**
+     * The level of the anonymous viewer: never more open than `full_closed`.
+     *
+     * The cap is the vitals (TOWER-11-DISCLOSURE-STAGES design 5.1): the anonymous viewer sees
+     * the vitals only, whatever the rule of a node says. A rule of `full_open` does not lift the
+     * cap of the viewer (design 5.2).
+     */
     public static function anonymousCap(): self
     {
-        return new self(self::SUMMARY_OPEN);
+        return new self(self::FULL_CLOSED);
     }
 
     /**
@@ -145,6 +151,19 @@ final class DisclosureLevel
         return $this->rank() >= self::rankOf(self::SUMMARY_OPEN);
     }
 
+    /**
+     * Whether the viewer may see the names of the nodes.
+     *
+     * The name of a node is what the card of a milestone and the tree of the domains carry. The
+     * vitals name no node, and the stage 2 sees the rates only, so it sees no name either. The
+     * names come with the lists, so the level that shows the lists shows the names
+     * (TOWER-11-DISCLOSURE-STAGES design 4.6).
+     */
+    public function showsNames(): bool
+    {
+        return $this->rank() >= self::rankOf(self::SUMMARY_OPEN);
+    }
+
     /** Whether the viewer may see the full text of the node: the instruction and the note. */
     public function showsFullText(): bool
     {
@@ -154,8 +173,9 @@ final class DisclosureLevel
     /**
      * The more closed of the two levels.
      *
-     * This is the rule of the authentication cap: the anonymous viewer never sees more than
-     * `summary_open`.
+     * This is the rule of the cap: the anonymous viewer never sees more than `full_closed`, and
+     * the cap of the stage of an account is composed with the level of the rule the same way: the
+     * more closed side of the two wins (TOWER-11-DISCLOSURE-STAGES design 3.3).
      */
     public function cappedBy(self $cap): self
     {

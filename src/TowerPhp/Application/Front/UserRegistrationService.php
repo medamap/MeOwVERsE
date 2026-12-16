@@ -38,6 +38,9 @@ final class UserRegistrationService
     /** The reason code of a role the tower does not know. */
     public const REASON_INVALID_ROLE = 'invalid_role';
 
+    /** The reason code of a stage the tower does not know (TOWER-11-DISCLOSURE-STAGES). */
+    public const REASON_INVALID_STAGE = 'invalid_stage';
+
     /** The reason code of a user that may not delete itself. */
     public const REASON_SELF_DELETE_FORBIDDEN = 'self_delete_forbidden';
 
@@ -95,6 +98,7 @@ final class UserRegistrationService
         $displayName = self::text($request, 'display_name');
         $role = self::text($request, 'role');
         $domainIds = self::textList($request, 'domain_ids') ?? [];
+        $stage = self::stageOf($request);
 
         if ($userName === null || !self::isValidUserName($userName)) {
             return UserOperationOutcome::invalidRequest(
@@ -116,6 +120,10 @@ final class UserRegistrationService
             // the second one is made by a promotion with a PATCH (design 3.3.1 and 3.4).
             return UserOperationOutcome::invalidRole();
         }
+        if ($stage === false) {
+            // The stage is one the tower does not know (TOWER-11-DISCLOSURE-STAGES design 3.5).
+            return UserOperationOutcome::invalidStage();
+        }
         if ($displayName !== null && trim($displayName) === '') {
             $displayName = null;
         }
@@ -135,6 +143,7 @@ final class UserRegistrationService
             $displayName,
             $role,
             $domainIds,
+            $stage === null ? null : $stage,
         ));
 
         return UserOperationOutcome::ok($this->summaryOf($userName));
@@ -220,6 +229,11 @@ final class UserRegistrationService
         $password = self::text($request, 'password');
         $role = self::text($request, 'role');
         $domainIds = self::textList($request, 'domain_ids');
+        // The stage is a partial change: a request that does not name it at all leaves the stage
+        // of the account alone, and a request that names it as null puts it back to the stage 1
+        // (TOWER-11-DISCLOSURE-STAGES design 3.5).
+        $stageNamed = array_key_exists('stage', $request);
+        $stage = $stageNamed ? self::stageOf($request) : null;
 
         if (!$administrator) {
             // A user that changes itself touches its own display name and its own password only
@@ -227,6 +241,14 @@ final class UserRegistrationService
             if ($role !== null || $domainIds !== null) {
                 return UserOperationOutcome::permissionDenied(
                     'Only an administrator may change the role or the domains of a user.',
+                );
+            }
+            if ($stageNamed) {
+                // The stage of an account is the business of the administrator: the stage says
+                // how much the account may see, and a user may not raise its own stage
+                // (TOWER-11-DISCLOSURE-STAGES design 3.5).
+                return UserOperationOutcome::permissionDenied(
+                    'Only an administrator may change the stage of a user.',
                 );
             }
         }
@@ -248,6 +270,10 @@ final class UserRegistrationService
                 return UserOperationOutcome::lastAdministrator();
             }
         }
+        if ($stage === false) {
+            // The stage is one the tower does not know (TOWER-11-DISCLOSURE-STAGES design 3.5).
+            return UserOperationOutcome::invalidStage();
+        }
 
         $newDisplayName = $displayName !== null && trim($displayName) !== ''
             ? $displayName
@@ -257,6 +283,10 @@ final class UserRegistrationService
             : $account->passwordHash;
         $newRole = $role ?? $account->role;
         $newDomainIds = $domainIds ?? $account->domainIds;
+        // The stage is a partial change: a stage the request does not name is the stage the
+        // account keeps, and a stage of null is the stage 1 (TOWER-11-DISCLOSURE-STAGES design
+        // 3.5).
+        $newStage = $stageNamed ? $stage : $account->stage;
 
         $this->accounts->save(new LocalAccount(
             $account->userId,
@@ -265,6 +295,7 @@ final class UserRegistrationService
             $newDisplayName,
             $newRole,
             $newDomainIds,
+            $newStage,
         ));
 
         return UserOperationOutcome::ok($this->summaryOf($userName));
@@ -364,7 +395,45 @@ final class UserRegistrationService
             $account->role,
             $account->domainIds,
             0,
+            $account->stage,
         );
+    }
+
+    /**
+     * Reads the stage of the request body (TOWER-11-DISCLOSURE-STAGES design 3.5).
+     *
+     * The member is optional: a request that does not name it leaves the stage of the account
+     * alone. A stage of null is the stage 1: it is a change and not an absence. A stage the tower
+     * does not know is false, and the caller refuses the request with the reason code
+     * `invalid_stage`.
+     *
+     * @param array<string, mixed> $body The decoded request body.
+     *
+     * @return string|null|false The stage, null when the request names the stage 1 (or names it
+     *                            as null), and false when the request names a stage the tower does
+     *                            not know.
+     */
+    private static function stageOf(array $body): string|null|false
+    {
+        if (!array_key_exists('stage', $body)) {
+            return null;
+        }
+        $value = $body['stage'];
+        if ($value === null) {
+            // A stage of null is the stage 1: the account without a stage.
+            return null;
+        }
+        if (!is_string($value)) {
+            return false;
+        }
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+        if (!FrontUser::isKnownStage($value)) {
+            return false;
+        }
+        return $value;
     }
 
     /**

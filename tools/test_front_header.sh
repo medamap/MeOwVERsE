@@ -181,12 +181,23 @@ note ""
 
 note "== 4. the header is the same on every page =="
 # The top of the repository, a domain, a milestone, a ticket and the page of the sign in.
-for path in "" "full" "full@fm1" "full@fm1!4" "login"; do
+#
+# The anonymous viewer is capped at the vitals (TOWER-11-DISCLOSURE-STAGES design 5.2), so the
+# pages of the milestone and of the ticket answer a 404: the page of the sign in and the page of
+# the domain are the ones the anonymous viewer reaches.
+for path in "" "full" "login"; do
     FILE="${OUT}/page-$(printf '%s' "${path}" | tr '/@!' '___').html"
     curl -s -o "${FILE}" "${BASE}/${path}"
     contains "the page ${path} holds the link of the logo" 'data-logo="home"' "${FILE}"
     contains "the page ${path} holds the sign in" 'data-account="sign-in"' "${FILE}"
     absent "the page ${path} holds no avatar" 'class="header-avatar"' "${FILE}"
+done
+
+# The milestone and the ticket answer a 404 for the anonymous viewer.
+for path in "full@fm1" "full@fm1!4"; do
+    curl -s -o /dev/null -w "%{http_code}" "${BASE}/${path}" > "${OUT}/page.status"
+    check "the page ${path} answers a 404 for the anonymous viewer" "404" \
+        "$(cat "${OUT}/page.status")"
 done
 
 # The same pages, for the authenticated viewer.
@@ -241,12 +252,15 @@ curl -s -o "${OUT}/top.json" "${BASE}?format=json"
 curl -s -o "${OUT}/full.json" "${BASE}/full?format=json"
 curl -s -o "${OUT}/full-auth.json" "${AUTH[@]}" "${BASE}/full?format=json"
 curl -s -o "${OUT}/ticket.json" "${AUTH[@]}" "${BASE}${TICKET}?format=json"
+curl -s -o "${OUT}/top-auth.json" "${AUTH[@]}" "${BASE}?format=json"
 
 check "the JSON of the top holds the kind of the target" "repository" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/top.json'))['target']['kind'])")"
 check "the JSON of the domain holds the kind of the target" "domain" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/full.json'))['target']['kind'])")"
-check "the JSON of the domain holds the level of the target" "summary_open" \
+# The anonymous viewer is capped at the vitals, whatever the rule says
+# (TOWER-11-DISCLOSURE-STAGES design 5.2).
+check "the JSON of the domain holds the level of the target" "full_closed" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/full.json'))['target']['level'])")"
 check "the JSON of the domain holds the level of the authenticated viewer" "full_open" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/full-auth.json'))['target']['level'])")"
@@ -257,13 +271,24 @@ check "the JSON of the ticket holds the milestone of the target" "fm1" \
 
 # The keys of the JSON are the ones of the tower before the header: the header adds none. The
 # `unassigned` key is the section of the tickets that carry no milestone (TOWER-8-UNASSIGNED): it
-# is present at the top of the repository, because the seed holds milestone-less tickets.
+# is present at the top of the repository for the viewer that sees the lists, because the seed
+# holds milestone-less tickets.
 KEYS="$(python3 -c "
 import json
 print(','.join(sorted(json.load(open('${OUT}/top.json')).keys())))
 ")"
+# The anonymous viewer is capped at the vitals: the section of the unassigned tickets is a list,
+# and it is gone (TOWER-11-DISCLOSURE-STAGES design 4.2).
 check "the JSON of the top holds the same keys" \
-    "complete,domains,items,milestones,repository,target,totals,unassigned" "${KEYS}"
+    "complete,domains,items,milestones,repository,target,totals" "${KEYS}"
+
+# The authenticated viewer sees the lists, and the section of the unassigned tickets with them.
+AUTH_KEYS="$(python3 -c "
+import json
+print(','.join(sorted(json.load(open('${OUT}/top-auth.json')).keys())))
+")"
+check "the JSON of the top of the authenticated viewer holds the unassigned key" \
+    "complete,domains,items,milestones,repository,target,totals,unassigned" "${AUTH_KEYS}"
 
 # The JSON answer carries no trace of the header at all.
 absent "the JSON of the top holds no sign in" "Sign in" "${OUT}/top.json"
@@ -273,10 +298,12 @@ absent "the JSON of the top holds no link of the logo" "header-logo-link" "${OUT
 
 # The JSON of a page is the same with and without the header of the same page: the answer does
 # not depend on the credential of the request in its shape.
-curl -s -o "${OUT}/top-auth.json" "${AUTH[@]}" "${BASE}?format=json"
-check "the JSON of the top holds the same items for both viewers" \
-    "$(python3 -c "import json; print(len(json.load(open('${OUT}/top-auth.json'))['items']))")" \
+# The lists are cut by the level of the viewer: the anonymous viewer holds none of them, and the
+# authenticated viewer holds all of them (TOWER-11-DISCLOSURE-STAGES design 4.2).
+check "the JSON of the top of the anonymous viewer holds no item" "0" \
     "$(python3 -c "import json; print(len(json.load(open('${OUT}/top.json'))['items']))")"
+check "the JSON of the top of the authenticated viewer holds the items" "5" \
+    "$(python3 -c "import json; print(len(json.load(open('${OUT}/top-auth.json'))['items']))")"
 note ""
 
 note "== 8. the themes carry the header =="

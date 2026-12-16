@@ -65,6 +65,30 @@ final class FrontUser
     ];
 
     /**
+     * The stages of the accounts of the front (TOWER-11-DISCLOSURE-STAGES design 3.1).
+     *
+     * The stage is the attribute of the account that says how much of the work the viewer may
+     * see. It is a text: the values are the strings `'1'`, `'2'` and `'3'`, and an account without
+     * a stage is the stage 1.
+     */
+    public const STAGE_ONE = '1';
+
+    public const STAGE_TWO = '2';
+
+    public const STAGE_THREE = '3';
+
+    /**
+     * Every stage the tower knows.
+     *
+     * @var array<int, string>
+     */
+    public const STAGES = [
+        self::STAGE_ONE,
+        self::STAGE_TWO,
+        self::STAGE_THREE,
+    ];
+
+    /**
      * @param string $userId The identity of the user inside the tower.
      * @param string $displayName The name the front shows for the user.
      * @param string $role The role of the user.
@@ -73,6 +97,8 @@ final class FrontUser
      * @param array<string, string> $attributes The attributes the provider handed over. The tower
      *                                           does not interpret them; it keeps them so that the
      *                                           front can show them.
+     * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
+     *                            `'1'`, `'2'` or `'3'`, and null is the stage 1.
      */
     public function __construct(
         public readonly string $userId,
@@ -80,6 +106,7 @@ final class FrontUser
         public readonly string $role,
         public readonly array $domainIds = [],
         public readonly array $attributes = [],
+        public readonly ?string $stage = null,
     ) {
     }
 
@@ -132,5 +159,58 @@ final class FrontUser
     public static function isRegisterableRole(string $role): bool
     {
         return in_array($role, self::REGISTERABLE_ROLES, true);
+    }
+
+    /**
+     * Whether a stage is one the tower knows.
+     *
+     * The stages are the three of the design 3.1: `'1'`, `'2'` and `'3'`. A stage the tower does
+     * not know is a stage the tower refuses (design 3.5: the reason code `invalid_stage`).
+     *
+     * @param string $stage The stage.
+     */
+    public static function isKnownStage(string $stage): bool
+    {
+        return in_array($stage, self::STAGES, true);
+    }
+
+    /**
+     * Whether the role of the user is outside the stages.
+     *
+     * The roles of the administrators are outside the stages (design 3.2): the boss and the top
+     * audit see the node at its own level, whatever the stage of the account says. The stage of
+     * such an account is not a cap.
+     *
+     * @param string $role The name of the role.
+     */
+    public static function isOutsideTheStages(string $role): bool
+    {
+        return $role === self::ROLE_BOSS || $role === self::ROLE_TOP_AUDITOR;
+    }
+
+    /**
+     * The stage of the account that caps the view of the user, or null when nothing caps it.
+     *
+     * The role decides first: the roles of the administrators are outside the stages, and their
+     * stage caps nothing. An account without a stage is the stage 1 (design 3.1).
+     *
+     * @param string $role The role of the user.
+     * @param string|null $stage The stage of the account.
+     */
+    public static function stageCapOf(string $role, ?string $stage): ?string
+    {
+        if (self::isOutsideTheStages($role)) {
+            return null;
+        }
+        $stage = $stage === null ? '' : trim($stage);
+        if ($stage === '' || $stage === self::STAGE_ONE) {
+            return self::STAGE_ONE;
+        }
+        if ($stage === self::STAGE_TWO || $stage === self::STAGE_THREE) {
+            return $stage;
+        }
+        // A stage the tower does not know fails closed to the stage 1: an unknown stage shows no
+        // more than the stage 1 shows.
+        return self::STAGE_ONE;
     }
 }

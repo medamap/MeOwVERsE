@@ -43,6 +43,7 @@ final class LocalAccountStore
                 (string) $row['display_name'],
                 (string) $row['role'],
                 self::decodeList((string) $row['domain_ids']),
+                self::stageOf($row),
             );
             $accounts[$account->userName] = $account;
         }
@@ -66,14 +67,15 @@ final class LocalAccountStore
     {
         $this->database->connection()->prepare(
             'INSERT INTO front_accounts
-                (user_id, user_name, password_hash, display_name, role, domain_ids)
-             VALUES (:user_id, :user_name, :password_hash, :display_name, :role, :domain_ids)
+                (user_id, user_name, password_hash, display_name, role, domain_ids, stage)
+             VALUES (:user_id, :user_name, :password_hash, :display_name, :role, :domain_ids, :stage)
              ON CONFLICT (user_name) DO UPDATE SET
                 user_id = excluded.user_id,
                 password_hash = excluded.password_hash,
                 display_name = excluded.display_name,
                 role = excluded.role,
-                domain_ids = excluded.domain_ids'
+                domain_ids = excluded.domain_ids,
+                stage = excluded.stage'
         )->execute([
             ':user_id' => $account->userId,
             ':user_name' => $account->userName,
@@ -81,6 +83,7 @@ final class LocalAccountStore
             ':display_name' => $account->displayName,
             ':role' => $account->role,
             ':domain_ids' => json_encode($account->domainIds),
+            ':stage' => $account->stage,
         ]);
     }
 
@@ -169,6 +172,27 @@ final class LocalAccountStore
         ]);
         $value = $statement->fetchColumn();
         return $value === false ? null : (string) $value;
+    }
+
+    /**
+     * The stage of a row of the accounts, or null when the row carries none.
+     *
+     * The stage is a text column, and a row that was written before the stage existed has none:
+     * the account without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES design 3.1).
+     *
+     * @param array<string, mixed> $row The row of the table.
+     */
+    private static function stageOf(array $row): ?string
+    {
+        if (!array_key_exists('stage', $row)) {
+            return null;
+        }
+        $value = $row['stage'];
+        if (!is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        return $value === '' ? null : $value;
     }
 
     /**

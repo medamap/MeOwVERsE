@@ -160,6 +160,15 @@ note ""
 BASE="http://${HOST}:${PORT}/${REPOSITORY}.mewmew"
 AUTH=(-H "Authorization: Bearer front-session-boss")
 
+# The credentials of the stages (TOWER-11-DISCLOSURE-STAGES).
+#
+# The anonymous viewer and the account of the stage 1 are capped at the vitals
+# (`full_closed`), the stage 2 is capped at the rates (`progress_open`) and the stage 3 at
+# `full_open`. The boss is outside the stages: it sees the node at the level of its rule.
+STAGE_ONE=(-H "Authorization: Bearer front-session-stage-one")
+STAGE_TWO=(-H "Authorization: Bearer front-session-stage-two")
+STAGE_THREE=(-H "Authorization: Bearer front-session-stage-three")
+
 # The level of a page is written in the attribute of the page element.
 level_of() {
     # level_of <file>
@@ -172,7 +181,9 @@ check "the level of the page" "full_closed" "$(level_of "${OUT}/closed.html")"
 contains "the page holds the overview" 'data-overview="totals"' "${OUT}/closed.html"
 contains "the page holds the vitals" 'data-vital="completed"' "${OUT}/closed.html"
 contains "the page holds the cancelled count" 'data-vital="cancelled"' "${OUT}/closed.html"
-absent "the page holds no rate" 'class="bar"' "${OUT}/closed.html"
+# The clear rate is part of the vitals (TOWER-11-DISCLOSURE-STAGES design 6.5).
+contains "the page holds the rate" 'class="bar"' "${OUT}/closed.html"
+contains "the page holds the percent" 'bar-label"' "${OUT}/closed.html"
 absent "the page holds no group counts" 'data-group="moving"' "${OUT}/closed.html"
 absent "the page holds no status counts" 'data-status="new"' "${OUT}/closed.html"
 absent "the page holds no story" '<p class="story-text">' "${OUT}/closed.html"
@@ -184,10 +195,21 @@ check "the aggregates count the ticket of the closed domain" "1" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/closed.json'))['totals']['total'])")"
 check "the items of the closed domain are not listed" "0" \
     "$(python3 -c "import json; print(len(json.load(open('${OUT}/closed.json'))['items']))")"
+# The vitals carry no breakdown (TOWER-11-DISCLOSURE-STAGES design 4.2).
+check "the vitals carry no counts by status" "False" \
+    "$(python3 -c "import json; print('by_status' in json.load(open('${OUT}/closed.json'))['totals'])")"
+check "the vitals carry no counts by milestone" "False" \
+    "$(python3 -c "import json; print('by_milestone' in json.load(open('${OUT}/closed.json'))['totals'])")"
+check "the vitals carry no counts by domain" "False" \
+    "$(python3 -c "import json; print('by_domain' in json.load(open('${OUT}/closed.json'))['totals'])")"
+check "the vitals carry the clear rate" "True" \
+    "$(python3 -c "import json; print('clear_rate' in json.load(open('${OUT}/closed.json'))['totals'])")"
 note ""
 
 note "== 2. the domain at progress_open =="
-curl -s -o "${OUT}/progress.html" "${BASE}/progress"
+# The anonymous viewer is capped at the vitals, so the level of the rule is seen by the stage 2,
+# whose cap is `progress_open` (TOWER-11-DISCLOSURE-STAGES design 3.3).
+curl -s -o "${OUT}/progress.html" "${STAGE_TWO[@]}" "${BASE}/progress"
 check "the level of the page" "progress_open" "$(level_of "${OUT}/progress.html")"
 contains "the page holds the vitals" 'data-vital="completed"' "${OUT}/progress.html"
 contains "the page holds the rate" 'class="bar"' "${OUT}/progress.html"
@@ -197,26 +219,43 @@ absent "the page holds no milestone index" 'data-index="milestones"' "${OUT}/pro
 note ""
 
 note "== 3. the domain at summary_open =="
-curl -s -o "${OUT}/summary.html" "${BASE}/summary"
+# The stage 3 is capped at `full_open`, and the level of the rule is `summary_open`: the more
+# closed side of the two wins (TOWER-11-DISCLOSURE-STAGES design 3.3).
+curl -s -o "${OUT}/summary.html" "${STAGE_THREE[@]}" "${BASE}/summary"
 check "the level of the page" "summary_open" "$(level_of "${OUT}/summary.html")"
 contains "the page holds the rate" 'class="bar"' "${OUT}/summary.html"
 contains "the page holds the milestone index" 'data-index="milestones"' "${OUT}/summary.html"
 contains "the page holds the story" '<p class="story-text">' "${OUT}/summary.html"
-curl -s -o "${OUT}/summary-milestone.html" "${BASE}/summary@sm1"
+curl -s -o "${OUT}/summary-milestone.html" "${STAGE_THREE[@]}" "${BASE}/summary@sm1"
 check "the level of the milestone page" "summary_open" "$(level_of "${OUT}/summary-milestone.html")"
 contains "the milestone page lists the ticket" "LEVELS-0003" "${OUT}/summary-milestone.html"
 contains "the milestone page holds the status of the ticket" "未着手" "${OUT}/summary-milestone.html"
 note ""
 
 note "== 4. the domain at full_open =="
+# The anonymous viewer is capped at the vitals, whatever the rule says (TOWER-11-DISCLOSURE-STAGES
+# design 5.2).
 curl -s -o "${OUT}/full.html" "${BASE}/full"
-check "the level of the page for the anonymous viewer" "summary_open" \
+check "the level of the page for the anonymous viewer" "full_closed" \
     "$(level_of "${OUT}/full.html")"
 curl -s -o "${OUT}/full-auth.html" "${AUTH[@]}" "${BASE}/full"
 check "the level of the page for the authenticated viewer" "full_open" \
     "$(level_of "${OUT}/full-auth.html")"
 contains "the authenticated page holds the milestone index" 'data-index="milestones"' \
     "${OUT}/full-auth.html"
+# The stage 3 is capped at `full_open`, and the rule is `full_open` too: the stage 3 sees the
+# whole page.
+curl -s -o "${OUT}/full-stage-three.html" "${STAGE_THREE[@]}" "${BASE}/full"
+check "the level of the page for the stage 3" "full_open" \
+    "$(level_of "${OUT}/full-stage-three.html")"
+contains "the page of the stage 3 holds the milestone index" 'data-index="milestones"' \
+    "${OUT}/full-stage-three.html"
+# The stage 2 is capped at `progress_open`: it sees the rates and no list.
+curl -s -o "${OUT}/full-stage-two.html" "${STAGE_TWO[@]}" "${BASE}/full"
+check "the level of the page for the stage 2" "progress_open" \
+    "$(level_of "${OUT}/full-stage-two.html")"
+absent "the page of the stage 2 holds no milestone index" 'data-index="milestones"' \
+    "${OUT}/full-stage-two.html"
 note ""
 
 note "== 5. the ticket below summary_open =="
@@ -228,8 +267,17 @@ curl -s -o /dev/null -w "%{http_code}" "${AUTH[@]}" "${BASE}/closed!1" \
     > "${OUT}/closed-ticket-auth.status"
 check "the ticket at full_closed answers a 404 for the authenticated viewer" "404" \
     "$(cat "${OUT}/closed-ticket-auth.status")"
-curl -s -o /dev/null -w "%{http_code}" "${BASE}/summary!3" > "${OUT}/summary-ticket.status"
-check "the ticket at summary_open answers a 200" "200" "$(cat "${OUT}/summary-ticket.status")"
+# The stage 2 is capped at `progress_open`, which is below `summary_open`: the page of the ticket
+# answers a 404 (TOWER-11-DISCLOSURE-STAGES design 4.1).
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_TWO[@]}" "${BASE}/summary!3" \
+    > "${OUT}/summary-ticket-stage-two.status"
+check "the ticket at summary_open answers a 404 for the stage 2" "404" \
+    "$(cat "${OUT}/summary-ticket-stage-two.status")"
+# The stage 3 sees the lists, so the page of the ticket answers.
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/summary!3" \
+    > "${OUT}/summary-ticket.status"
+check "the ticket at summary_open answers a 200 for the stage 3" "200" \
+    "$(cat "${OUT}/summary-ticket.status")"
 note ""
 
 note "== 6. the instruction and the note =="
@@ -253,6 +301,15 @@ absent "the ticket page of the anonymous viewer holds no instruction" "${MARKER}
     "${OUT}/full-ticket-anon.html"
 absent "the ticket page of the anonymous viewer holds no section of the instruction" \
     'data-instruction="ticket"' "${OUT}/full-ticket-anon.html"
+# The stage 3 sees the instruction of a node whose rule is `full_open`.
+curl -s -o "${OUT}/full-ticket-stage-three.html" "${STAGE_THREE[@]}" "${BASE}/full@fm1!4"
+contains "the ticket page of the stage 3 holds the instruction" "${MARKER}" \
+    "${OUT}/full-ticket-stage-three.html"
+# The stage 2 is capped at `progress_open`: the page of the ticket answers a 404.
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_TWO[@]}" "${BASE}/full@fm1!4" \
+    > "${OUT}/full-ticket-stage-two.status"
+check "the ticket page answers a 404 for the stage 2" "404" \
+    "$(cat "${OUT}/full-ticket-stage-two.status")"
 curl -s -o "${OUT}/summary-ticket-auth.html" "${AUTH[@]}" "${BASE}/summary@sm1!3"
 absent "the ticket at summary_open holds no instruction" "${MARKER}" \
     "${OUT}/summary-ticket-auth.html"
@@ -323,9 +380,12 @@ check "the raised ticket is at full_open for the authenticated viewer" "full_ope
 curl -s -o "${OUT}/reset-ticket-anon.html" "${BASE}/summary@sm1!3"
 absent "the anonymous viewer sees no instruction" "${MARKER}" \
     "${OUT}/reset-ticket-anon.html"
-curl -s -o "${OUT}/reset-ticket-anon.json" "${BASE}/summary@sm1!3?format=json"
-check "the raised ticket stays capped for the anonymous viewer" "summary_open" \
-    "$(python3 -c "import json; print(json.load(open('${OUT}/reset-ticket-anon.json'))['target']['level'])")"
+# The rule was raised to `full_open`, and the anonymous viewer stays capped at the vitals: the
+# page of the ticket answers a 404 (TOWER-11-DISCLOSURE-STAGES design 5.2).
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/summary@sm1!3" \
+    > "${OUT}/reset-ticket-anon.status"
+check "the raised ticket answers a 404 for the anonymous viewer" "404" \
+    "$(cat "${OUT}/reset-ticket-anon.status")"
 # A still newer `full_closed` rule lowers the same domain again: the node drops to the vitals
 # only.
 php "${REPOSITORY_ROOT}/tools/make_visibility_rule_push.php" \
@@ -393,9 +453,11 @@ absent "the anonymous viewer sees no instruction of the second entry" "${MARKER}
     "${OUT}/republished-ticket-anon.html"
 absent "the anonymous viewer sees no section of the instruction" 'data-instruction="ticket"' \
     "${OUT}/republished-ticket-anon.html"
-curl -s -o "${OUT}/republished-ticket-anon.json" "${BASE}/republished!8?format=json"
-check "the anonymous JSON carries no instruction of the second entry" "None" \
-    "$(python3 -c "import json; print(json.load(open('${OUT}/republished-ticket-anon.json'))['items'][0].get('instruction'))")"
+# The anonymous viewer is capped at the vitals, so the page of the ticket answers a 404.
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/republished!8" \
+    > "${OUT}/republished-ticket-anon.status"
+check "the page of the ticket answers a 404 for the anonymous viewer" "404" \
+    "$(cat "${OUT}/republished-ticket-anon.status")"
 note ""
 
 note "== 12. the identities are collapsed (MCT-0035) =="
@@ -408,7 +470,7 @@ note "== 12. the identities are collapsed (MCT-0035) =="
 # without a note. Both are published again here, in a second entry: the ticket with the state
 # `accepted` and the instruction, the milestone with the note.
 COLLAPSED_DOMAIN="018f4c30-aaaa-7a3e-9c55-2b8e1f0d3c61"
-curl -s -o "${OUT}/collapsed.json" "${BASE}/collapsed?format=json"
+curl -s -o "${OUT}/collapsed.json" "${STAGE_THREE[@]}" "${BASE}/collapsed?format=json"
 check "the collapsed domain counts the ticket once" "1" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed.json'))['totals']['total'])")"
 check "the collapsed domain lists the ticket once" "1" \
@@ -443,7 +505,7 @@ PUSH="$(curl -s -X POST \
     --data-binary "@${OUT}/collapsed-milestone-push.json")"
 ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
 check "the second entry of the milestone was accepted" "1" "${ACCEPTED}"
-curl -s -o "${OUT}/collapsed-after.json" "${BASE}/collapsed?format=json"
+curl -s -o "${OUT}/collapsed-after.json" "${STAGE_THREE[@]}" "${BASE}/collapsed?format=json"
 check "the collapsed domain still counts the ticket once" "1" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-after.json'))['totals']['total'])")"
 check "the collapsed domain still lists the ticket once" "1" \
@@ -463,12 +525,16 @@ check "the milestone page carries the note of the second entry" \
 curl -s -o "${OUT}/collapsed-milestone-auth.html" "${AUTH[@]}" "${BASE}/collapsed@cm2"
 contains "the milestone page holds the section of the note" 'data-note="milestone"' \
     "${OUT}/collapsed-milestone-auth.html"
-curl -s -o "${OUT}/collapsed-milestone-anon.json" "${BASE}/collapsed@cm2?format=json"
-check "the anonymous viewer sees no note of the second entry" "None" \
-    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-milestone-anon.json'))['milestones'][0].get('note'))")"
-curl -s -o "${OUT}/collapsed-ticket-anon.json" "${BASE}/collapsed!9?format=json"
-check "the anonymous viewer sees no instruction of the second entry" "None" \
-    "$(python3 -c "import json; print(json.load(open('${OUT}/collapsed-ticket-anon.json'))['items'][0].get('instruction'))")"
+# The anonymous viewer is capped at the vitals: the pages of the milestone and of the ticket
+# answer a 404, so the note and the instruction are nowhere.
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/collapsed@cm2" \
+    > "${OUT}/collapsed-milestone-anon.status"
+check "the milestone page answers a 404 for the anonymous viewer" "404" \
+    "$(cat "${OUT}/collapsed-milestone-anon.status")"
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/collapsed!9" \
+    > "${OUT}/collapsed-ticket-anon.status"
+check "the ticket page answers a 404 for the anonymous viewer" "404" \
+    "$(cat "${OUT}/collapsed-ticket-anon.status")"
 note ""
 
 note "== 13. the ticket that carries no milestone (TOWER-8-UNASSIGNED) =="
@@ -483,10 +549,11 @@ UNASSIGNED_DOMAIN="018f4c30-bbbb-7a3e-9c55-2b8e1f0d3c61"
 UNASSIGNED_MILESTONE="um1"
 
 # The root address of the ticket answers the page of the ticket.
-curl -s -o /dev/null -w "%{http_code}" "${BASE}/!10" > "${OUT}/unassigned-ticket.status"
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/!10" \
+    > "${OUT}/unassigned-ticket.status"
 check "the root address of the milestone-less ticket answers a 200" "200" \
     "$(cat "${OUT}/unassigned-ticket.status")"
-curl -s -o "${OUT}/unassigned-ticket.json" "${BASE}/!10?format=json"
+curl -s -o "${OUT}/unassigned-ticket.json" "${STAGE_THREE[@]}" "${BASE}/!10?format=json"
 check "the root address carries the ticket" "LEVELS-0010" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket.json'))['items'][0]['ticket_id'])")"
 check "the ticket of the root address carries no milestone" "None" \
@@ -496,12 +563,12 @@ check "the ticket of the root address carries no milestone" "None" \
 # milestone-less tickets (the ticket of the progress domain, the ticket that was published again
 # and the one of this section), so the section holds more than one row: what is checked here is
 # that the ticket of this section is one of them.
-curl -s -o "${OUT}/unassigned-root.json" "${BASE}?format=json"
+curl -s -o "${OUT}/unassigned-root.json" "${STAGE_THREE[@]}" "${BASE}?format=json"
 check "the root carries the unassigned array" "True" \
     "$(python3 -c "import json; print(any(item['ticket_id'] == 'LEVELS-0010' for item in json.load(open('${OUT}/unassigned-root.json'))['unassigned']))")"
 check "the unassigned item carries no milestone" "None" \
     "$(python3 -c "import json; print(next(item for item in json.load(open('${OUT}/unassigned-root.json'))['unassigned'] if item['ticket_id'] == 'LEVELS-0010').get('milestone'))")"
-curl -s -o "${OUT}/unassigned-root.html" "${BASE}"
+curl -s -o "${OUT}/unassigned-root.html" "${STAGE_THREE[@]}" "${BASE}"
 contains "the root page holds the section of the unassigned tickets" 'data-section="unassigned"' \
     "${OUT}/unassigned-root.html"
 contains "the section of the unassigned tickets is headed" 'マイルストーン未割当' \
@@ -512,7 +579,8 @@ contains "the row of the unassigned ticket links to the root address" "/front.me
     "${OUT}/unassigned-root.html"
 
 # The ticket belongs to no milestone list.
-curl -s -o "${OUT}/unassigned-milestone.json" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
+curl -s -o "${OUT}/unassigned-milestone.json" \
+    "${STAGE_THREE[@]}" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
 check "the milestone list holds no ticket" "0" \
     "$(python3 -c "import json; print(len(json.load(open('${OUT}/unassigned-milestone.json'))['items']))")"
 
@@ -522,9 +590,10 @@ curl -s -o "${OUT}/unassigned-ticket-auth.json" "${AUTH[@]}" "${BASE}/!10?format
 check "the authenticated viewer sees the instruction" \
     "The instruction of the unassigned ticket: ${MARKER}" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket-auth.json'))['items'][0].get('instruction'))")"
-curl -s -o "${OUT}/unassigned-ticket-anon.json" "${BASE}/!10?format=json"
-check "the anonymous viewer sees no instruction" "None" \
-    "$(python3 -c "import json; print(json.load(open('${OUT}/unassigned-ticket-anon.json'))['items'][0].get('instruction'))")"
+# The anonymous viewer is capped at the vitals: the page of the ticket answers a 404.
+curl -s -o /dev/null -w "%{http_code}" "${BASE}/!10" > "${OUT}/unassigned-ticket-anon.status"
+check "the page of the ticket answers a 404 for the anonymous viewer" "404" \
+    "$(cat "${OUT}/unassigned-ticket-anon.status")"
 
 # The ticket is published again, in a second entry that DOES carry a milestone. The binding of a
 # ticket is the milestone of the newest entry that CARRIES one (MCT-0035), so the ticket leaves
@@ -541,24 +610,25 @@ PUSH="$(curl -s -X POST \
 ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
 check "the second entry of the ticket was accepted" "1" "${ACCEPTED}"
 
-curl -s -o "${OUT}/unassigned-root-after.json" "${BASE}?format=json"
+curl -s -o "${OUT}/unassigned-root-after.json" "${STAGE_THREE[@]}" "${BASE}?format=json"
 check "the root carries no unassigned ticket after the binding" "False" \
     "$(python3 -c "import json; print(any(item['ticket_id'] == 'LEVELS-0010' for item in json.load(open('${OUT}/unassigned-root-after.json')).get('unassigned', [])))")"
-curl -s -o /dev/null -w "%{http_code}" "${BASE}/!10" > "${OUT}/unassigned-ticket-after.status"
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/!10" \
+    > "${OUT}/unassigned-ticket-after.status"
 check "the root address answers a 404 after the binding" "404" \
     "$(cat "${OUT}/unassigned-ticket-after.status")"
-curl -s -o /dev/null -w "%{http_code}" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10" \
-    > "${OUT}/bound-ticket.status"
+curl -s -o /dev/null -w "%{http_code}" "${STAGE_THREE[@]}" \
+    "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10" > "${OUT}/bound-ticket.status"
 check "the milestone address answers a 200 after the binding" "200" \
     "$(cat "${OUT}/bound-ticket.status")"
 curl -s -o "${OUT}/bound-ticket.json" \
-    "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10?format=json"
+    "${STAGE_THREE[@]}" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}!10?format=json"
 check "the milestone address carries the ticket" "LEVELS-0010" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/bound-ticket.json'))['items'][0]['ticket_id'])")"
 check "the ticket of the milestone address carries the milestone" "${UNASSIGNED_MILESTONE}" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/bound-ticket.json'))['items'][0].get('milestone'))")"
 curl -s -o "${OUT}/bound-milestone.json" \
-    "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
+    "${STAGE_THREE[@]}" "${BASE}/unassigned@${UNASSIGNED_MILESTONE}?format=json"
 check "the milestone list holds the ticket after the binding" "1" \
     "$(python3 -c "import json; print(len(json.load(open('${OUT}/bound-milestone.json'))['items']))")"
 note ""

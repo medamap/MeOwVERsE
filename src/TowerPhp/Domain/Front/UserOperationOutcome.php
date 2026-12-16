@@ -19,6 +19,8 @@ namespace MeOwVERsE\TowerPhp\Domain\Front;
  *   was wrong.
  * - `user_name_taken` — the user name is taken already. The answer is a 400.
  * - `invalid_role` — the role is one the tower does not know. The answer is a 400.
+ * - `invalid_stage` — the stage is one the tower does not know. The answer is a 400
+ *   (TOWER-11-DISCLOSURE-STAGES design 3.5).
  * - `not_found` — the user is not in the tower. The answer is a 404.
  * - `last_administrator` — the operation would take the last administrator away. The answer is a
  *   409.
@@ -43,6 +45,9 @@ final class UserOperationOutcome
 
     /** The outcome of an operation whose role is unknown. */
     public const OUTCOME_INVALID_ROLE = 'invalid_role';
+
+    /** The outcome of an operation whose stage is unknown. */
+    public const OUTCOME_INVALID_STAGE = 'invalid_stage';
 
     /** The outcome of an operation whose user is not in the tower. */
     public const OUTCOME_NOT_FOUND = 'not_found';
@@ -158,6 +163,18 @@ final class UserOperationOutcome
             self::OUTCOME_INVALID_ROLE,
             'invalid_role',
             'The role is not one the tower knows.',
+        );
+    }
+
+    /**
+     * The outcome of an operation whose stage is unknown.
+     */
+    public static function invalidStage(): self
+    {
+        return new self(
+            self::OUTCOME_INVALID_STAGE,
+            'invalid_stage',
+            'The stage is not one the tower knows.',
         );
     }
 

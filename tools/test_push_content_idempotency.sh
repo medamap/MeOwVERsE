@@ -271,7 +271,10 @@ JSON
 push rule "${OUT}/spec-rule.json" token-boss
 check "the visibility rule is accepted" "accepted" "$(result rule 0 status)"
 # The domain declares no parent, so it is the root of the tree and its path is empty.
-curl -s -o "${OUT}/domain.json" "${BASE}?format=json"
+# The stage 3 of the accounts (TOWER-11-DISCLOSURE-STAGES): the anonymous viewer is capped at the
+# vitals, and the list of the tickets is below it.
+curl -s -o "${OUT}/domain.json" -H "Authorization: Bearer front-session-stage-three" \
+    "${BASE}?format=json"
 check "the front counts the ticket once" "1" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/domain.json'))['totals']['total'])")"
 check "the front lists the ticket once" "1" \
