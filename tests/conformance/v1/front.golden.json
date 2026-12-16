@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.7.1",
+  "conformance_version": "1.8.0",
   "fixture_id": "front.golden",
   "title": "Front routing, projection and authentication goldens",
   "spec_refs": [
@@ -47,6 +47,26 @@
         "id": "tower-actor-namespace-v1",
         "item": "The identity of an actor is `actor:{namespace}:{actor_id}`. The namespace is derived from the owner: the namespace of the actors a user owns is the part of the user id behind the `user:` prefix (the user `user:delegate-1` owns the namespace `delegate-1`), and the namespace of the actors an actor owns is its own namespace with the name of the actor appended and a slash as the separator. The same actor id under two owners is two different actors.",
         "decided_in": "conformance.md#第7章-713"
+      },
+      {
+        "id": "tower-front-anonymous-vitals-cap-v1",
+        "item": "The cap of the anonymous viewer is `full_closed`: the anonymous projection carries the vitals only (`totals.total`, `totals.completed`, `totals.cancelled` and `totals.clear_rate`), `domains`, `milestones` and `items` are empty, and `totals.by_status`, `totals.by_milestone` and `totals.by_domain` are not carried. The rule of the node does not lift the cap: a node whose rule is `full_open` is not seen by the anonymous viewer beyond the vitals.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-clear-rate-v1",
+        "item": "The clear rate is the completed count divided by the total count minus the cancelled count (the definition of the house). Its type is a real number between 0 and 1, it is not rounded, and it is 0 when the denominator is 0. The percentage of the HTML is the existing one: `floor(completed * 100 / (total - cancelled))`.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-account-stage-v1",
+        "item": "The stage is an attribute of the front account (the column `stage` of `front_accounts`). Its values are '1' (the default, the same as `NULL`), '2' and '3'. The cap of the stage 2 is `progress_open`, the cap of the stage 3 is `full_open`, and the cap of the stage 1 is `full_closed` (the vitals, like the anonymous viewer). The cap is composed with the level of the rule and the more closed side wins. `private` is not exceeded by the stage 3. The authenticated account without a stage is the stage 1.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-stage-role-exclusion-v1",
+        "item": "The roles of the administrators (`boss` and `top-auditor`) are outside the stages. A stage is not a permission but an attribute of the way of seeing. Only an administrator may change a stage (the member `stage` of `POST /api/v1/users` and the member `stage` of `PATCH /api/v1/users/{user_name}`). A stage the tower does not know is refused with the status 400 and the reason `invalid_stage`.",
+        "decided_in": "conformance.md#第7章-714"
       }
     ]
   },
@@ -459,33 +479,18 @@
     {
       "case_id": "front.routing.milestone_is_the_final_segment",
       "case_type": "routing",
-      "note": "A milestone resolves as the last segment of the path.",
+      "note": "A milestone resolves as the last segment of the path. The page of a milestone is below the cap of the vitals, so the anonymous viewer answers a 404. The routing itself is observed by the authenticated case of the same path.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew/emulator/m6?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.kind",
+            "path": "$.code",
             "op": "equals",
-            "value": "milestone"
-          },
-          {
-            "path": "$.target.path",
-            "op": "equals",
-            "value": "emulator/m6"
-          },
-          {
-            "path": "$.target.milestone",
-            "op": "equals",
-            "value": "m6"
-          },
-          {
-            "path": "$.target.domain_id",
-            "op": "equals",
-            "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+            "value": "not_found"
           }
         ]
       }
@@ -493,33 +498,18 @@
     {
       "case_id": "front.routing.milestone_of_a_subdomain",
       "case_type": "routing",
-      "note": "A milestone of a subdomain resolves as the last segment of the path of the subdomain.",
+      "note": "A milestone of a subdomain resolves as the last segment of the path of the subdomain. The page of a milestone is below the cap of the vitals, so the anonymous viewer answers a 404. The routing itself is observed by the authenticated case of the same path.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew/emulator/sound/m18?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.kind",
+            "path": "$.code",
             "op": "equals",
-            "value": "milestone"
-          },
-          {
-            "path": "$.target.path",
-            "op": "equals",
-            "value": "emulator/sound/m18"
-          },
-          {
-            "path": "$.target.milestone",
-            "op": "equals",
-            "value": "m18"
-          },
-          {
-            "path": "$.target.domain_id",
-            "op": "equals",
-            "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+            "value": "not_found"
           }
         ]
       }
@@ -616,7 +606,7 @@
     {
       "case_id": "front.projection.ticket_level_publishes",
       "case_type": "projection",
-      "note": "A rule of an individual ticket publishes that ticket in the unauthenticated view.",
+      "note": "A rule of an individual ticket publishes that ticket, but the anonymous viewer is capped at the vitals, so the list of the tickets is empty. The ticket is counted in the aggregates, which are the vitals.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -626,7 +616,12 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "FRONT-0001"
           }
         ]
@@ -635,7 +630,7 @@
     {
       "case_id": "front.projection.label_level_publishes",
       "case_type": "projection",
-      "note": "A rule of a label publishes the ticket that carries the label.",
+      "note": "A rule of a label publishes the ticket that carries the label. The anonymous viewer is capped at the vitals, so the list of the tickets is empty.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -645,7 +640,12 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "FRONT-0002"
           }
         ]
@@ -664,7 +664,12 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "FRONT-0003"
           }
         ]
@@ -683,7 +688,12 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "FRONT-0004"
           }
         ]
@@ -692,7 +702,7 @@
     {
       "case_id": "front.projection.newest_rule_wins",
       "case_type": "projection",
-      "note": "Two rules of the same subject are a setting change, not a conflict: the newest rule wins. FRONT-0006 carries an older `private` rule and a newer `public` rule of its own ticket, so it appears in the unauthenticated view.",
+      "note": "Two rules of the same subject are a setting change, not a conflict: the newest rule wins. FRONT-0006 carries an older `private` rule and a newer `public` rule of its own ticket, so it is published. The anonymous viewer is capped at the vitals, so the list of the tickets is empty all the same.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -702,7 +712,12 @@
         "assertions": [
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "FRONT-0006"
           }
         ]
@@ -711,7 +726,7 @@
     {
       "case_id": "front.projection.domain_view_holds_the_tree",
       "case_type": "projection",
-      "note": "The view of a domain holds the nodes of the tree below it that the rules publish. The sound domain is published by the rule of its domain, and the emulator domain is not published at all, because no rule names it and no rule names its ancestors.",
+      "note": "The tree of the domains is not carried by the vitals: the anonymous viewer is capped at the vitals, so the view of a domain holds no node of the tree.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew/emulator?format=json"
@@ -721,7 +736,12 @@
         "assertions": [
           {
             "path": "$.domains",
-            "op": "array_contains_slug",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
             "value": "sound"
           },
           {
@@ -740,7 +760,7 @@
     {
       "case_id": "front.projection.repository_view_holds_the_published_tree",
       "case_type": "projection",
-      "note": "The view of the repository holds the nodes of the tree that the rules publish. Only the sound domain is published, because only it has a rule of its own.",
+      "note": "The tree of the domains is not carried by the vitals: the anonymous viewer is capped at the vitals, so the view of the repository holds no node of the tree.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -750,7 +770,12 @@
         "assertions": [
           {
             "path": "$.domains",
-            "op": "array_contains_slug",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.domains",
+            "op": "array_excludes_slug",
             "value": "sound"
           },
           {
@@ -769,33 +794,18 @@
     {
       "case_id": "front.projection.milestone_view_holds_the_milestone",
       "case_type": "projection",
-      "note": "The view of a milestone holds the milestones of the milestone only.",
+      "note": "The card of a milestone and the list of the tickets are not carried by the vitals: the anonymous viewer is capped at the vitals, and the page of a milestone is below the cap, so the answer is a 404.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew/emulator/m6?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.milestones",
-            "op": "array_contains_slug",
-            "value": "m6"
-          },
-          {
-            "path": "$.milestones",
-            "op": "array_excludes_slug",
-            "value": "m18"
-          },
-          {
-            "path": "$.items",
-            "op": "array_contains_ticket",
-            "value": "FRONT-0001"
-          },
-          {
-            "path": "$.items",
-            "op": "array_excludes_ticket",
-            "value": "FRONT-0004"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -889,7 +899,7 @@
     {
       "case_id": "front.authentication.anonymous_is_the_public_view",
       "case_type": "authentication",
-      "note": "A request without a credential is the public view, whatever else it carries.",
+      "note": "A request without a credential is the public view, whatever else it carries. The public view is the vitals now, so the list of the tickets is empty.",
       "request": {
         "method": "GET",
         "path": "/front.mewmew?format=json"
@@ -901,6 +911,11 @@
             "path": "$.complete",
             "op": "equals",
             "value": "false"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
           },
           {
             "path": "$.items",
@@ -933,6 +948,139 @@
             "path": "$.items",
             "op": "array_excludes_ticket",
             "value": "FRONT-0005"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.the_milestone_resolves_for_the_authenticated_viewer",
+      "case_type": "routing",
+      "note": "A milestone resolves as the last segment of the path. The page of a milestone is below the cap of the vitals, so the routing is observed by the authenticated viewer, whose cap is the rule of the node.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "milestone"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator/m6"
+          },
+          {
+            "path": "$.target.milestone",
+            "op": "equals",
+            "value": "m6"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.the_milestone_of_a_subdomain_resolves_for_the_authenticated_viewer",
+      "case_type": "routing",
+      "note": "A milestone of a subdomain resolves as the last segment of the path of the subdomain.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/sound/m18?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.kind",
+            "op": "equals",
+            "value": "milestone"
+          },
+          {
+            "path": "$.target.path",
+            "op": "equals",
+            "value": "emulator/sound/m18"
+          },
+          {
+            "path": "$.target.milestone",
+            "op": "equals",
+            "value": "m18"
+          },
+          {
+            "path": "$.target.domain_id",
+            "op": "equals",
+            "value": "018f4c2a-2222-7a3e-9c55-2b8e1f0d3a61"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.routing.the_milestone_is_not_a_parent_for_the_authenticated_viewer",
+      "case_type": "routing",
+      "note": "A milestone is only the last segment. A path that continues below a milestone addresses nothing, because nothing hangs below a milestone. The anonymous viewer answers a 404 for the page of a milestone all the same, so the routing itself is observed by the authenticated viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6/anything?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.projection.the_milestone_view_holds_the_milestone_for_the_authenticated_viewer",
+      "case_type": "projection",
+      "note": "The view of a milestone holds the milestones of the milestone only, and the list of the tickets of it.",
+      "request": {
+        "method": "GET",
+        "path": "/front.mewmew/emulator/m6?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones",
+            "op": "array_contains_slug",
+            "value": "m6"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_excludes_slug",
+            "value": "m18"
+          },
+          {
+            "path": "$.items",
+            "op": "array_contains_ticket",
+            "value": "FRONT-0001"
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
+            "value": "FRONT-0004"
           }
         ]
       }

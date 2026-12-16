@@ -475,6 +475,12 @@ public sealed class AssertionEvaluator
     internal static JsonElement JsonValueOf(string literal)    {
         if (long.TryParse(literal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
             return JsonValueOf(number);
+        // A literal that carries a fraction or an exponent is a number and not a string. The
+        // clear rate of the vitals is a real number between 0 and 1, and the `equals` operator has
+        // to compare it with the number the tower answers.
+        if (double.TryParse(literal, NumberStyles.Float, CultureInfo.InvariantCulture, out var real)
+            && literal.IndexOfAny(new[] { '.', 'e', 'E' }) >= 0)
+            return JsonDocument.Parse(real.ToString("R", CultureInfo.InvariantCulture)).RootElement.Clone();
         if (literal is "true" or "false")
             return JsonDocument.Parse(literal).RootElement.Clone();
         return JsonDocument.Parse(JsonSerializer.Serialize(literal)).RootElement.Clone();
