@@ -36,6 +36,9 @@ final class CachedProjectionService
      * @param bool $authenticated Whether the viewer is authenticated.
      * @param string $viewer The identity of the viewer, as the level of the projection depends on
      *                        it. It is empty for the anonymous viewer.
+     * @param string|null $stage The stage of the account of the viewer
+     *                           (TOWER-11-DISCLOSURE-STAGES). It is part of the projection, so
+     *                           it is part of the key of the cache too.
      *
      * @return Projection|null The projection, or null when the target addresses nothing.
      */
@@ -44,9 +47,10 @@ final class CachedProjectionService
         FrontTarget $target,
         bool $authenticated,
         string $viewer = '',
+        ?string $stage = null,
     ): ?Projection {
         if ($this->cache === null) {
-            return $this->projections->project($repository, $target, $authenticated);
+            return $this->projections->project($repository, $target, $authenticated, $stage);
         }
 
         $watermark = $repository->headWatermark();
@@ -62,7 +66,7 @@ final class CachedProjectionService
             // built again below.
         }
 
-        $projection = $this->projections->project($repository, $target, $authenticated);
+        $projection = $this->projections->project($repository, $target, $authenticated, $stage);
         if ($projection === null) {
             return null;
         }

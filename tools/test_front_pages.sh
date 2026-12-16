@@ -130,17 +130,27 @@ note ""
 BASE="http://${HOST}:${PORT}/${REPOSITORY}.mewmew"
 AUTH=(-H "Authorization: Bearer front-session-boss")
 
+# The stage 3 of the accounts (TOWER-11-DISCLOSURE-STAGES). The anonymous viewer is capped at the
+# vitals, so the paths that carry lists are read with the stage 3: its cap is `full_open`, and
+# the rules of the seed are `full_open` too.
+STAGE_THREE=(-H "Authorization: Bearer front-session-stage-three")
+
 note "== 1. the top page of the repository =="
-curl -s -D "${OUT}/top.headers" -o "${OUT}/top.html" "${BASE}"
+curl -s -D "${OUT}/top.headers" -o "${OUT}/top.html" "${STAGE_THREE[@]}" "${BASE}"
 STATUS="$(awk 'NR==1 {print $2}' "${OUT}/top.headers")"
 check "status of the top page" "200" "${STATUS}"
 contains "the top page holds the total overview" 'data-overview="totals"' "${OUT}/top.html"
 contains "the top page holds the milestone index" 'data-index="milestones"' "${OUT}/top.html"
-# The seed holds four ticket entries, but only three distinct tickets: the ticket
-# `PAGES-0028` is published in two entries. The front counts the identities, so the top page
-# reads three (TOWER-7-DISCLOSURE-4).
-contains "the top page holds the number of the tickets" '3</span>' "${OUT}/top.html"
-absent "the top page does not read the number of the entries" '4</span>' "${OUT}/top.html"
+# The seed holds four ticket entries, but only three distinct tickets the anonymous viewer may
+# count: the ticket `PAGES-0028` is published in two entries, and the ticket `PAGES-0009` is
+# private. The front counts the identities and not the entries, so the anonymous view reads
+# three (TOWER-7-DISCLOSURE-4).
+curl -s -o "${OUT}/top-anon.html" "${BASE}"
+contains "the anonymous top page holds the number of the tickets" '3</span>' "${OUT}/top-anon.html"
+absent "the anonymous top page does not read the number of the entries" '4</span>' "${OUT}/top-anon.html"
+# The stage 3 is outside the cut of the visibility, so the private ticket is counted for it too:
+# the whole repository holds four distinct tickets.
+contains "the top page holds the number of the tickets" '4</span>' "${OUT}/top.html"
 contains "the top page links the milestone m6" 'href="/front.mewmew/mac-port@m6"' "${OUT}/top.html"
 contains "the top page links the milestone tenant-open" 'href="/front.mewmew/mac-port/disk@tenant-open"' "${OUT}/top.html"
 contains "the top page links the domain" 'href="/front.mewmew/mac-port"' "${OUT}/top.html"
@@ -149,7 +159,7 @@ absent "the top page does not dump the second ticket" "PAGES-0028" "${OUT}/top.h
 note ""
 
 note "== 2. the page of a milestone =="
-curl -s -D "${OUT}/milestone.headers" -o "${OUT}/milestone.html" "${BASE}/mac-port@m6"
+curl -s -D "${OUT}/milestone.headers" -o "${OUT}/milestone.html" "${STAGE_THREE[@]}" "${BASE}/mac-port@m6"
 STATUS="$(awk 'NR==1 {print $2}' "${OUT}/milestone.headers")"
 check "status of the milestone page" "200" "${STATUS}"
 contains "the milestone page holds the breadcrumb" 'class="breadcrumbs"' "${OUT}/milestone.html"
@@ -159,7 +169,7 @@ contains "the milestone page links the ticket in its full form" 'href="/front.me
 absent "the milestone page does not list the ticket of another milestone" "PAGES-0028" "${OUT}/milestone.html"
 # The ticket `PAGES-0028` is published in two entries, so the page of its milestone lists it
 # once: the front counts the identities, not the entries (TOWER-7-DISCLOSURE-4).
-curl -s -o "${OUT}/milestone-two.json" "${BASE}/mac-port/disk@tenant-open?format=json"
+curl -s -o "${OUT}/milestone-two.json" "${STAGE_THREE[@]}" "${BASE}/mac-port/disk@tenant-open?format=json"
 check "the milestone page lists the ticket of two entries once" "1" \
     "$(python3 -c "import json; print(sum(1 for i in json.load(open('${OUT}/milestone-two.json'))['items'] if i.get('ticket_id') == 'PAGES-0028'))")"
 check "the milestone page counts the ticket of two entries once" "1" \
@@ -167,7 +177,7 @@ check "the milestone page counts the ticket of two entries once" "1" \
 note ""
 
 note "== 3. the page of a ticket =="
-curl -s -D "${OUT}/ticket.headers" -o "${OUT}/ticket.html" "${BASE}/mac-port/disk@tenant-open!28"
+curl -s -D "${OUT}/ticket.headers" -o "${OUT}/ticket.html" "${STAGE_THREE[@]}" "${BASE}/mac-port/disk@tenant-open!28"
 STATUS="$(awk 'NR==1 {print $2}' "${OUT}/ticket.headers")"
 check "status of the ticket page" "200" "${STATUS}"
 contains "the ticket page holds the identity of the ticket" "PAGES-0028" "${OUT}/ticket.html"
@@ -177,22 +187,22 @@ contains "the history holds the second entry too" "未着手" "${OUT}/ticket.htm
 note ""
 
 note "== 4. the forms of the address =="
-curl -s -o "${OUT}/form-1.json" -w "%{http_code}" "${BASE}/@m6?format=json" > "${OUT}/form-1.status"
+curl -s -o "${OUT}/form-1.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/@m6?format=json" > "${OUT}/form-1.status"
 check "the form @slug resolves" "200" "$(cat "${OUT}/form-1.status")"
-curl -s -o "${OUT}/form-2.json" -w "%{http_code}" "${BASE}/@m6!411?format=json" > "${OUT}/form-2.status"
+curl -s -o "${OUT}/form-2.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/@m6!411?format=json" > "${OUT}/form-2.status"
 check "the form @slug!number resolves" "200" "$(cat "${OUT}/form-2.status")"
-curl -s -o "${OUT}/form-3.json" -w "%{http_code}" "${BASE}/mac-port!411?format=json" > "${OUT}/form-3.status"
+curl -s -o "${OUT}/form-3.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/mac-port!411?format=json" > "${OUT}/form-3.status"
 check "the form domain!number resolves" "200" "$(cat "${OUT}/form-3.status")"
-curl -s -o "${OUT}/form-4.json" -w "%{http_code}" "${BASE}/mac-port/disk!28?format=json" > "${OUT}/form-4.status"
+curl -s -o "${OUT}/form-4.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/mac-port/disk!28?format=json" > "${OUT}/form-4.status"
 check "the form of a nested domain resolves" "200" "$(cat "${OUT}/form-4.status")"
-curl -s -o "${OUT}/form-5.json" -w "%{http_code}" "${BASE}/mac-port/disk@tenant-open!28?format=json" > "${OUT}/form-5.status"
+curl -s -o "${OUT}/form-5.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/mac-port/disk@tenant-open!28?format=json" > "${OUT}/form-5.status"
 check "the form of a nested domain with a milestone resolves" "200" "$(cat "${OUT}/form-5.status")"
-curl -s -o "${OUT}/form-6.json" -w "%{http_code}" "${BASE}/mac-port/disk/format!7?format=json" > "${OUT}/form-6.status"
+curl -s -o "${OUT}/form-6.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/mac-port/disk/format!7?format=json" > "${OUT}/form-6.status"
 check "the form of the deepest domain resolves" "200" "$(cat "${OUT}/form-6.status")"
 # The ROOT form `!number` names a ticket whose current milestone binding is null
 # (TOWER-8-UNASSIGNED). The ticket `PAGES-0007` lives under no milestone, so the root form
 # resolves it.
-curl -s -o "${OUT}/form-7.json" -w "%{http_code}" "${BASE}/!7?format=json" > "${OUT}/form-7.status"
+curl -s -o "${OUT}/form-7.json" -w "%{http_code}" "${STAGE_THREE[@]}" "${BASE}/!7?format=json" > "${OUT}/form-7.status"
 check "the form !number resolves a milestone-less ticket" "200" "$(cat "${OUT}/form-7.status")"
 check "the root form carries the milestone-less ticket" "PAGES-0007" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/form-7.json'))['items'][0]['ticket_id'])")"

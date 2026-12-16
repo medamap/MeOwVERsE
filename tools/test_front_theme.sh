@@ -184,6 +184,7 @@ note ""
 note "== 2. the consent declined =="
 curl -s -D "${OUT}/declined.headers" -o "${OUT}/declined.html" \
     -H "Cookie: ${CONSENT_COOKIE}" \
+    -H "Authorization: Bearer front-session-stage-three" \
     "${BASE}/mac-port@m6?theme=happy&font=5"
 STATUS="$(awk 'NR==1 {print $2}' "${OUT}/declined.headers")"
 check "status of the page with the declined consent" "200" "${STATUS}"
@@ -197,6 +198,7 @@ check "the choice of the size of the text applies to the current view" "font-siz
 # The next page without the query is drawn with the default look again: nothing was remembered.
 curl -s -D "${OUT}/declined-next.headers" -o "${OUT}/declined-next.html" \
     -H "Cookie: ${CONSENT_COOKIE}" \
+    -H "Authorization: Bearer front-session-stage-three" \
     "${BASE}/mac-port@m6"
 contains "the declined choice is not remembered" "data-theme=\"standard\"" "${OUT}/declined-next.html"
 absent "the declined choice leaves no options cookie" "Set-Cookie: mewmew_front_options" "${OUT}/declined-next.headers"
@@ -240,14 +242,18 @@ curl -s -o "${OUT}/persist-top.html" \
 contains "the top of the repository keeps the happy theme" "data-theme=\"happy\"" "${OUT}/persist-top.html"
 contains "the top of the repository keeps the fifth step" "font-size: 135%" "${OUT}/persist-top.html"
 
+# The stage 3 of the accounts (TOWER-11-DISCLOSURE-STAGES): the anonymous viewer is capped at the
+# vitals, and the page of a milestone is below it.
 curl -s -o "${OUT}/persist-milestone.html" \
     -H "Cookie: ${ACCEPT_COOKIE}; mewmew_front_options=${OPTIONS_COOKIE}" \
+    -H "Authorization: Bearer front-session-stage-three" \
     "${BASE}/mac-port@m6"
 contains "the page of a milestone keeps the happy theme" "data-theme=\"happy\"" "${OUT}/persist-milestone.html"
 contains "the page of a milestone keeps the fifth step" "font-size: 135%" "${OUT}/persist-milestone.html"
 
 curl -s -o "${OUT}/persist-ticket.html" \
     -H "Cookie: ${ACCEPT_COOKIE}; mewmew_front_options=${OPTIONS_COOKIE}" \
+    -H "Authorization: Bearer front-session-stage-three" \
     "${BASE}/mac-port/disk@tenant-open!28"
 contains "the page of a ticket keeps the happy theme" "data-theme=\"happy\"" "${OUT}/persist-ticket.html"
 contains "the page of a ticket keeps the fifth step" "font-size: 135%" "${OUT}/persist-ticket.html"
@@ -386,23 +392,31 @@ check "the logo of the page points at the route of the asset" "/${REPOSITORY}.me
 note ""
 
 note "== 9. the complete view of a published repository =="
-# The repository whose rules publish everything shows the same thing to an anonymous visitor and
-# to a signed in one, so the anonymous visitor sees the complete view.
+# The repository whose rules publish everything shows the vitals to an anonymous visitor: the cap
+# of the anonymous viewer is the vitals, whatever the rule of a node says
+# (TOWER-11-DISCLOSURE-STAGES design 5.2). The signed in viewer sees the whole repository.
 curl -s -D "${OUT}/public-anonymous.headers" -o "${OUT}/public-anonymous.html" "${PUBLIC_BASE}"
 VIEW="$(awk 'tolower($1) == "x-tower-front-view:" {gsub(/\r/, ""); print $2}' "${OUT}/public-anonymous.headers")"
-check "the anonymous view of the published repository is the complete one" "full" "${VIEW}"
+check "the anonymous view of the published repository is the public one" "public" "${VIEW}"
 
 curl -s -o "${OUT}/public-anonymous.json" "${PUBLIC_BASE}?format=json"
 curl -s -o "${OUT}/public-authenticated.json" -H "Authorization: Bearer front-session-boss" "${PUBLIC_BASE}?format=json"
 COMPLETE="$(python3 -c "import json; print(json.load(open('${OUT}/public-anonymous.json'))['complete'])")"
-check "the anonymous answer says that it is complete" "True" "${COMPLETE}"
+check "the anonymous answer says that it is not complete" "False" "${COMPLETE}"
+AUTH_COMPLETE="$(python3 -c "import json; print(json.load(open('${OUT}/public-authenticated.json'))['complete'])")"
+check "the authenticated answer says that it is complete" "True" "${AUTH_COMPLETE}"
 ANON_ITEMS="$(python3 -c "import json; print(len(json.load(open('${OUT}/public-anonymous.json'))['items']))")"
 AUTH_ITEMS="$(python3 -c "import json; print(len(json.load(open('${OUT}/public-authenticated.json'))['items']))")"
-check "the anonymous view holds every item of the authenticated one" "${AUTH_ITEMS}" "${ANON_ITEMS}"
+check "the anonymous view holds no item of the authenticated one" "0" "${ANON_ITEMS}"
+check "the authenticated view holds the items" "2" "${AUTH_ITEMS}"
 ANON_MILESTONES="$(python3 -c "import json; print(len(json.load(open('${OUT}/public-anonymous.json'))['milestones']))")"
 AUTH_MILESTONES="$(python3 -c "import json; print(len(json.load(open('${OUT}/public-authenticated.json'))['milestones']))")"
-check "the anonymous view holds every milestone of the authenticated one" "${AUTH_MILESTONES}" "${ANON_MILESTONES}"
-contains "the anonymous page of the published repository shows the full badge" 'badge-full' "${OUT}/public-anonymous.html"
+check "the anonymous view holds no milestone of the authenticated one" "0" "${ANON_MILESTONES}"
+check "the authenticated view holds the milestone" "1" "${AUTH_MILESTONES}"
+# The vitals of the anonymous view are the whole of the tree: the total count is there, and the
+# lists are not (TOWER-11-DISCLOSURE-STAGES design 4.2).
+ANON_TOTAL="$(python3 -c "import json; print(json.load(open('${OUT}/public-anonymous.json'))['totals']['total'])")"
+check "the anonymous view counts the whole of the tree" "2" "${ANON_TOTAL}"
 
 # The default private seed keeps the anonymous visitor in the public view.
 curl -s -D "${OUT}/private-anonymous.headers" -o /dev/null "${BASE}"

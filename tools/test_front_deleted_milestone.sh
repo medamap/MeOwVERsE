@@ -148,9 +148,12 @@ print(body['results'][$2].get('$3', ''))
 
 # status <path> [token]
 # status writes the answer of the front to ${OUT}/page.json and prints its HTTP status.
+#
+# The credential defaults to the session of the stage 3: the anonymous viewer is capped at the
+# vitals (TOWER-11-DISCLOSURE-STAGES design 5.2), and the pages that carry lists are below it.
 status() {
     local path="$1"
-    local token="${2:-}"
+    local token="${2:-front-session-stage-three}"
     if [ -n "${token}" ]; then
         curl -s -o "${OUT}/page.json" -w '%{http_code}' \
             -H "Authorization: Bearer ${token}" "${BASE}${path}"
@@ -251,7 +254,8 @@ check "the visibility rule is accepted" "accepted" "$(result rule 0 status)"
 note ""
 
 note "== 1. the milestone is deleted =="
-curl -s -o "${OUT}/domain.json" "${BASE}/deleted?format=json"
+curl -s -o "${OUT}/domain.json" -H "Authorization: Bearer front-session-stage-three" \
+    "${BASE}/deleted?format=json"
 check "the card of the deleted milestone is gone" "${PLAIN_SLUG}" "$(slugs domain.json)"
 check "the ticket of the deleted milestone is gone" "${PLAIN_TICKET_ID}" "$(tickets domain.json)"
 check "the ticket of the deleted milestone is not counted" "1" "$(total domain.json)"
@@ -276,7 +280,8 @@ cat > "${OUT}/spec-without.json" <<JSON
 JSON
 push without "${OUT}/spec-without.json"
 check "the entry is accepted" "accepted" "$(result without 0 status)"
-curl -s -o "${OUT}/domain.json" "${BASE}/deleted?format=json"
+curl -s -o "${OUT}/domain.json" -H "Authorization: Bearer front-session-stage-three" \
+    "${BASE}/deleted?format=json"
 check "the card of the deleted milestone is still gone" "${PLAIN_SLUG}" "$(slugs domain.json)"
 check "the ticket of the deleted milestone is still gone" "${PLAIN_TICKET_ID}" \
     "$(tickets domain.json)"
@@ -300,7 +305,8 @@ cat > "${OUT}/spec-false.json" <<JSON
 JSON
 push false "${OUT}/spec-false.json"
 check "the entry is accepted" "accepted" "$(result false 0 status)"
-curl -s -o "${OUT}/domain.json" "${BASE}/deleted?format=json"
+curl -s -o "${OUT}/domain.json" -H "Authorization: Bearer front-session-stage-three" \
+    "${BASE}/deleted?format=json"
 check "the card of the milestone is back" "${MILESTONE_SLUG} ${PLAIN_SLUG}" "$(slugs domain.json)"
 check "the ticket of the milestone is back" "${TICKET_ID} ${PLAIN_TICKET_ID}" \
     "$(tickets domain.json)"

@@ -60,7 +60,7 @@ ssh -i ~/.ssh/sakura-cyancobra6 cyancobra6@cyancobra6.sakura.ne.jp \
 │       │           └── router.php      ← PHP ビルトインサーバ用（本番では使わない）
 │       └── data/
 │           ├── tower.sqlite            ← データベース（**ウェブルートの外**）
-│           └── cache/                  ← フロント射影のキャッシュ（**ウェブルートの外**／§5.11）
+│           └── cache/                  ← フロント射影のキャッシュ（**ウェブルートの外**／§5.12）
 └── www/
     └── cscp.meowverse.poppo.farm/      ← ドキュメントルート（**塔を持たない**）
         ├── index.php                   ← シム（本物のフロントコントローラを require するだけのもの）
@@ -347,17 +347,71 @@ sqlite3 ~/apps/meowverse/data/tower.sqlite "DROP INDEX IF EXISTS entries_by_iden
 echo "the index is dropped"
 ```
 
-### 5.11 フロント射影のキャッシュの置き場（TOWER-10-FRONT-CACHE）
+### 5.11 段階の列の追加（TOWER-11-DISCLOSURE-STAGES）
+
+`front_accounts` に**段階（stage）**の列が足る。段階は**閲覧者の属性**であって台帳のエントリではないので、**データの変換は要らない**：既存の行はそのまま残り、段階を持たない行は**段階 1** として読まれる。
+
+**追加されるもの**:
+
+```sql
+ALTER TABLE front_accounts ADD COLUMN stage TEXT;
+```
+
+- `stage` は **TEXT**（`'1'` / `'2'` / `'3'`）。**NULL** は**段階 1**。
+- 既存の行は**一切変わらない**。行の追加も削除も更新も**しない**（列の追加だけをする）。
+- 塔の実装（`src/TowerPhp/`）は `TowerDatabase` の起動時にこの列を**不足分だけ**足す（`PRAGMA table_info('front_accounts')` で見て、無いときだけ `ALTER TABLE`）。したがって**新しい実装を配置して塔を起動すれば、列は自動的に付く**。
+
+**手順**（**ホストの中**で実行する。**任意**。塔を起動すれば足りる）:
+
+```sh
+cd ~ && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite "PRAGMA table_info(front_accounts);" && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite \
+  "ALTER TABLE front_accounts ADD COLUMN stage TEXT;" && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite "PRAGMA table_info(front_accounts);" && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite "SELECT COUNT(*) FROM front_accounts;" && \
+echo "the stage column is in place"
+```
+
+**確認すること**:
+
+- `PRAGMA table_info(front_accounts)` に `stage` が 1 行で出ること。出なければ**列の追加が足りていない**ので、上の `ALTER TABLE` をもう一度走らせる。
+- **アカウントの行数が配置前と同じ**であること。**違うなら、追加がデータを変えた**ので、**ロールバック手順（§10.4）**で戻す。
+
+**戻す手順**（列の追加は**データの損失がない**。列は**NOT NULL ではない**ので、既存の行は残る）:
+
+```sh
+cd ~ && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite \
+  "ALTER TABLE front_accounts DROP COLUMN stage;" && \
+echo "the stage column is dropped"
+```
+
+> **注**: `DROP COLUMN` は SQLite 3.35 以降の版でだけ使える。**older な版**では、`front_accounts` を**別名**に**コピー**して**入れ替える**（§10.4 の手順）。
+
+**段階を持つアカウントの登録**（§5.11 の**後**にやる）:
+
+段階は**管理者**が**利用者管理**で付け替える（`POST`/`PATCH /api/v1/users` の `stage` メンバ）。**本番の規則は変更しない**（規則が `full_open` のままで、匿名がバイタルになるだけ）。
+
+```sh
+# 段階 2（支援者）のアカウント，注册する
+curl -s -X POST "https://<host>/<repo>.mewmew/api/v1/users" \
+  -H "Authorization: Bearer <front-session-token>" \
+  -H "Content-Type: application/json" \
+  --data-binary '{"user_name":"supporter","password":"...","role":"viewer","stage":"2"}'
+```
+
+### 5.12 フロント射影のキャッシュの置き場（TOWER-10-FRONT-CACHE）
 
 フロントは**射影**（同一性集約と開示レベルの評価の結果）を **head watermark を鍵に**キャッシュする。台帳は追記型なので、**head watermark が動かない限り射影は変わらない**。キャッシュは**射影のデータ**であって**描画済みの HTML ではない**（テーマ・文字サイズ・自動更新の選択肢は Cookie 由来で閲覧者ごとに違うため）。
 
 - **置き場**: `~/apps/meowverse/data/cache/`（**ウェブルートの外**）。
-- **作るもの**: ディレクトリ 1 つ。**塔が足りなくなったときに作る**ので、配置時点では作る**必要がない**（§5.11.1）。
+- **作るもの**: ディレクトリ 1 つ。**塔が足りなくなったときに作る**ので、配置時点では作る**必要がない**（§5.12.1）。
 - **設定**: 環境変数 `TOWER_CACHE_PATH` で置き場を変えられる。**`off` を入れるとキャッシュが全面的に止まる**（障害時の切り分け用）。
 - **書き込み**: 一時ファイル＋rename の原子的な形。**壊れたキャッシュを読んだ場合はキャッシュ無しとして作り直す**（fail-soft。**キャッシュの不具合でページが落ちてはならない**）。
 - **掃除**: **TTL は使わない**。**無効化は watermark のみ**で、古い watermark のキャッシュは書き込みのときに掃除される（置き場が際限なく膨らまない）。
 
-#### 5.11.1 置き場を作る（**任意**。塔が足りなくなったときでもよい）
+#### 5.12.1 置き場を作る（**任意**。塔が足りなくなったときでもよい）
 
 ```sh
 cd ~ && \
@@ -374,9 +428,9 @@ drwxrwxr-x 1 cyancobra6 cyancobra6 4096 ... /home/cyancobra6/apps/meowverse/data
 the cache directory is in place
 ```
 
-> **注**: **この手順は任意**である。塔は起動時にこのディレクトリを**自分で作る**（`mkdir`）。ただし**権限を明示したほうが行儀がいい**。Web サーバのユーザーが `www-data` のとき、**Web サーバが書き込む必要**があるので、所有者は `cyancobra6` と同じにするか、**0666** にする（§5.11.2）。
+> **注**: **この手順は任意**である。塔は起動時にこのディレクトリを**自分で作る**（`mkdir`）。ただし**権限を明示したほうが行儀がいい**。Web サーバのユーザーが `www-data` のとき、**Web サーバが書き込む必要**があるので、所有者は `cyancobra6` と同じにするか、**0666** にする（§5.12.2）。
 
-#### 5.11.2 権限（**Web サーバが書き込む**）
+#### 5.12.2 権限（**Web サーバが書き込む**）
 
 **キャッシュは塔が書く**ので、**Web サーバのユーザーが書き込める**必要がある。
 
@@ -406,7 +460,7 @@ ls -ld ~/apps/meowverse/data/cache
 
 > **注**: キャッシュの中身は**射影のデータだけ**で、**秘密情報は含まれない**（射影は可視性で切られた読み専用のビューだから）。したがって**0777 でも危険はない**。ただし**0775** で足りるならそちらが好ましい。
 
-#### 5.11.3 キャッシュが効いていることを確かめる
+#### 5.12.3 キャッシュが効いていることを確かめる
 
 ```sh
 cd ~ && \
@@ -418,7 +472,7 @@ echo "the cache holds: $(ls -1 ~/apps/meowverse/data/cache/ | wc -l) file(s)"
 
 **キャッシュが**止まって**いない**ことの確認は、**応答時間**で見る（§6.9）。
 
-#### 5.11.4 キャッシュを止める（障害時の切り分け）
+#### 5.12.4 キャッシュを止める（障害時の切り分け）
 
 ```sh
 cd ~ && \
@@ -432,7 +486,7 @@ echo "the cache is emptied"
 
 **環境変数が渡せる環境**（Docker や systemd のとき）なら、`TOWER_CACHE_PATH=off` でキャッシュを**止められる**。
 
-#### 5.11.5 キャッシュの**バックアップは要らない**
+#### 5.12.5 キャッシュの**バックアップは要らない**
 
 キャッシュは**台帳から作り直せる**（**純粋な関数**だから）。**バックアップに含めない**（§7.1）。**復元（§7.4）の後も、キャッシュは空のままでよい**。
 
@@ -465,6 +519,64 @@ printf("repository: %s\n", $doc["repository"] ?? "?");
 printf("domains:   %d\n", count($doc["domains"] ?? []));
 '
 ```
+
+#### 6.1.1 匿名のビューがバイタルであること（TOWER-11-DISCLOSURE-STAGES）
+
+匿名の上限は **`full_closed`（バイタル）**である。規則が `full_open` のままであっても、匿名は**バイタルを超えるものを見ない**（設計 第5章 5.2）。したがって匿名の射影は**バイタルの 4 つ**だけを持ち、**ドメインもマイルストーンも一覧も**持たない。
+
+```sh
+curl -sS "https://cscp.meowverse.poppo.farm/cscp.mewmew?format=json" | php -r '
+$doc = json_decode(stream_get_contents(STDIN), true);
+$totals = $doc["totals"] ?? [];
+printf("level:          %s\n", $doc["target"]["level"] ?? "?");
+printf("domains:        %d\n", count($doc["domains"] ?? []));
+printf("milestones:     %d\n", count($doc["milestones"] ?? []));
+printf("items:          %d\n", count($doc["items"] ?? []));
+printf("total:          %s\n", $totals["total"] ?? "?");
+printf("completed:      %s\n", $totals["completed"] ?? "?");
+printf("cancelled:      %s\n", $totals["cancelled"] ?? "?");
+printf("clear_rate:     %s\n", $totals["clear_rate"] ?? "?");
+printf("by_status:      %s\n", array_key_exists("by_status", $totals) ? "PRESENT" : "absent");
+printf("by_milestone:   %s\n", array_key_exists("by_milestone", $totals) ? "PRESENT" : "absent");
+printf("by_domain:      %s\n", array_key_exists("by_domain", $totals) ? "PRESENT" : "absent");
+'
+```
+
+**期待される出力**:
+
+```
+level:          full_closed
+domains:        0
+milestones:     0
+items:          0
+total:          <数>
+completed:      <数>
+cancelled:      <数>
+clear_rate:     <0 以上 1 以下>
+by_status:      absent
+by_milestone:   absent
+by_domain:      absent
+```
+
+**確認すること**:
+
+- `level` が **`full_closed`** であること。`summary_open` なら**更新が当たっていない**。
+- `domains` / `milestones` / `items` が**すべて 0** であること。
+- `clear_rate` が**ある**こと（**完了 ÷（総数 − 中止）**。分母が 0 なら `0`）。
+- `by_status` / `by_milestone` / `by_domain` が**全部 absent** であること。**空配列ではない**——**キーごと無い**。
+
+**段階を持つアカウントの確認**（§5.11 で登録したアカウント）:
+
+```sh
+curl -sS -H "Authorization: Bearer <front-session-token>" \
+  "https://cscp.meowverse.poppo.farm/cscp.mewmew?format=json" | php -r '
+$doc = json_decode(stream_get_contents(STDIN), true);
+printf("level:      %s\n", $doc["target"]["level"] ?? "?");
+printf("items:      %d\n", count($doc["items"] ?? []));
+'
+```
+
+**期待される出力**: 段階 2 なら `progress_open` と `items: 0`、段階 3 なら `full_open` と `items: <数>`。
 
 ### 6.2 ブラウザでのフロント（HTML）
 
@@ -609,7 +721,7 @@ done
 |---|---|---|
 | 2 回目が遅いまま | **キャッシュの置き場が書けない** | `ls -ld ~/apps/meowverse/data/cache`（**Web サーバのユーザーが書き込めるか**）、`ls -1 ~/apps/meowverse/data/cache/`（**ファイルが増えるか**） |
 | 2 回目が遅いまま | **キャッシュが `off` になっている** | 環境変数 `TOWER_CACHE_PATH` の値 |
-| 2 回目が遅いまま | **台帳が動いている**（**push が続いている**） | **watermark が動けばキャッシュは死む**（§5.11）。**動かないなら**上の 2 つを見る |
+| 2 回目が遅いまま | **台帳が動いている**（**push が続いている**） | **watermark が動けばキャッシュは死む**（§5.12）。**動かないなら**上の 2 つを見る |
 | ページが 500 | **キャッシュのファイルが壊れている** | **起こらない**（fail-soft）。** الخطوات**: `rm -f ~/apps/meowverse/data/cache/projection-*.json` して**作り直させる** |
 
 ---
@@ -774,8 +886,8 @@ echo "the cache is emptied after the restore"
 | API が 401 | 秘密情報が古い／トークンの期限（90 日） | `sqlite3 ... "SELECT actor_id, expires_at FROM actor_tokens;"` |
 | 書き込みが保存されない | ディレクトリの権限／ディスク | `ls -ld ~/apps/meowverse/data/`、`df -h` |
 | 適合トークンが通る | **本番に適合シードが入っている** | §6.4（**すべて 401 でなければ直ちに止める**） |
-| **フロントが遅い**（**2 回目も**） | **キャッシュが効いていない**／**置き場が書けない**／**キャッシュが `off`** | **§6.9**、**§5.11.2**（`ls -ld ~/apps/meowverse/data/cache`）、**§5.11.3**（`ls -1 ~/apps/meowverse/data/cache/`） |
-| **フロントが 500**（**キャッシュの直後**） | **キャッシュのファイルが壊れている** | **起こらない**（fail-soft）。**§5.11.4** の手順で空にして**作り直させる** |
+| **フロントが遅い**（**2 回目も**） | **キャッシュが効いていない**／**置き場が書けない**／**キャッシュが `off`** | **§6.9**、**§5.12.2**（`ls -ld ~/apps/meowverse/data/cache`）、**§5.12.3**（`ls -1 ~/apps/meowverse/data/cache/`） |
+| **フロントが 500**（**キャッシュの直後**） | **キャッシュのファイルが壊れている** | **起こらない**（fail-soft）。**§5.12.4** の手順で空にして**作り直させる** |
 
 ---
 

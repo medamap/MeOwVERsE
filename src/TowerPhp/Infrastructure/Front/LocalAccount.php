@@ -22,6 +22,9 @@ final class LocalAccount
      * @param string $displayName The name the front shows for the user.
      * @param string $role The role of the user.
      * @param array<int, string> $domainIds The domains the user is responsible for.
+     * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
+     *                            `'1'`, `'2'` or `'3'`, and null is the stage 1: the account
+     *                            without a stage is the stage 1.
      */
     public function __construct(
         public readonly string $userId,
@@ -30,6 +33,7 @@ final class LocalAccount
         public readonly string $displayName,
         public readonly string $role,
         public readonly array $domainIds = [],
+        public readonly ?string $stage = null,
     ) {
     }
 

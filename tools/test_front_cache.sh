@@ -141,13 +141,22 @@ check "the rule that raises the domain was accepted" "1" "${ACCEPTED}"
 
 BASE="http://${HOST}:${PORT}/${REPOSITORY}.mewmew"
 AUTH=(-H "Authorization: Bearer front-session-boss")
+
+# The credentials of the stages (TOWER-11-DISCLOSURE-STAGES). The stage of the account is part of
+# the key of the cache, so the projections of the stages never mix.
+STAGE_ONE=(-H "Authorization: Bearer front-session-stage-one")
+STAGE_TWO=(-H "Authorization: Bearer front-session-stage-two")
+STAGE_THREE=(-H "Authorization: Bearer front-session-stage-three")
 note "== 1. the second answer is the same as the first one =="
 # The first answer builds the projection and writes it into the cache. The second answer reads it
 # out of the cache. The two answers must be the same document, byte for byte.
+#
+# The anonymous viewer and the stage 1 are capped at the vitals, so the paths that carry lists
+# are read with the stage 3.
 for path in "" "mac-port@m6" "mac-port@m6!411" "!7"; do
     slug="$(printf '%s' "${path}" | tr -c 'a-zA-Z0-9' '_')"
-    curl -s -o "${OUT}/first-${slug}.json" "${BASE}/${path}?format=json"
-    curl -s -o "${OUT}/second-${slug}.json" "${BASE}/${path}?format=json"
+    curl -s -o "${OUT}/first-${slug}.json" "${STAGE_THREE[@]}" "${BASE}/${path}?format=json"
+    curl -s -o "${OUT}/second-${slug}.json" "${STAGE_THREE[@]}" "${BASE}/${path}?format=json"
     same "the second answer of ${path} is the first one" \
         "${OUT}/first-${slug}.json" "${OUT}/second-${slug}.json"
 done
@@ -167,7 +176,7 @@ note "== 2. the answer after a push holds the new entry =="
 # The cache is warm now. A ticket is published into the milestone `m6`. The request right after
 # the push must hold the new ticket: the cache of the old watermark is dead, and the tower must
 # not take it.
-BEFORE="$(curl -s "${BASE}/mac-port@m6?format=json" | \
+BEFORE="$(curl -s "${STAGE_THREE[@]}" "${BASE}/mac-port@m6?format=json" | \
     python3 -c "import json,sys; print(len(json.load(sys.stdin)['items']))")"
 note "the milestone holds ${BEFORE} ticket(s) before the push"
 
@@ -183,7 +192,7 @@ PUSH="$(curl -s -X POST \
 ACCEPTED="$(printf '%s' "${PUSH}" | grep -c '"status":"accepted"' || true)"
 check "the ticket was accepted" "1" "${ACCEPTED}"
 
-curl -s -o "${OUT}/after-push.json" "${BASE}/mac-port@m6?format=json"
+curl -s -o "${OUT}/after-push.json" "${STAGE_THREE[@]}" "${BASE}/mac-port@m6?format=json"
 AFTER="$(python3 -c "import json; print(len(json.load(open('${OUT}/after-push.json'))['items']))")"
 check "the milestone holds one ticket more" "$((BEFORE + 1))" "${AFTER}"
 check "the new ticket is in the answer" "True" \
@@ -199,11 +208,11 @@ printf("%s\n", MeOwVERsE\TowerPhp\Bootstrap\TowerBootstrap::cachePath());
 note ""
 
 note "== 3. the anonymous viewer and the authenticated viewer never share a projection =="
-# The anonymous viewer never sees more than `summary_open`. The authenticated viewer sees every
+# The anonymous viewer never sees more than `full_closed`. The authenticated viewer sees every
 # node at its own level. The two projections are different, so they must never be mixed.
 curl -s -o "${OUT}/anon.json" "${BASE}/mac-port?format=json"
 curl -s -o "${OUT}/auth.json" "${AUTH[@]}" "${BASE}/mac-port?format=json"
-check "the anonymous viewer is capped" "summary_open" \
+check "the anonymous viewer is capped" "full_closed" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/anon.json'))['target']['level'])")"
 check "the authenticated viewer sees the own level" "full_open" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/auth.json'))['target']['level'])")"
@@ -218,12 +227,44 @@ same "the second answer of the authenticated viewer is the first one" \
 check "the cached answer of the authenticated viewer is the full view" "full_open" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/auth-second.json'))['target']['level'])")"
 
+# The stage of the account is part of the key of the cache (TOWER-11-DISCLOSURE-STAGES design
+# 6.4): the projection of the stage 3 may never be handed to the stage 2 or to the stage 1.
+curl -s -o "${OUT}/stage-one.json" "${STAGE_ONE[@]}" "${BASE}/mac-port?format=json"
+curl -s -o "${OUT}/stage-two.json" "${STAGE_TWO[@]}" "${BASE}/mac-port?format=json"
+curl -s -o "${OUT}/stage-three.json" "${STAGE_THREE[@]}" "${BASE}/mac-port?format=json"
+check "the stage 1 is capped at the vitals" "full_closed" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/stage-one.json'))['target']['level'])")"
+check "the stage 2 is capped at the rates" "progress_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/stage-two.json'))['target']['level'])")"
+check "the stage 3 is capped at the whole node" "full_open" \
+    "$(python3 -c "import json; print(json.load(open('${OUT}/stage-three.json'))['target']['level'])")"
+check "the stage 1 and the stage 2 differ" "1" \
+    "$(cmp -s "${OUT}/stage-one.json" "${OUT}/stage-two.json" && echo 0 || echo 1)"
+check "the stage 2 and the stage 3 differ" "1" \
+    "$(cmp -s "${OUT}/stage-two.json" "${OUT}/stage-three.json" && echo 0 || echo 1)"
+# The stage 1 and the anonymous viewer are capped at the same level, and they differ in the
+# aggregates: the private ticket is counted for the authenticated viewer and not for the
+# anonymous one (TOWER-11-DISCLOSURE-STAGES design 4.2).
+check "the stage 1 and the anonymous viewer differ" "1" \
+    "$(cmp -s "${OUT}/stage-one.json" "${OUT}/anon.json" && echo 0 || echo 1)"
+
+# The second answer of every stage is the first one, and it is still the answer of that stage.
+curl -s -o "${OUT}/stage-one-second.json" "${STAGE_ONE[@]}" "${BASE}/mac-port?format=json"
+same "the second answer of the stage 1 is the first one" \
+    "${OUT}/stage-one.json" "${OUT}/stage-one-second.json"
+curl -s -o "${OUT}/stage-two-second.json" "${STAGE_TWO[@]}" "${BASE}/mac-port?format=json"
+same "the second answer of the stage 2 is the first one" \
+    "${OUT}/stage-two.json" "${OUT}/stage-two-second.json"
+curl -s -o "${OUT}/stage-three-second.json" "${STAGE_THREE[@]}" "${BASE}/mac-port?format=json"
+same "the second answer of the stage 3 is the first one" \
+    "${OUT}/stage-three.json" "${OUT}/stage-three-second.json"
+
 # The anonymous answer is still the public one after the authenticated answer was served: the two
 # caches do not collide.
 curl -s -o "${OUT}/anon-second.json" "${BASE}/mac-port?format=json"
 same "the second answer of the anonymous viewer is the first one" \
     "${OUT}/anon.json" "${OUT}/anon-second.json"
-check "the cached answer of the anonymous viewer is still the public view" "summary_open" \
+check "the cached answer of the anonymous viewer is still the public view" "full_closed" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/anon-second.json'))['target']['level'])")"
 note ""
 
@@ -235,7 +276,7 @@ done
 curl -s -o "${OUT}/broken.json" -w "%{http_code}" "${BASE}/mac-port?format=json" \
     > "${OUT}/broken.status"
 check "the page answers after the cache was broken" "200" "$(cat "${OUT}/broken.status")"
-check "the answer is still the public view" "summary_open" \
+check "the answer is still the public view" "full_closed" \
     "$(python3 -c "import json; print(json.load(open('${OUT}/broken.json'))['target']['level'])")"
 
 # The broken cache is rebuilt: the answer after the break is the answer without the cache.

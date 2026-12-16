@@ -23,6 +23,8 @@ final class UserSummary
      * @param array<int, string> $domainIds The domains the user is responsible for. An empty list
      *                                       means the whole repository.
      * @param int $actorCount The number of the actors the user owns.
+     * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
+     *                            `'1'`, `'2'` or `'3'`, and null is the stage 1.
      */
     public function __construct(
         public readonly string $userId,
@@ -31,6 +33,7 @@ final class UserSummary
         public readonly string $role,
         public readonly array $domainIds = [],
         public readonly int $actorCount = 0,
+        public readonly ?string $stage = null,
     ) {
     }
 
@@ -48,6 +51,7 @@ final class UserSummary
             'role' => $this->role,
             'domain_ids' => array_values($this->domainIds),
             'has_actors' => $this->actorCount,
+            'stage' => $this->stage,
         ];
     }
 }

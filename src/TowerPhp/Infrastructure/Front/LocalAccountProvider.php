@@ -56,6 +56,8 @@ final class LocalAccountProvider implements FrontAuthProvider
                 $account->displayName,
                 $account->role,
                 $account->domainIds,
+                [],
+                $account->stage,
             );
         }
         return null;
