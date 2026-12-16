@@ -139,6 +139,85 @@ final class SqliteLedgerRepository implements ILedgerRepository
         return $row === false ? null : self::toEntry($row);
     }
 
+    /**
+     * The entry that carries the given kind, the given identity key and the given content hash.
+     *
+     * The search covers the whole history of the ledger (TOWER-9-REPUBLISH design 10, D-8): an
+     * old identity may be published again at any time, so a window of the recent entries would
+     * let a duplicate through.
+     *
+     * The index over the entries carries the repository, the kind, the domain id, the ticket id
+     * and the content hash, so the lookup narrows the rows down with the index and the identity
+     * key of a milestone, whose slug is not a column of its own, is read out of the payload.
+     */
+    public function findByIdentityKey(string $kind, string $identityKey, string $sha256): ?Entry
+    {
+        [$keyKind, $domainId, $slugOrTicket] = self::splitIdentityKey($identityKey);
+        if ($keyKind !== $kind) {
+            return null;
+        }
+
+        if ($kind === EntryKind::MILESTONE) {
+            // The identity of a milestone is the pair of its domain id and its slug. The slug is
+            // not a column of the entries table, so the rows the index narrows down are read and
+            // the slug is compared out of their payload.
+            $statement = $this->database->connection()->prepare(
+                'SELECT * FROM entries
+                  WHERE repository = :repository AND kind = :kind AND domain_id = :domain
+                    AND sha256 = :sha256
+                  ORDER BY watermark'
+            );
+            $statement->execute([
+                ':repository' => $this->repository,
+                ':kind' => $kind,
+                ':domain' => $domainId,
+                ':sha256' => $sha256,
+            ]);
+            foreach ($statement->fetchAll() as $row) {
+                $entry = self::toEntry($row);
+                if ($entry->declaredSlug() === $slugOrTicket) {
+                    return $entry;
+                }
+            }
+            return null;
+        }
+
+        // A ticket is named by its ticket id and a domain by the domain id of its payload.
+        $column = $kind === EntryKind::TICKET ? 'ticket_id' : 'domain_id';
+        $statement = $this->database->connection()->prepare(
+            'SELECT * FROM entries
+              WHERE repository = :repository AND kind = :kind AND ' . $column . ' = :value
+                AND sha256 = :sha256
+              ORDER BY watermark'
+        );
+        $statement->execute([
+            ':repository' => $this->repository,
+            ':kind' => $kind,
+            ':value' => $slugOrTicket,
+            ':sha256' => $sha256,
+        ]);
+        $row = $statement->fetch();
+        return $row === false ? null : self::toEntry($row);
+    }
+
+    /**
+     * Splits an identity key into its parts.
+     *
+     * The key is built by `IdentityKey`, so its shape is known: the kind, the domain id and the
+     * third part, which is the slug of a milestone and the ticket id or the domain id of the
+     * other kinds. The middle part of a ticket and of a domain is empty.
+     *
+     * @return array{0: string, 1: string, 2: string}
+     */
+    private static function splitIdentityKey(string $identityKey): array
+    {
+        $parts = explode("\0", $identityKey);
+        if (count($parts) !== 3) {
+            return ['', '', ''];
+        }
+        return [$parts[0], $parts[1], $parts[2]];
+    }
+
     public function append(Entry $entry): Entry
     {
         return $this->database->transaction(function () use ($entry): Entry {

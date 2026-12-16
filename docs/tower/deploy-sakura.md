@@ -293,6 +293,56 @@ database path: /home/cyancobra6/apps/meowverse/data/tower.sqlite
 
 `seeding asked for: YES` になった場合、**停止する**。`TOWER_SEED` 環境変数と `config.php` の `seed` を調べる。
 
+### 5.10 索引の適用（内容単位の冪等 / TOWER-9-REPUBLISH-PHP）
+
+塔の**内容単位の冪等**（同じ kind・同じ同一性キー・同じ content hash の再 publish を新しいエントリにしない）は、台帳全体を照合する（設計 第10章 D-8「全履歴」と比較する）。照合のたびに台帳を走らせないために、`entries` に索引が要る。
+
+**索引**:
+
+```sql
+CREATE INDEX IF NOT EXISTS entries_by_identity
+    ON entries (repository, kind, domain_id, ticket_id, sha256);
+```
+
+**索引はデータを変えない**。行の追加も削除も更新もせず、**索引の追加だけ**をする（設計 第11章 11.4「付随の移行（index 作成のみ、データ変換は不要）」）。**既存のエントリ（現在の 570 件。リセット前の 872 を含む）は消さない**（設計 第11章 11.3）。
+
+**手順**（**ホストの中**で実行する）:
+
+```sh
+cd ~ && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite \
+  "CREATE INDEX IF NOT EXISTS entries_by_identity ON entries (repository, kind, domain_id, ticket_id, sha256);" && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite \
+  "SELECT name FROM sqlite_master WHERE type='index' AND name='entries_by_identity';" && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite "SELECT COUNT(*) FROM entries;" && \
+echo "the index is in place"
+```
+
+**期待される出力**
+
+```
+entries_by_identity
+570
+the index is in place
+```
+
+**確認すること**:
+
+- `entries_by_identity` が 1 行で返ること。返らなければ**索引の適用が足りていない**ので、上の `CREATE INDEX` をもう一度走らせる。
+- エントリ数が配置前と**同じ**であること。**違うなら、索引の適用がデータを変えた**ので、**ロールバック手順（§10.4）**で戻す。
+
+**索引は塔が起動したときにも付く**:
+
+塔の実装（`src/TowerPhp/`）は `TowerDatabase` の起動時に索引を**不足分だけ**作る（`CREATE INDEX IF NOT EXISTS`）。したがって**新しい実装を配置して塔を起動すれば、索引は自動的に付く**。上の手順は**索引を先に作りたいとき**（塔を止めずに済ませたいとき）のもの。
+
+**戻す手順**（索引だけなので**データの損失はない**）:
+
+```sh
+cd ~ && \
+sqlite3 ~/apps/meowverse/data/tower.sqlite "DROP INDEX IF EXISTS entries_by_identity;" && \
+echo "the index is dropped"
+```
+
 ---
 
 ## 6. 確認手順

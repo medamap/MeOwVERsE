@@ -147,6 +147,17 @@ final class TowerDatabase
             CREATE INDEX IF NOT EXISTS entries_by_watermark
                 ON entries (repository, watermark);
 
+            -- The index the content idempotency reads (TOWER-9-REPUBLISH design 12). The lookup
+            -- narrows the rows down with the repository, the kind, the domain id, the ticket id
+            -- and the content hash. The slug of a milestone is not a column of its own, so the
+            -- rows the index narrows down are read and the slug is compared out of their payload.
+            --
+            -- The index holds no data of its own: adding it changes no row of the ledger and no
+            -- answer of the tower. The migration of a database that already holds entries is the
+            -- creation of the index alone (docs/tower/deploy-sakura.md).
+            CREATE INDEX IF NOT EXISTS entries_by_identity
+                ON entries (repository, kind, domain_id, ticket_id, sha256);
+
             CREATE TABLE IF NOT EXISTS domain_nodes (
                 repository           TEXT NOT NULL,
                 domain_id            TEXT NOT NULL,
