@@ -8,6 +8,8 @@ use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationException;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtensionRefusedException;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
@@ -18,6 +20,8 @@ use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapRegistration;
 use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
+use MeOwVERsE\TowerPhp\Domain\Front\UserOperationOutcome;
+use MeOwVERsE\TowerPhp\Domain\Front\UserOperator;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Domain\Time\IClock;
 use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilityEvaluator;
@@ -44,6 +48,9 @@ final class TowerController
     /** The operation that asks whether the tower may still be initialized. */
     public const BOOTSTRAP_STATUS = 'bootstrap/status';
 
+    /** The operation that registers a user of the front. */
+    public const USERS = 'users';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly AuthenticationService $authentication,
@@ -55,6 +62,8 @@ final class TowerController
         private readonly IClock $clock,
         private readonly ?BootstrapService $bootstrap = null,
         private readonly ?BootstrapConfigProvider $bootstrapConfig = null,
+        private readonly ?UserRegistrationService $users = null,
+        private readonly ?FrontAuthenticationService $frontAuthentication = null,
     ) {
     }
 
@@ -96,6 +105,15 @@ final class TowerController
         if ($route->operation === self::BOOTSTRAP_REGISTER
             || $route->operation === self::BOOTSTRAP_STATUS) {
             return $this->handleBootstrap($route, $request);
+        }
+
+        // The operations on the users open with the two credential planes of the design 8.3: the
+        // session of a human user and the token of an actor. They are tried in turn, and the one
+        // that went through is recorded. The permission itself is always decided by the role
+        // (design 3.3.1).
+        if ($route->operation === self::USERS
+            || str_starts_with($route->operation, self::USERS . '/')) {
+            return $this->handleUsers($route, $request);
         }
 
         try {
@@ -485,6 +503,216 @@ final class TowerController
             return HttpResponse::error(405, 'method_not_allowed', 'The status is a GET request.');
         }
         return HttpResponse::ok($this->bootstrap->status($config)->toWire());
+    }
+
+    /**
+     * The operations on the users of the front (TOWER-M2 design 3.3).
+     *
+     * The operations are four: the registration, the list, the detail and the change of a user.
+     * They share one shape: the credential of the request is resolved into a caller first, and
+     * the service of the users decides what the caller may do.
+     *
+     * The credential is resolved out of the two planes of the design 8.3: the session of a human
+     * user and the token of an actor. A request that carries no credential at all is refused
+     * with a 401, and a request that carries a credential that is not the one of an
+     * administrator is refused with a 403 `permission_denied`: the difference between the two is
+     * the difference between an authentication and an authorization (design 3.3.1 and 3.6).
+     */
+    private function handleUsers(Route $route, HttpRequest $request): HttpResponse
+    {
+        if ($this->users === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+
+        $operator = $this->operatorOf($request);
+        if ($operator === null) {
+            return HttpResponse::error(
+                401,
+                'unauthorized',
+                'The request carries no credential of a user.',
+            );
+        }
+
+        $segments = array_values(array_filter(
+            explode('/', $route->operation),
+            static fn (string $s): bool => $s !== '',
+        ));
+        $userName = $segments[1] ?? '';
+
+        if ($userName === '') {
+            if ($request->method === 'GET') {
+                return $this->handleUserList($operator);
+            }
+            if ($request->method === 'POST') {
+                return $this->handleUserRegister($request, $operator);
+            }
+            return HttpResponse::error(405, 'method_not_allowed', 'The operation is not known.');
+        }
+
+        if ($request->method === 'GET') {
+            return $this->handleUserDetail($operator, $userName);
+        }
+        if ($request->method === 'PATCH') {
+            return $this->handleUserUpdate($request, $operator, $userName);
+        }
+        if ($request->method === 'DELETE') {
+            return $this->handleUserDelete($operator, $userName);
+        }
+        return HttpResponse::error(405, 'method_not_allowed', 'The operation is not known.');
+    }
+
+    /**
+     * The caller of a request on the users (TOWER-M2 design 8.3).
+     *
+     * The two credential planes are tried in turn and the one that went through is recorded. A
+     * request that carries no credential at all, or one that carries a credential that neither
+     * plane knows, is refused with a 401.
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function operatorOf(HttpRequest $request): ?UserOperator
+    {
+        $bearer = $request->bearer();
+        if ($bearer === null || trim($bearer) === '') {
+            return null;
+        }
+        $credential = trim($bearer);
+
+        // The session of a human user comes first: it is the credential of the front, and the
+        // role of the account decides the permission (design 8.3).
+        if ($this->frontAuthentication !== null) {
+            $user = $this->frontAuthentication->authenticate($credential);
+            if ($user !== null) {
+                return UserOperator::ofUser($user);
+            }
+        }
+
+        // The token of an actor of the machine plane comes second. An actor token carries no
+        // role, so only a boss actor may administer the users (design 8.3).
+        try {
+            $caller = $this->authentication->authenticate($credential);
+        } catch (AuthenticationException) {
+            return null;
+        }
+        return UserOperator::ofActor($caller->actorId);
+    }
+
+    /**
+     * The registration of a user of the front (TOWER-M2 design 3.3.1).
+     *
+     * The answer carries no session token: the user that was registered signs in on its own
+     * (design 3.3.1).
+     */
+    private function handleUserRegister(HttpRequest $request, UserOperator $operator): HttpResponse
+    {
+        $body = $request->jsonBody();
+        if ($body === null) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The registration carries a JSON object.',
+            );
+        }
+
+        $outcome = $this->users->register($operator, $body);
+        if ($outcome->succeeded() && $outcome->user !== null) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+                'user_id' => $outcome->user->userId,
+                'user_name' => $outcome->user->userName,
+                'role' => $outcome->user->role,
+                'display_name' => $outcome->user->displayName,
+            ]);
+        }
+        return $this->userError($outcome);
+    }
+
+    /**
+     * The list of the users of the front (TOWER-M2 design 3.3.2).
+     *
+     * Only an administrator reads the list. The answer holds no hash of a password and no
+     * session (design 3.3.2).
+     */
+    private function handleUserList(UserOperator $operator): HttpResponse
+    {
+        $outcome = $this->users->list($operator);
+        if (!$outcome->succeeded()) {
+            return $this->userError($outcome);
+        }
+        $users = [];
+        foreach ($outcome->users as $summary) {
+            $users[] = $summary->toWire();
+        }
+        return HttpResponse::ok([
+            'status' => 'ok',
+            'users' => $users,
+            'count' => count($users),
+        ]);
+    }
+
+    /**
+     * The detail of one user of the front (TOWER-M2 design 3.3.3).
+     */
+    private function handleUserDetail(UserOperator $operator, string $userName): HttpResponse
+    {
+        $outcome = $this->users->detail($operator, $userName);
+        if ($outcome->succeeded() && $outcome->user !== null) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+            ] + $outcome->user->toWire());
+        }
+        return $this->userError($outcome);
+    }
+
+    /**
+     * The change of a user of the front (TOWER-M2 design 3.3.4).
+     */
+    private function handleUserUpdate(
+        HttpRequest $request,
+        UserOperator $operator,
+        string $userName,
+    ): HttpResponse {
+        $body = $request->jsonBody();
+        if ($body === null) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The change carries a JSON object.',
+            );
+        }
+        $outcome = $this->users->update($operator, $userName, $body);
+        if ($outcome->succeeded() && $outcome->user !== null) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+            ] + $outcome->user->toWire());
+        }
+        return $this->userError($outcome);
+    }
+
+    /**
+     * The deletion of a user of the front (TOWER-M2 design 3.3.5).
+     */
+    private function handleUserDelete(UserOperator $operator, string $userName): HttpResponse
+    {
+        $outcome = $this->users->delete($operator, $userName);
+        if ($outcome->succeeded()) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+                'deleted' => $outcome->deleted,
+            ]);
+        }
+        return $this->userError($outcome);
+    }
+
+    /**
+     * The error answer of an operation on the users (TOWER-M2 design 3.6).
+     *
+     * The envelope is the one of the conformance rule `tower-error-envelope-v1`: the body carries
+     * a code, a detail and the status "error".
+     */
+    private function userError(UserOperationOutcome $outcome): HttpResponse
+    {
+        return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
     }
 
     /**

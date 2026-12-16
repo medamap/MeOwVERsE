@@ -215,6 +215,38 @@ DECISIONS = {
                     "(an administrator is in the tower already).",
             "decided_in": "conformance.md#第7章-711",
         },
+        {
+            "id": "tower-user-registration-v1",
+            "item": "The endpoint of the registration of a user: POST "
+                    "{repository}.mewmew/api/v1/users. The request carries the members "
+                    "`user_name` and `password`, and optionally `display_name`, `role` and "
+                    "`domain_ids`. The role is one of `delegate-owner` (the default), `auditor`, "
+                    "`operator`, `worker`, `viewer` and `top-auditor`; the `boss` role is not one "
+                    "of them, because a registration never makes an administrator. The answer "
+                    "carries the identity, the role and the display name of the user, and no "
+                    "session token: the user signs in on its own. The reason codes are "
+                    "`user_name_taken` (the user name is taken already), `invalid_role` (the "
+                    "role is one the tower does not know) and `permission_denied` (the "
+                    "credential went through, but the caller is not an administrator). The other "
+                    "operations of the users are GET /api/v1/users (the list), "
+                    "GET /api/v1/users/{user_name} (the detail), PATCH /api/v1/users/{user_name} "
+                    "(the change) and DELETE /api/v1/users/{user_name} (the deletion). The reason "
+                    "codes of the deletion are `self_delete_forbidden` (a user may not delete "
+                    "itself) and `last_administrator` (the last administrator is never deleted). "
+                    "The answer of the list and of the detail carries no hash of a password and "
+                    "no session.",
+            "decided_in": "conformance.md#第7章-713",
+        },
+        {
+            "id": "tower-actor-namespace-v1",
+            "item": "The identity of an actor is `actor:{namespace}:{actor_id}`. The namespace is "
+                    "derived from the owner: the namespace of the actors a user owns is the part "
+                    "of the user id behind the `user:` prefix (the user `user:delegate-1` owns "
+                    "the namespace `delegate-1`), and the namespace of the actors an actor owns "
+                    "is its own namespace with the name of the actor appended and a slash as the "
+                    "separator. The same actor id under two owners is two different actors.",
+            "decided_in": "conformance.md#第7章-713",
+        },
     ],
     "front.levels.golden.json": [
         {

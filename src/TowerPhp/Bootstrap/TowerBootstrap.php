@@ -9,6 +9,7 @@ use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
+use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
 use MeOwVERsE\TowerPhp\Application\Push\PushService;
@@ -104,6 +105,19 @@ final class TowerBootstrap
             $this->clock,
         );
 
+        // The registration and the administration of the users of the front (TOWER-M2 design
+        // 3.3). The service holds the rules of the users; the controller turns its answers into
+        // responses.
+        $users = new UserRegistrationService($this->accounts);
+
+        // The authentication of the human front users. The provider is replaceable: the local
+        // accounts are the first implementation of the boundary, and an OIDC, SAML or LDAP
+        // provider takes its place when a company deploys the tower.
+        //
+        // The same service is the credential of the front and one of the two credential planes
+        // of the operations on the users (design 8.3).
+        $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
+
         $controller = new TowerController(
             $this->repositories,
             $authentication,
@@ -115,16 +129,15 @@ final class TowerBootstrap
             $this->clock,
             $bootstrap,
             $bootstrapConfig,
+            $users,
+            $frontAuthentication,
         );
 
-        // The front of the tower (spec 9). The authentication provider of the human users is
-        // replaceable: the local accounts are the first implementation of the boundary, and an
-        // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
+        // The front of the tower (spec 9).
         //
         // The themes of the front are discovered from the directory of the themes, and the
         // options of the display are resolved out of the request and the cookies of the consent
         // (MCT-0029, TOWER-6-THEME).
-        $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
         $themes = $this->frontThemes();
         $panel = new FrontOptionsPanel();
         FrontStyles::useThemes($themes);

@@ -24,6 +24,47 @@ final class FrontUser
     public const ROLE_VIEWER = 'viewer';
 
     /**
+     * The role of a delegate owner. It owns its own actors (TOWER-M2 design 3.4).
+     *
+     * The role is the one the design adds to the existing ones: it sits on top of the worker, so
+     * a delegate owner may do everything a worker may do, and it manages its own actors.
+     */
+    public const ROLE_DELEGATE_OWNER = 'delegate-owner';
+
+    /**
+     * Every role the tower knows, in the order of the permission table of the design 3.5.
+     *
+     * The list is the whole set of the roles. The `boss` role is in the table of the permission,
+     * but it is not a role a registration may create: the second administrator is made by a
+     * promotion of a PATCH, not by a registration (design 3.3.1 and 3.4). The roles a
+     * registration may name are the ones of REGISTERABLE_ROLES.
+     */
+    public const ROLES = [
+        self::ROLE_BOSS,
+        self::ROLE_TOP_AUDITOR,
+        self::ROLE_DELEGATE_OWNER,
+        self::ROLE_AUDITOR,
+        self::ROLE_OPERATOR,
+        self::ROLE_WORKER,
+        self::ROLE_VIEWER,
+    ];
+
+    /**
+     * The roles a registration of a user may name.
+     *
+     * The list is the roles of the permission table of the design 3.5 without the `boss`: a
+     * registration never makes a second administrator (design 3.3.1 and 3.4).
+     */
+    public const REGISTERABLE_ROLES = [
+        self::ROLE_TOP_AUDITOR,
+        self::ROLE_DELEGATE_OWNER,
+        self::ROLE_AUDITOR,
+        self::ROLE_OPERATOR,
+        self::ROLE_WORKER,
+        self::ROLE_VIEWER,
+    ];
+
+    /**
      * @param string $userId The identity of the user inside the tower.
      * @param string $displayName The name the front shows for the user.
      * @param string $role The role of the user.
@@ -56,5 +97,40 @@ final class FrontUser
     public function mayAdminister(): bool
     {
         return $this->maySetVisibility();
+    }
+
+    /**
+     * Whether the user is an administrator of the tower (TOWER-M2 design 3.3).
+     *
+     * The administrator is the boss. The registration of the users and the list of the users are
+     * the doors of the administrator, and the other roles are refused with a 403
+     * `permission_denied` (design 3.3.1 and 3.5).
+     */
+    public function isAdministrator(): bool
+    {
+        return $this->role === self::ROLE_BOSS;
+    }
+
+    /**
+     * Whether a role is one the tower knows.
+     *
+     * @param string $role The name of the role.
+     */
+    public static function isKnownRole(string $role): bool
+    {
+        return in_array($role, self::ROLES, true);
+    }
+
+    /**
+     * Whether a role is one a registration of a user may name.
+     *
+     * The `boss` role is not one of them: a registration never makes an administrator
+     * (design 3.3.1 and 3.4).
+     *
+     * @param string $role The name of the role.
+     */
+    public static function isRegisterableRole(string $role): bool
+    {
+        return in_array($role, self::REGISTERABLE_ROLES, true);
     }
 }
