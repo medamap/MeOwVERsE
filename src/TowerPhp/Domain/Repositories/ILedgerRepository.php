@@ -33,6 +33,23 @@ interface ILedgerRepository
     public function findById(string $id): ?Entry;
 
     /**
+     * The entry that carries the given kind, the given identity key and the given content hash.
+     *
+     * The three of them are the identity of the content (spec 2.3): the kind tells the object the
+     * entry speaks of, the identity key tells which object it is, and the content hash tells
+     * whether the content is the same. The search covers the whole history of the ledger, because
+     * an old identity may be published again at any time (TOWER-9-REPUBLISH design 10, D-8).
+     *
+     * The oldest entry that matches is the answer: it is the one that carried the content when
+     * it came in, and its watermark is the one the tower reports for a duplicate of the content.
+     *
+     * @param string $kind The kind of the entry.
+     * @param string $identityKey The identity key of the entry.
+     * @param string $sha256 The content hash of the entry.
+     */
+    public function findByIdentityKey(string $kind, string $identityKey, string $sha256): ?Entry;
+
+    /**
      * Adds an entry to the ledger and assigns it the next watermark.
      *
      * The call is atomic with respect to the other writers of the same repository.

@@ -9,6 +9,7 @@ use MeOwVERsE\TowerPhp\Domain\Auth\AuthenticatedCaller;
 use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Entries\EntryKind;
+use MeOwVERsE\TowerPhp\Domain\Entries\IdentityKey;
 use MeOwVERsE\TowerPhp\Domain\Entries\RejectionReason;
 use MeOwVERsE\TowerPhp\Domain\Entries\TicketVersion;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
@@ -27,7 +28,14 @@ use MeOwVERsE\TowerPhp\Domain\Scope\Scope;
  * 3. the sha256 of the entry against the canonical form of its payload,
  * 4. the scope of the issuing node,
  * 5. the authority of the repository for the domain of the entry,
+ * 3'. the content idempotency, which is the duplicate of the content: the same kind, the same
+ *     identity key and the same content hash make no new entry,
  * 6. the state transition, which carries the expected version.
+ *
+ * The numbering of the content idempotency is not in the order of the sequence: it stands after
+ * the scope check and the authority check, because answering `duplicate` tells that the identity
+ * key of the entry is present in this repository, and that must not be told to an issuer that
+ * may not know of it.
  *
  * An entry that fails an earlier check is not evaluated by the later checks, and the reported
  * reason is the first failing check.
@@ -69,6 +77,8 @@ final class PushService
      * 3. the sha256 of the entry against the canonical form of its payload,
      * 4. the scope of the issuing node,
      * 5. the authority of the repository for the domain of the entry,
+     * 3'. the content idempotency, which comes after the scope check and the authority check and
+     *     before the name rules, the freeze and the state transition,
      * 6. the state transition, which carries the expected version.
      *
      * The shape of the entry itself is checked before the identity of the entry, because an entry
@@ -164,6 +174,20 @@ final class PushService
             }
         }
 
+        // 3'. The content idempotency. An entry of the same kind, of the same identity key and of
+        //     the same content hash is not recorded a second time: the tower makes no new entry
+        //     and answers `duplicate`, naming the entry that carries the content and carrying its
+        //     watermark. The head watermark does not move (spec 2.3 and 3.3).
+        //
+        //     The check comes after the scope check and the authority check, so that the tower
+        //     does not tell an issuer that an entry of this content exists when the issuer may
+        //     not know of it. The comparison itself needs the identity key, so answering
+        //     `duplicate` would tell that the key is present in this repository.
+        $duplicateOf = $this->duplicateOfContent($repository, $entry);
+        if ($duplicateOf !== null) {
+            return PushResult::duplicate($entry, (int) $duplicateOf->watermark, $duplicateOf->id);
+        }
+
         // The name rules of the tree (domain design 3.3).
         $nameConflict = $this->nameConflict($repository, $tree, $entry);
         if ($nameConflict !== null) {
@@ -211,6 +235,28 @@ final class PushService
 
         $accepted = $repository->append($entry);
         return PushResult::accepted($entry, (int) $accepted->watermark);
+    }
+
+    /**
+     * The entry that carries the same content as the given entry, or null when there is none.
+     *
+     * The identity of the content is the triple of the kind, the identity key and the content
+     * hash (spec 2.3). The identity key is defined per kind: a milestone is the pair of its
+     * domain id and its slug, a ticket is its ticket id and a domain is the domain id of its
+     * payload. A kind without a key has no key at all, so every entry of it is a new entry.
+     *
+     * The search covers the whole history of the ledger (TOWER-9-REPUBLISH design 10, D-8): an
+     * old identity may be published again at any time.
+     *
+     * @param Entry $entry The entry that is being inspected.
+     */
+    private function duplicateOfContent(ILedgerRepository $repository, Entry $entry): ?Entry
+    {
+        $identityKey = IdentityKey::of($entry);
+        if ($identityKey === null) {
+            return null;
+        }
+        return $repository->findByIdentityKey($entry->kind, $identityKey, $entry->sha256);
     }
 
     /**
