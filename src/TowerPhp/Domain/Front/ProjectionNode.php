@@ -78,4 +78,46 @@ final class ProjectionNode
         }
         return $wire;
     }
+
+    /**
+     * Builds a node out of its wire form (TOWER-10-FRONT-CACHE).
+     *
+     * @param array<string, mixed> $wire The wire form of the node.
+     *
+     * @return ProjectionNode|null The node, or null when the wire form is broken.
+     */
+    public static function fromWire(array $wire): ?self
+    {
+        $domainId = $wire['domain_id'] ?? null;
+        $slug = $wire['slug'] ?? null;
+        $displayName = $wire['display_name'] ?? null;
+        $path = $wire['path'] ?? null;
+        $state = $wire['state'] ?? null;
+        if (!is_string($domainId) || !is_string($slug) || !is_string($displayName)) {
+            return null;
+        }
+        if (!is_string($path) || !is_string($state)) {
+            return null;
+        }
+
+        $parent = $wire['parent_domain_id'] ?? null;
+        $mount = $wire['mount_repository'] ?? null;
+        $level = null;
+        $levelName = $wire['level'] ?? null;
+        if (is_string($levelName) && $levelName !== '') {
+            $level = DisclosureLevel::of($levelName);
+        }
+
+        return new self(
+            $domainId,
+            $slug,
+            $displayName,
+            is_string($parent) && $parent !== '' ? $parent : null,
+            $path,
+            $state,
+            is_string($mount) && $mount !== '' ? $mount : null,
+            true,
+            $level,
+        );
+    }
 }

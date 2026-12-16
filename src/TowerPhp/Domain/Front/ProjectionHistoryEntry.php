@@ -53,4 +53,31 @@ final class ProjectionHistoryEntry
         }
         return $wire;
     }
+
+    /**
+     * Builds an entry of the history out of its wire form (TOWER-10-FRONT-CACHE).
+     *
+     * @param array<string, mixed> $wire The wire form of the entry.
+     *
+     * @return ProjectionHistoryEntry|null The entry, or null when the wire form is broken.
+     */
+    public static function fromWire(array $wire): ?self
+    {
+        $id = $wire['id'] ?? null;
+        $status = $wire['status'] ?? null;
+        if (!is_string($id) || !is_string($status)) {
+            return null;
+        }
+
+        $actorId = $wire['actor_id'] ?? null;
+        $createdAt = $wire['created_at'] ?? null;
+
+        return new self(
+            $id,
+            $status,
+            is_string($actorId) && $actorId !== '' ? $actorId : null,
+            is_string($createdAt) && $createdAt !== '' ? $createdAt : null,
+            (int) ($wire['watermark'] ?? 0),
+        );
+    }
 }
