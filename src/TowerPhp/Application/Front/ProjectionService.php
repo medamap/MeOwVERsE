@@ -83,6 +83,15 @@ final class ProjectionService
             return $this->ticketProjection($repository, $tree, $target, $rules, $authenticated);
         }
 
+        // A milestone that is deleted is hidden from the front: its page answers a 404, exactly
+        // as the page of a node the rules do not publish answers one (TOWER-9-REPUBLISH design
+        // 9.3, D-9). The deletion is a system of its own, so the rule holds for the
+        // authenticated viewer too: the deletion hides the existence of the milestone, and not
+        // only the reading of it.
+        if ($target->isMilestone() && $this->isMilestoneDeleted($repository, $target->domainId, $target->milestoneSlug)) {
+            return null;
+        }
+
         $nodes = $this->nodes($repository, $tree, $target, $rules, $authenticated);
         $milestones = $this->milestones($repository, $tree, $target, $rules, $authenticated);
         $items = $this->items($repository, $tree, $target, $rules, $authenticated);
@@ -327,6 +336,19 @@ final class ProjectionService
         // The resolver has already made sure that only such a ticket answers the path, but the
         // ledger is the authority and it may have moved on: the binding is read again here.
         if ($target->rootTicket && $milestoneSlug !== null) {
+            return null;
+        }
+
+        // A milestone that is deleted hides the tickets below it, and the page of such a ticket
+        // answers a 404: the tower does not tell that the ticket exists (TOWER-9-REPUBLISH
+        // design 9.3, D-9). The deletion is a system of its own, so the rule holds for the
+        // authenticated viewer too.
+        if ($this->isBoundToDeletedMilestone(
+            $repository,
+            $this->deletedMilestones($repository),
+            $domainId,
+            $milestoneSlug,
+        )) {
             return null;
         }
 
@@ -621,6 +643,11 @@ final class ProjectionService
             if ($slug === '') {
                 continue;
             }
+            // A milestone that is deleted has no card: it is not part of the view of anyone, the
+            // authenticated viewer included (TOWER-9-REPUBLISH design 9.3).
+            if ($identity->boolOf('deleted')) {
+                continue;
+            }
             // The target may be a milestone: only that milestone itself is part of the view.
             if ($target->isMilestone()) {
                 if ($slug !== $target->milestoneSlug || $domainId !== $target->domainId) {
@@ -682,6 +709,7 @@ final class ProjectionService
         array $rules,
         bool $authenticated,
     ): array {
+        $deleted = $this->deletedMilestones($repository);
         $items = [];
         foreach ($repository->ticketIdentities() as $identity) {
             $ticketId = $identity->ticketId;
@@ -692,6 +720,11 @@ final class ProjectionService
                 continue;
             }
             $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
+            // A milestone that is deleted hides the tickets below it: a ticket never floats above
+            // a milestone that is gone (TOWER-9-REPUBLISH design 9.3).
+            if ($this->isBoundToDeletedMilestone($repository, $deleted, $domainId, $milestoneSlug)) {
+                continue;
+            }
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
             $state = $ticketId === null ? '' : $repository->stateOfTicket($ticketId);
 
@@ -775,6 +808,7 @@ final class ProjectionService
             return [];
         }
 
+        $deleted = $this->deletedMilestones($repository);
         $items = [];
         foreach ($repository->ticketIdentities() as $identity) {
             $ticketId = $identity->ticketId;
@@ -787,6 +821,12 @@ final class ProjectionService
             $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
             if ($milestoneSlug !== null) {
                 // The ticket carries a milestone: it belongs to the list of that milestone.
+                continue;
+            }
+            // A ticket that lives under a milestone that is deleted is hidden from the section
+            // too, so that the section never shows a ticket that the front hides elsewhere
+            // (TOWER-9-REPUBLISH design 9.3).
+            if ($this->isBoundToDeletedMilestone($repository, $deleted, $domainId, $milestoneSlug)) {
                 continue;
             }
             $labels = $ticketId === null ? [] : $repository->labelsOfTicket($ticketId);
@@ -880,6 +920,7 @@ final class ProjectionService
         $byStatus = [];
         $byMilestone = [];
         $byDomain = [];
+        $deleted = $this->deletedMilestones($repository);
 
         foreach ($repository->ticketIdentities() as $identity) {
             $ticketId = $identity->ticketId;
@@ -891,6 +932,13 @@ final class ProjectionService
             }
             $milestoneSlug = $ticketId === null ? null : $repository->milestoneOfTicket($ticketId);
             if ($target->isMilestone() && $milestoneSlug !== $target->milestoneSlug) {
+                continue;
+            }
+            // A milestone that is deleted hides the tickets below it, and the aggregates follow
+            // the identities that are shown: the ticket of a deleted milestone is not counted,
+            // and the key of that milestone leaves the `by_milestone` groups (TOWER-9-REPUBLISH
+            // design 9.3).
+            if ($this->isBoundToDeletedMilestone($repository, $deleted, $domainId, $milestoneSlug)) {
                 continue;
             }
 
@@ -1269,5 +1317,104 @@ final class ProjectionService
     {
         $value = $entry->payload['status'] ?? $entry->payload['state'] ?? null;
         return is_string($value) ? $value : '';
+    }
+
+    /**
+     * The map of the milestones that are deleted, keyed by their domain id and their slug.
+     *
+     * The mark of the deletion is the boolean `deleted` at the top of the payload of a
+     * milestone. The state of the deletion is the value of the newest entry that carries the
+     * mark, and the absence of the mark is the absence of the deletion (TOWER-9-REPUBLISH
+     * design 9.2). The map is built once for a projection, because every surface of the
+     * projection asks the same question of the same milestones.
+     *
+     * @param ILedgerRepository $repository The repository.
+     *
+     * @return array<string, bool> The deleted milestones, keyed by domain id and slug.
+     */
+    private function deletedMilestones(ILedgerRepository $repository): array
+    {
+        $deleted = [];
+        foreach ($repository->milestoneIdentities() as $identity) {
+            $domainId = $identity->domainId;
+            if ($domainId === null) {
+                continue;
+            }
+            $slug = $identity->slug ?? '';
+            if ($slug === '') {
+                continue;
+            }
+            if ($identity->boolOf('deleted')) {
+                $deleted[$domainId . "\0" . $slug] = true;
+            }
+        }
+        return $deleted;
+    }
+
+    /**
+     * Whether a milestone is deleted.
+     *
+     * A milestone that the ledger does not know is not deleted: the absence of the milestone is
+     * the absence of the deletion.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param string|null $domainId The domain the milestone is in.
+     * @param string|null $slug The slug of the milestone.
+     */
+    private function isMilestoneDeleted(
+        ILedgerRepository $repository,
+        ?string $domainId,
+        ?string $slug,
+    ): bool {
+        if ($domainId === null || $domainId === '' || $slug === null || $slug === '') {
+            return false;
+        }
+        $identity = $repository->milestoneIdentity($domainId, $slug);
+        if ($identity === null) {
+            return false;
+        }
+        return $identity->boolOf('deleted');
+    }
+
+    /**
+     * Whether the milestone a ticket is bound to is deleted.
+     *
+     * The binding of a ticket is its current milestone: the milestone of the newest entry of the
+     * ticket that carries one (MCT-0035). A ticket that carries no milestone belongs to no
+     * milestone, and a milestone that is not deleted does not hide it.
+     *
+     * A deleted milestone hides the tickets below it too, so that a ticket never floats above
+     * a milestone that is gone (TOWER-9-REPUBLISH design 9.3).
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param array<string, bool> $deleted The map of the deleted milestones.
+     * @param string|null $domainId The domain the ticket is in.
+     * @param string|null $milestoneSlug The milestone the ticket is bound to.
+     */
+    private function isBoundToDeletedMilestone(
+        ILedgerRepository $repository,
+        array $deleted,
+        ?string $domainId,
+        ?string $milestoneSlug,
+    ): bool {
+        if ($milestoneSlug === null || $milestoneSlug === '') {
+            return false;
+        }
+        if ($domainId !== null && $domainId !== '' && isset($deleted[$domainId . "\0" . $milestoneSlug])) {
+            return true;
+        }
+        // The domain of the ticket may be unknown, or the milestone may live in another domain
+        // than the one the ticket is in. The map is asked about every milestone of the
+        // repository in that case, so that the answer does not depend on the order of the
+        // questions.
+        foreach ($repository->milestoneIdentities() as $identity) {
+            if (($identity->slug ?? '') !== $milestoneSlug) {
+                continue;
+            }
+            if ($identity->boolOf('deleted')) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -131,6 +131,36 @@ final class LedgerIdentity
     }
 
     /**
+     * The boolean a field of the identity holds, or false when no entry carries it.
+     *
+     * The rule is the one of `textOf()`: the newest entry that carries the field wins, and an
+     * entry that omits the field does not erase it. The field is read only when it carries a
+     * boolean: a value of another type is not a boolean and does not carry the field.
+     *
+     * The mark of the deletion of a milestone is read this way (TOWER-9-REPUBLISH design 9.2):
+     * the state of the deletion is the value of the newest entry that carries the mark, and the
+     * absence of the mark is the absence of the deletion.
+     *
+     * @param string $name The name of the field in the payload of an entry.
+     */
+    public function boolOf(string $name): bool
+    {
+        $entries = $this->entries;
+        // The newest first. The entries of an identity are held oldest first.
+        usort(
+            $entries,
+            static fn (Entry $left, Entry $right): int => (int) $right->watermark <=> (int) $left->watermark,
+        );
+        foreach ($entries as $entry) {
+            $value = $entry->payload[$name] ?? null;
+            if (is_bool($value)) {
+                return $value;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The labels the identity holds, or an empty list when it carries none.
      *
      * The labels are carried by the entries of the identity. Every entry that carries labels
