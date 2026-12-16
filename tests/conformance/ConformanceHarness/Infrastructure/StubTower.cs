@@ -843,13 +843,13 @@ public sealed class StubTower : IDisposable
         }
 
         // The credential of the human front decides whether the answer is the public projection
-        // or the full view. The reference tower knows one session token.
+        // or the full view. The reference tower knows one session token per stage.
         var token = context.Request.Headers["Authorization"]?.Replace("Bearer ", "") ?? "";
-        var authenticated = token == FrontSessionToken;
+        var viewer = ViewerOf(token);
 
         // The level of the target: the level of the domain or the milestone it addresses, and the
         // most open level among the members for the top of the repository.
-        var targetLevel = TargetLevel(ledger, target, authenticated);
+        var targetLevel = TargetLevel(ledger, target, viewer);
 
         // A ticket below `summary_open` has no page: a path that addresses it directly answers a
         // 404.
@@ -874,7 +874,7 @@ public sealed class StubTower : IDisposable
             var labels = LabelsOf(ledger, target.TicketId);
             var milestone = MilestoneOf(ledger, target.TicketId);
             var raw = RawLevel(ledger, ticketDomain, target.TicketId, labels, milestone);
-            var effective = EffectiveLevel(raw, authenticated);
+            var effective = EffectiveLevel(raw, viewer.Authenticated, StageOf(viewer));
             if (!ShowsLists(effective))
             {
                 Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
@@ -890,6 +890,44 @@ public sealed class StubTower : IDisposable
         {
             Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
             return;
+        }
+
+        // A milestone below `summary_open` has no page: the page of a milestone carries the list
+        // of its tickets and its note, and the viewers whose cap is below the lists reach neither.
+        // The front must not tell that the milestone exists.
+        if (target.Kind == "milestone")
+        {
+            var milestoneRaw = RawLevel(ledger, target.DomainId, null, null, target.Milestone);
+            var milestoneLevel = EffectiveLevel(milestoneRaw, viewer.Authenticated, StageOf(viewer));
+            if (!ShowsLists(milestoneLevel))
+            {
+                Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
+        }
+
+        // `private` is the cut of the visibility: the node does not appear at all, and no stage
+        // exceeds it. The administrators are outside the stages and see the whole repository, so
+        // the private node answers them the full view.
+        //
+        // The rule applies to the targets a path addressed with a sigil (a milestone and a
+        // ticket). The bare route of a domain keeps the behaviour the conformance suite locks: the
+        // view of a domain that is not published answers with the published part of the subtree
+        // below it.
+        if (!viewer.Administrator && target.Kind is "milestone" or "ticket")
+        {
+            var privateRaw = target.Kind switch
+            {
+                "milestone" => RawLevel(ledger, target.DomainId, null, null, target.Milestone),
+                "ticket" => RawLevel(ledger, target.DomainId, target.TicketId,
+                    LabelsOf(ledger, target.TicketId!), MilestoneOf(ledger, target.TicketId!)),
+                _ => "full_open"
+            };
+            if (privateRaw == "private")
+            {
+                Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
         }
 
         var projection = new JsonObject
@@ -922,13 +960,17 @@ public sealed class StubTower : IDisposable
 
         var withheld = false;
 
+        // The vitals name no node: the tree of the domains carries the names of the domains, so it
+        // is empty for the viewers whose cap shows no name (the anonymous viewer and the stage 1
+        // and 2 alike).
         foreach (var node in ledger.Domains)
         {
             if (!IsBelowTarget(ledger, node, target)) continue;
             var raw = RawLevel(ledger, node.DomainId, null, null, null);
-            var level = EffectiveLevel(raw, authenticated);
-            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            var level = EffectiveLevel(raw, viewer.Authenticated, StageOf(viewer));
+            if (IsWithheld(raw, level, viewer.Authenticated)) withheld = true;
             if (level == "private") continue;
+            if (!ShowsNames(level)) continue;
             var wire = new JsonObject
             {
                 ["domain_id"] = node.DomainId,
@@ -956,9 +998,13 @@ public sealed class StubTower : IDisposable
             if (node is null || !IsBelowTarget(ledger, node, target)) continue;
             if (target.Kind == "milestone" && (slug != target.Milestone || domainId != target.DomainId)) continue;
             var raw = RawLevel(ledger, domainId, null, null, slug);
-            var level = EffectiveLevel(raw, authenticated);
-            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            var level = EffectiveLevel(raw, viewer.Authenticated, StageOf(viewer));
+            if (IsWithheld(raw, level, viewer.Authenticated)) withheld = true;
             if (level == "private") continue;
+            // The card of a milestone carries the name of the milestone. The vitals and the stage 2
+            // show no name, so the card is empty for them. The rate of the milestone is carried by
+            // the aggregates instead (the `by_milestone` group).
+            if (!ShowsNames(level)) continue;
             var wire = new JsonObject
             {
                 ["slug"] = slug,
@@ -972,7 +1018,7 @@ public sealed class StubTower : IDisposable
             // no note, on no level. The note itself is the one of the newest entry of the
             // milestone that carries one.
             if (target.Kind == "milestone" && slug == target.Milestone
-                && authenticated && level == "full_open" && identity.TextOf("note") is { } note)
+                && viewer.Authenticated && level == "full_open" && identity.TextOf("note") is { } note)
                 wire["note"] = note;
             milestones.Add(wire);
         }
@@ -1002,8 +1048,8 @@ public sealed class StubTower : IDisposable
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
             var raw = RawLevel(ledger, domainId, ticketId, labels, milestone);
-            var level = EffectiveLevel(raw, authenticated);
-            if (IsWithheld(raw, level, authenticated)) withheld = true;
+            var level = EffectiveLevel(raw, viewer.Authenticated, StageOf(viewer));
+            if (IsWithheld(raw, level, viewer.Authenticated)) withheld = true;
             if (level == "private") continue;
             if (!ShowsLists(level)) continue;
             if (target.Kind == "milestone" && milestone != target.Milestone) continue;
@@ -1028,7 +1074,7 @@ public sealed class StubTower : IDisposable
             // no instruction, on no level. The instruction itself is the one of the newest entry
             // of the ticket that carries it, the carried-field semantics of the state.
             if (target.Kind == "ticket" && ticketId == target.TicketId
-                && authenticated && level == "full_open"
+                && viewer.Authenticated && level == "full_open"
                 && InstructionOf(ledger, ticketId) is { } instruction)
                 wire["instruction"] = instruction;
             items.Add(wire);
@@ -1053,7 +1099,7 @@ public sealed class StubTower : IDisposable
 
                 var labels = LabelsOf(ledger, ticketId);
                 var raw = RawLevel(ledger, domainId, ticketId, labels, null);
-                var level = EffectiveLevel(raw, authenticated);
+                var level = EffectiveLevel(raw, viewer.Authenticated, StageOf(viewer));
                 if (level == "private") continue;
                 if (!ShowsLists(level)) continue;
 
@@ -1081,9 +1127,17 @@ public sealed class StubTower : IDisposable
         // subtree, whatever the levels below it are, and the private tickets are excluded from
         // the aggregates of the viewers who may not see them. The counts follow the identities:
         // a ticket that was published again is counted once.
+        //
+        // The aggregates are computed in full and cut afterwards, so that nothing is missed: the
+        // vitals carry the four numbers only (the total, the completed count, the cancelled count
+        // and the clear rate), and the breakdown by status, by milestone and by domain is cut away
+        // (TOWER-11-DISCLOSURE-STAGES).
         var total = 0;
         var completed = 0;
         var cancelled = 0;
+        var byStatus = new Dictionary<string, int>(StringComparer.Ordinal);
+        var byMilestone = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        var byDomain = new Dictionary<string, int[]>(StringComparer.Ordinal);
         foreach (var identity in TicketIdentities(ledger))
         {
             var ticketId = identity.TicketId;
@@ -1100,34 +1154,116 @@ public sealed class StubTower : IDisposable
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
             var raw = RawLevel(ledger, domainId, ticketId, labels, milestone);
-            if (raw == "private" && !authenticated) continue;
+            if (raw == "private" && !viewer.Authenticated) continue;
 
             total++;
             var state = StateOf(ledger, ticketId);
             if (state == "accepted") completed++;
             if (state == "cancelled") cancelled++;
+
+            var statusKey = state.Length > 0 ? state : "unknown";
+            byStatus[statusKey] = byStatus.TryGetValue(statusKey, out var statusCount) ? statusCount + 1 : 1;
+
+            // The group of the milestone. The tickets that carry no milestone belong to no
+            // milestone, so they are in no group of `by_milestone`.
+            if (milestone is not null)
+            {
+                if (!byMilestone.TryGetValue(milestone, out var milestoneCounts))
+                {
+                    milestoneCounts = new int[3];
+                    byMilestone[milestone] = milestoneCounts;
+                }
+                milestoneCounts[0]++;
+                if (state == "accepted") milestoneCounts[1]++;
+                if (state == "cancelled") milestoneCounts[2]++;
+            }
+
+            var domainKey = domainId ?? "";
+            if (!byDomain.TryGetValue(domainKey, out var domainCounts))
+            {
+                domainCounts = new int[3];
+                byDomain[domainKey] = domainCounts;
+            }
+            domainCounts[0]++;
+            if (state == "accepted") domainCounts[1]++;
+            if (state == "cancelled") domainCounts[2]++;
         }
-        projection["totals"] = new JsonObject
+
+        var totals = new JsonObject
         {
             ["total"] = total,
             ["completed"] = completed,
             ["cancelled"] = cancelled
         };
 
+        // The clear rate is part of the vitals: it is the number the reader of the public view
+        // comes for (the definition of the house: the completed count divided by the total count
+        // minus the cancelled count).
+        totals["clear_rate"] = ClearRate(total, completed, cancelled);
+
+        // The breakdown is carried by the viewers whose cap shows the content of the node. The
+        // stage 2 sees the rate of every milestone (that is the reason it exists) and nothing else:
+        // the counts by status and the counts by domain are content, not rates. The stage 3 and the
+        // administrators see the whole breakdown.
+        var seesBreakdown = ShowsNames(targetLevel);
+        var seesMilestoneRates = ShowsRates(targetLevel);
+        if (seesBreakdown)
+        {
+            var statusGroups = new JsonObject();
+            foreach (var group in byStatus.OrderBy(group => group.Key, StringComparer.Ordinal))
+                statusGroups[group.Key] = group.Value;
+            totals["by_status"] = statusGroups;
+
+            var domainGroups = new JsonObject();
+            foreach (var group in byDomain.OrderBy(group => group.Key, StringComparer.Ordinal))
+                domainGroups[group.Key] = GroupOf(group.Value, seesMilestoneRates);
+            totals["by_domain"] = domainGroups;
+        }
+        if (seesBreakdown || seesMilestoneRates)
+        {
+            var milestoneGroups = new JsonObject();
+            foreach (var group in byMilestone.OrderBy(group => group.Key, StringComparer.Ordinal))
+                milestoneGroups[group.Key] = GroupOf(group.Value, seesMilestoneRates);
+            totals["by_milestone"] = milestoneGroups;
+        }
+
+        projection["totals"] = totals;
+
         projection["complete"] = !withheld;
         Write(context.Response, 200, projection);
     }
 
     /// <summary>
+    /// The group of the aggregates: the total, the completed count, the cancelled count and, when
+    /// the viewer sees the rates, the clear rate of the group.
+    /// </summary>
+    private static JsonObject GroupOf(int[] counts, bool withRate) =>
+        withRate
+            ? new JsonObject
+            {
+                ["total"] = counts[0],
+                ["completed"] = counts[1],
+                ["cancelled"] = counts[2],
+                ["clear_rate"] = ClearRate(counts[0], counts[1], counts[2])
+            }
+            : new JsonObject
+            {
+                ["total"] = counts[0],
+                ["completed"] = counts[1],
+                ["cancelled"] = counts[2]
+            };
+
+    /// <summary>
     /// The level of the target of the front request. The top of the repository takes the most
     /// open level among the members it holds.
     /// </summary>
-    private string TargetLevel(Ledger ledger, FrontTarget target, bool authenticated)
+    private string TargetLevel(Ledger ledger, FrontTarget target, FrontViewer viewer)
     {
+        var stage = StageOf(viewer);
         if (target.Kind == "domain" && target.DomainId is not null)
-            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, null), authenticated);
+            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, null), viewer.Authenticated, stage);
         if (target.Kind == "milestone" && target.DomainId is not null && target.Milestone is not null)
-            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, target.Milestone), authenticated);
+            return EffectiveLevel(RawLevel(ledger, target.DomainId, null, null, target.Milestone), viewer.Authenticated, stage);
         if (target.Kind == "ticket" && target.TicketId is not null)
         {
             var entry = ledger.Entries.FirstOrDefault(candidate =>
@@ -1136,13 +1272,13 @@ public sealed class StubTower : IDisposable
                 ?? (ledger.TicketDomains.TryGetValue(target.TicketId, out var known) ? known : null);
             var labels = LabelsOf(ledger, target.TicketId);
             var milestone = MilestoneOf(ledger, target.TicketId);
-            return EffectiveLevel(RawLevel(ledger, domainId, target.TicketId, labels, milestone), authenticated);
+            return EffectiveLevel(RawLevel(ledger, domainId, target.TicketId, labels, milestone), viewer.Authenticated, stage);
         }
 
         var mostOpen = "private";
         foreach (var node in ledger.Domains)
         {
-            var level = EffectiveLevel(RawLevel(ledger, node.DomainId, null, null, null), authenticated);
+            var level = EffectiveLevel(RawLevel(ledger, node.DomainId, null, null, null), viewer.Authenticated, stage);
             if (Array.IndexOf(DisclosureLadder, level) > Array.IndexOf(DisclosureLadder, mostOpen)) mostOpen = level;
         }
         return mostOpen;
@@ -1163,17 +1299,56 @@ public sealed class StubTower : IDisposable
     /// <summary>Whether the level shows the lists of the nodes.</summary>
     private static bool ShowsLists(string level) => Array.IndexOf(DisclosureLadder, level) >= Array.IndexOf(DisclosureLadder, "summary_open");
 
-    /// <summary>Whether a node is withheld from the viewer in part or in whole.</summary>
+    /// <summary>
+    /// Whether a node is withheld from the viewer in part or in whole.
+    ///
+    /// The cap of the vitals withholds the lists and the rates from the viewer, so the view is
+    /// never complete for the anonymous viewer and for the account of stage 1.
+    /// </summary>
     private static bool IsWithheld(string raw, string level, bool authenticated)
     {
         if (level == "private") return !authenticated;
         if (!ShowsLists(level)) return true;
+        if (!ShowsRates(level)) return true;
         if (!authenticated && raw == "full_open") return true;
         return false;
     }
 
     /// <summary>The token of the session of the human front that the reference tower knows.</summary>
     private const string FrontSessionToken = "front-session-boss";
+
+    /// <summary>
+    /// The viewer of a front request: the stage of the account and whether it is an
+    /// administrator.
+    ///
+    /// The stage is an attribute of the front account (TOWER-11-DISCLOSURE-STAGES). The roles of
+    /// the administrators are outside the stages: the boss and the top audit see the node at its
+    /// own level, whatever the stage of the account says.
+    /// </summary>
+    private sealed record FrontViewer(bool Authenticated, string? Stage, bool Administrator);
+
+    /// <summary>
+    /// The viewer the session token of the request names.
+    ///
+    /// The reference tower knows one session token per stage. A token it does not know is the
+    /// anonymous viewer, exactly as a request without a credential is.
+    /// </summary>
+    private static FrontViewer ViewerOf(string token) => token switch
+    {
+        FrontSessionToken => new FrontViewer(true, null, true),
+        "front-session-stage-one" => new FrontViewer(true, "1", false),
+        "front-session-stage-two" => new FrontViewer(true, "2", false),
+        "front-session-stage-three" => new FrontViewer(true, "3", false),
+        _ => new FrontViewer(false, null, false)
+    };
+
+    /// <summary>
+    /// The stage of the account of the viewer, or null when the viewer is outside the stages.
+    ///
+    /// The administrator roles are outside the stages, so their stage is null and no cap of the
+    /// stage applies to them.
+    /// </summary>
+    private static string? StageOf(FrontViewer viewer) => viewer.Administrator ? null : viewer.Stage;
 
     /// <summary>The resolved target of a front request.</summary>
     private sealed record FrontTarget(string Kind, string Repository, string Path, string? DomainId,
@@ -1807,16 +1982,81 @@ public sealed class StubTower : IDisposable
 
     /// <summary>
     /// The level of a node as the viewer sees it. The anonymous viewer never sees more than
-    /// `summary_open`, whatever the level says.
+    /// `full_closed` (the vitals), whatever the level says.
+    ///
+    /// The cap of the viewer is the stage of the account (TOWER-11-DISCLOSURE-STAGES). The stage
+    /// and the level of the rule are two different things: the rule says how open a node is, the
+    /// stage says who may see how much of it, and the more closed side of the two wins.
     /// </summary>
-    internal static string EffectiveLevel(string level, bool authenticated)
+    internal static string EffectiveLevel(string level, bool authenticated, string? stage = null)
     {
-        if (level == "private") return authenticated ? "summary_open" : "private";
-        if (authenticated) return level;
-        var capped = "summary_open";
-        return Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, capped)
+        // `private` is not a level of the ladder: it is the cut of the visibility. The
+        // administrator roles are outside the stages and see the whole repository, so the private
+        // node is shown to them as the full view. No stage exceeds it: the stage 3 does not open a
+        // private node either.
+        if (level == "private") return authenticated && CapOfStage(stage) is null ? "summary_open" : "private";
+        if (authenticated)
+        {
+            // The administrator roles are outside the stages: the boss and the top audit see the
+            // node at its own level, whatever the stage of the account says. A stage of null is
+            // the stage of an administrator, and it caps nothing.
+            var cap = CapOfStage(stage);
+            if (cap is null) return level;
+            return Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, cap)
+                ? level
+                : cap;
+        }
+        var anonymousCap = "full_closed";
+        return Array.IndexOf(DisclosureLadder, level) < Array.IndexOf(DisclosureLadder, anonymousCap)
             ? level
-            : capped;
+            : anonymousCap;
+    }
+
+    /// <summary>
+    /// The cap of the stage of an account, or null when the stage does not cap anything.
+    ///
+    /// The stage is an attribute of the front account. The stage 1 (the default, and the account
+    /// without a stage) is capped at the vitals, exactly as the anonymous viewer is: the boss
+    /// ruling of 2026-12-16. The stage 2 is capped at `progress_open` (the rates, no lists) and
+    /// the stage 3 at `full_open` (the instruction and the note). A null stage is the stage of an
+    /// administrator, which is outside the stages and caps nothing.
+    /// </summary>
+    internal static string? CapOfStage(string? stage) => stage switch
+    {
+        null => null,
+        "1" => "full_closed",
+        "2" => "progress_open",
+        "3" => "full_open",
+        // A stage the tower does not know fails closed to the stage 1.
+        _ => "full_closed"
+    };
+
+    /// <summary>
+    /// Whether the level shows the names of the nodes: the cards of the milestones and the tree of
+    /// the domains.
+    ///
+    /// The vitals name no node: the milestone card carries the name of the milestone and the
+    /// domain tree carries the name of the domain. The stage 2 sees the rates only, so it sees no
+    /// name either. The names come with the lists, so the level that shows the lists shows the
+    /// names.
+    /// </summary>
+    private static bool ShowsNames(string level) =>
+        Array.IndexOf(DisclosureLadder, level) >= Array.IndexOf(DisclosureLadder, "summary_open");
+
+    /// <summary>Whether the level shows the rates of the nodes.</summary>
+    private static bool ShowsRates(string level) =>
+        Array.IndexOf(DisclosureLadder, level) >= Array.IndexOf(DisclosureLadder, "progress_open");
+
+    /// <summary>
+    /// The clear rate of a group of tickets: the completed count divided by the total count minus
+    /// the cancelled count (the definition of the house). The denominator of zero gives a rate of
+    /// zero, and no exception is thrown.
+    /// </summary>
+    private static double ClearRate(int total, int completed, int cancelled)
+    {
+        var living = total - cancelled;
+        if (living <= 0) return 0.0;
+        return (double)completed / living;
     }
 
     /// <summary>The parent domain id of a domain in the reference tree.</summary>

@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.7.1",
+  "conformance_version": "1.8.0",
   "fixture_id": "front.levels.golden",
   "title": "The disclosure levels of the front: the vitals, the rates, the lists and the full text",
   "spec_refs": [
@@ -63,6 +63,26 @@
         "id": "tower-milestone-deleted-mark-v1",
         "item": "The mark of the deletion is the boolean `deleted` at the top of the payload of a milestone. The closed state of the client is not the ground of it (a milestone that was completed and closed stays in the history): the ground is the list of the slugs of the publisher of the CSCP (`MewMew/tower-milestone-deleted.json`), and the first set of it is M8〜M16・M18. The set belongs to the publisher: the tower reads the mark and nothing else.",
         "decided_in": "conformance.md#第7章-712"
+      },
+      {
+        "id": "tower-front-anonymous-vitals-cap-v1",
+        "item": "The cap of the anonymous viewer is `full_closed`: the anonymous projection carries the vitals only (`totals.total`, `totals.completed`, `totals.cancelled` and `totals.clear_rate`), `domains`, `milestones` and `items` are empty, and `totals.by_status`, `totals.by_milestone` and `totals.by_domain` are not carried. The rule of the node does not lift the cap: a node whose rule is `full_open` is not seen by the anonymous viewer beyond the vitals.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-clear-rate-v1",
+        "item": "The clear rate is the completed count divided by the total count minus the cancelled count (the definition of the house). Its type is a real number between 0 and 1, it is not rounded, and it is 0 when the denominator is 0. The percentage of the HTML is the existing one: `floor(completed * 100 / (total - cancelled))`.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-account-stage-v1",
+        "item": "The stage is an attribute of the front account (the column `stage` of `front_accounts`). Its values are '1' (the default, the same as `NULL`), '2' and '3'. The cap of the stage 2 is `progress_open`, the cap of the stage 3 is `full_open`, and the cap of the stage 1 is `full_closed` (the vitals, like the anonymous viewer). The cap is composed with the level of the rule and the more closed side wins. `private` is not exceeded by the stage 3. The authenticated account without a stage is the stage 1.",
+        "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-front-stage-role-exclusion-v1",
+        "item": "The roles of the administrators (`boss` and `top-auditor`) are outside the stages. A stage is not a permission but an attribute of the way of seeing. Only an administrator may change a stage (the member `stage` of `POST /api/v1/users` and the member `stage` of `PATCH /api/v1/users/{user_name}`). A stage the tower does not know is refused with the status 400 and the reason `invalid_stage`.",
+        "decided_in": "conformance.md#第7章-714"
       }
     ]
   },
@@ -810,6 +830,314 @@
             "value": "full_open"
           },
           "sha256": "19ec3305e109be92394bbfa186b19dd0dc9ba5a762d118a8ed7d4ae6ac7e31dd"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d90",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Vitals",
+            "domain_id": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "vitals",
+            "state": "active"
+          },
+          "sha256": "18c3635afe40d5ad1d762a8ba34a7b50e46187efae1b385c4f111469cb62ae9a"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d91",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "a486d96e3577a9be8de36b4b31d68f69e3badf6e575d355bd2a91b13271338ca"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d92",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the accepted ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "vitals"
+            ],
+            "status": "accepted",
+            "title": "The accepted ticket of the vitals domain"
+          },
+          "sha256": "18db6303f68b3a7e94f1ac749d8cb848f7cabeb0bd622c0617cef3d231952c3b",
+          "ticket_id": "LEVELS-0013"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d93",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the cancelled ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "vitals"
+            ],
+            "status": "cancelled",
+            "title": "The cancelled ticket of the vitals domain"
+          },
+          "sha256": "b31dd823022b150c9a4aad29c04f65de439fb502337e853018c5dbeb5ea34fb8",
+          "ticket_id": "LEVELS-0014"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d94",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the new ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "vitals"
+            ],
+            "status": "new",
+            "title": "The new ticket of the vitals domain"
+          },
+          "sha256": "29daef46c9c90c17cc2538aba5d5b532eca87cff4d37ad0d26c11f77baf8bdc3",
+          "ticket_id": "LEVELS-0015"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d95",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-dddd-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the other new ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "vitals"
+            ],
+            "status": "new",
+            "title": "The other new ticket of the vitals domain"
+          },
+          "sha256": "2e4bc5077781b43b19c31784d95ffae7ff27fe98c806fa340bdafa1bf511e684",
+          "ticket_id": "LEVELS-0016"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d96",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Cancelled",
+            "domain_id": "018f4c40-dddd-1111-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "cancelled",
+            "state": "active"
+          },
+          "sha256": "57158bb2f916e93cb2308ed101ae75c5c8a96432312dfff7d7faf4433bf2cb81"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d97",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-dddd-1111-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "53e2a6bbdee7db545a6abafcc31a8c963f0f963876be2c6c123de502e4715e14"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3d98",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-dddd-1111-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the only ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "cancelled"
+            ],
+            "status": "cancelled",
+            "title": "The only ticket of the cancelled domain"
+          },
+          "sha256": "bc0d96be40b9aad8bbfcc596defedc9c88e848cae5d66d603a8bb8eb4bec09b6",
+          "ticket_id": "LEVELS-0017"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3da",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Stages",
+            "domain_id": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "stages",
+            "state": "active"
+          },
+          "sha256": "6f2b727a41c70dcc347c5c81a54054e50185c7043c396201b9703fb4a02e9e96"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3db",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "full_open"
+          },
+          "sha256": "fa11bc2196ebb120785821843df601a247cd375f32d55e229a94bf69588aa9fe"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3dc",
+          "kind": "milestone",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "display_name": "Stage milestone",
+            "domain_id": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61",
+            "note": "The note of the stage milestone: FIXTURELEVELMARKER-4c1e7a",
+            "slug": "sg1",
+            "title": "Stage milestone"
+          },
+          "sha256": "d645dd47251c0a87f5cb8d54a6ffd3b115ca2b9f5d8372f8ed94bc7427370c4f"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3dd",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the stage ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "stages"
+            ],
+            "milestone": "sg1",
+            "status": "accepted",
+            "title": "The accepted ticket of the stage milestone"
+          },
+          "sha256": "c479ddeb6011cd49904887d27192e7eb927396b4dd00bbd2587aef5a892af85a",
+          "ticket_id": "LEVELS-0018"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3de",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the other stage ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "stages"
+            ],
+            "milestone": "sg1",
+            "status": "new",
+            "title": "The new ticket of the stage milestone"
+          },
+          "sha256": "4a487527ef04980358d4719b36d4a696a47a52b8b2a69b1a6ee1d1bf1b9e191a",
+          "ticket_id": "LEVELS-0019"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3df",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-eeee-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the loose stage ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "stages"
+            ],
+            "status": "new",
+            "title": "The ticket of the stages domain that carries no milestone"
+          },
+          "sha256": "3447c52dc8a8a339153e99bf5bc6c8090429e75674828716d1e2acd819fb2e27",
+          "ticket_id": "LEVELS-0020"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3e0",
+          "kind": "domain",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "authority_repository": "levels.mewmew",
+            "display_name": "Hidden",
+            "domain_id": "018f4c40-ffff-7a3e-9c55-2b8e1f0d3d61",
+            "parent_domain_id": "018f4c40-0000-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "hidden",
+            "state": "active"
+          },
+          "sha256": "5e31779e10765df55272974d11c23b6ab43af82ba2a396b623028fa19628c234"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3e1",
+          "kind": "visibility-rule",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "subject": {
+              "type": "domain",
+              "value": "018f4c40-ffff-7a3e-9c55-2b8e1f0d3d61"
+            },
+            "value": "private"
+          },
+          "sha256": "6eb94024e69ec3831c7895d0af39b04a500a5b6645d01f324d22a1d2ec60e146"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3e2",
+          "kind": "milestone",
+          "actor_id": "actor:boss",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "display_name": "Hidden milestone",
+            "domain_id": "018f4c40-ffff-7a3e-9c55-2b8e1f0d3d61",
+            "slug": "hm1",
+            "title": "Hidden milestone"
+          },
+          "sha256": "98a10c392d4178af132d5b16deddd22ccb8ced2459c85625df04fa12e13adfe2"
+        },
+        {
+          "id": "018f4c41-0000-7a3e-9c55-2b8e1f0d3e3",
+          "kind": "ticket",
+          "actor_id": "actor:operator:kk",
+          "created_at": "2026-12-16T00:00:00.000Z",
+          "payload": {
+            "domain_id": "018f4c40-ffff-7a3e-9c55-2b8e1f0d3d61",
+            "instruction": "The instruction of the hidden ticket: FIXTURELEVELMARKER-4c1e7a",
+            "kind": "implement",
+            "labels": [
+              "hidden"
+            ],
+            "milestone": "hm1",
+            "status": "new",
+            "title": "The ticket of the hidden milestone"
+          },
+          "sha256": "061c743b47e845e2254c0391c9919d1bbde2343f0db50a0313e3b81444b62a00",
+          "ticket_id": "LEVELS-0021"
         }
       ]
     }
@@ -818,7 +1146,7 @@
     {
       "case_id": "front.levels.full_closed.shows_the_vitals_only",
       "case_type": "levels",
-      "note": "A node at `full_closed` shows the aggregates only: the total, the completed count and the cancelled count. It shows no list of tickets, no rate and no text.",
+      "note": "A node at `full_closed` shows the aggregates only: the total, the completed count and the cancelled count, and the clear rate. It shows no list of tickets, no card of a milestone, no breakdown and no text. The milestone card is gone: the vitals do not name the milestones.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/closed?format=json"
@@ -843,8 +1171,29 @@
           },
           {
             "path": "$.milestones",
-            "op": "array_contains_slug",
+            "op": "array_excludes_slug",
             "value": "cm1"
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.totals.by_status",
+            "op": "absent"
+          },
+          {
+            "path": "$.totals.by_milestone",
+            "op": "absent"
+          },
+          {
+            "path": "$.totals.by_domain",
+            "op": "absent"
+          },
+          {
+            "path": "$.totals.clear_rate",
+            "op": "present"
           },
           {
             "path": "$.complete",
@@ -857,10 +1206,29 @@
     {
       "case_id": "front.levels.full_closed.hides_the_ticket_of_the_milestone",
       "case_type": "levels",
-      "note": "The ticket of a milestone at `full_closed` is not listed: it contributes its counts to the aggregates of its subtree and nothing else.",
+      "note": "The page of a milestone is below the cap of the vitals: the anonymous viewer answers a 404 and does not see the ticket of the milestone either.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/closed@cm1?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.progress_open.shows_the_rates",
+      "case_type": "levels",
+      "note": "The rates are seen by the account of stage 2, whose cap is `progress_open`. The anonymous viewer is capped at the vitals, so it sees neither the rate of the node nor the list of the tickets.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/progress?format=json"
       },
       "expect": {
         "status": 200,
@@ -878,41 +1246,12 @@
           {
             "path": "$.items",
             "op": "array_excludes_ticket",
-            "value": "LEVELS-0001"
+            "value": "LEVELS-0002"
           },
           {
             "path": "$.items",
             "op": "array_length",
-            "value": "0"
-          }
-        ]
-      }
-    },
-    {
-      "case_id": "front.levels.progress_open.shows_the_rates",
-      "case_type": "levels",
-      "note": "A node at `progress_open` shows the aggregates and the progress rate, and it shows no ticket list.",
-      "request": {
-        "method": "GET",
-        "path": "/levels.mewmew/progress?format=json"
-      },
-      "expect": {
-        "status": 200,
-        "assertions": [
-          {
-            "path": "$.target.level",
-            "op": "equals",
-            "value": "progress_open"
-          },
-          {
-            "path": "$.totals.total",
-            "op": "equals",
-            "value": "1"
-          },
-          {
-            "path": "$.items",
-            "op": "array_excludes_ticket",
-            "value": "LEVELS-0002"
+            "value": 0
           },
           {
             "path": "$.complete",
@@ -925,33 +1264,18 @@
     {
       "case_id": "front.levels.summary_open.shows_the_lists",
       "case_type": "levels",
-      "note": "A node at `summary_open` shows the ticket lists with the current state of the tickets.",
+      "note": "The lists of a node at `summary_open` are no longer carried by the anonymous viewer: the cap of the anonymous viewer is the vitals, and the page of the milestone that holds the list is below the cap. The account of stage 1 is capped the same way (the boss ruling of 2026-12-16), so the lists are the privilege of the stage 2 and above.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/summary@sm1?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.level",
+            "path": "$.code",
             "op": "equals",
-            "value": "summary_open"
-          },
-          {
-            "path": "$.items",
-            "op": "array_contains_ticket",
-            "value": "LEVELS-0003"
-          },
-          {
-            "path": "$.items[0].title",
-            "op": "equals",
-            "value": "The ticket of the summary milestone"
-          },
-          {
-            "path": "$.items[0].state",
-            "op": "equals",
-            "value": "new"
+            "value": "not_found"
           }
         ]
       }
@@ -970,11 +1294,16 @@
           {
             "path": "$.target.level",
             "op": "equals",
-            "value": "summary_open"
+            "value": "full_closed"
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0003"
           }
         ]
@@ -983,7 +1312,7 @@
     {
       "case_id": "front.levels.full_open.is_capped_for_the_anonymous_viewer",
       "case_type": "levels",
-      "note": "An anonymous viewer never sees more than `summary_open`, whatever the level says: the node at `full_open` shows the lists and nothing more.",
+      "note": "The cap of the anonymous viewer is the vitals, whatever the rule of the node says: the node at `full_open` shows the aggregates only and no list at all.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/full?format=json"
@@ -994,11 +1323,16 @@
           {
             "path": "$.target.level",
             "op": "equals",
-            "value": "summary_open"
+            "value": "full_closed"
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0004"
           },
           {
@@ -1099,28 +1433,18 @@
     {
       "case_id": "front.levels.ticket_at_summary_open_is_answered",
       "case_type": "levels",
-      "note": "A ticket at `summary_open` answers its summary page.",
+      "note": "A ticket at `summary_open` answers a 404 for the anonymous viewer: the ticket is below the cap of the vitals, so the front does not tell that it exists.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/summary!3?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.kind",
+            "path": "$.code",
             "op": "equals",
-            "value": "ticket"
-          },
-          {
-            "path": "$.target.level",
-            "op": "equals",
-            "value": "summary_open"
-          },
-          {
-            "path": "$.items",
-            "op": "array_contains_ticket",
-            "value": "LEVELS-0003"
+            "value": "not_found"
           }
         ]
       }
@@ -1139,7 +1463,7 @@
           {
             "path": "$.target.level",
             "op": "equals",
-            "value": "summary_open"
+            "value": "full_closed"
           },
           {
             "path": "$.totals.total",
@@ -1148,7 +1472,12 @@
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0005"
           }
         ]
@@ -1184,7 +1513,7 @@
     {
       "case_id": "front.levels.resetting.a_newer_rule_raises_the_level",
       "case_type": "resetting",
-      "note": "A later rule raises the level of its subject: the older rule says `public` and the newer rule says `full_open`, so the domain is at `full_open`. The anonymous viewer is capped at `summary_open` and sees the lists and nothing more.",
+      "note": "A later rule raises the level of its subject: the older rule says `public` and the newer rule says `full_open`. The anonymous viewer is capped at the vitals, so it sees the aggregates and no list.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/raised?format=json"
@@ -1195,11 +1524,16 @@
           {
             "path": "$.target.level",
             "op": "equals",
-            "value": "summary_open"
+            "value": "full_closed"
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0006"
           },
           {
@@ -1395,17 +1729,18 @@
     {
       "case_id": "front.levels.text.the_note_is_not_carried_for_the_anonymous_viewer",
       "case_type": "text",
-      "note": "The anonymous viewer never sees the note, and the milestone carries none.",
+      "note": "The anonymous viewer does not reach the page of the milestone at all: the milestone is below the cap of the vitals, so the answer is a 404. It therefore sees no note.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/full@fm1?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.milestones[0].note",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1434,17 +1769,18 @@
     {
       "case_id": "front.levels.text.the_instruction_is_not_carried_for_the_anonymous_viewer",
       "case_type": "text",
-      "note": "The anonymous viewer never sees the instruction of the ticket, and the ticket carries none.",
+      "note": "The anonymous viewer does not reach the page of the ticket at all: the ticket is below the cap of the vitals, so the answer is a 404. It therefore sees no instruction.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/full@fm1!4?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.items[0].instruction",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1479,11 +1815,12 @@
         "path": "/levels.mewmew/republished!8?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.items[0].instruction",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1566,7 +1903,7 @@
     {
       "case_id": "front.levels.identities.the_republished_ticket_is_listed_once",
       "case_type": "identities",
-      "note": "The ticket is published in two entries. The page of the domain lists the ticket once: the identity of a ticket is its ticket id, and the ledger is append only.",
+      "note": "The ticket is published in two entries, so the identity of it is one ticket. The anonymous viewer sees no list at all: the cap of the vitals cuts the lists.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/collapsed?format=json"
@@ -1577,11 +1914,11 @@
           {
             "path": "$.items",
             "op": "array_length",
-            "value": 1
+            "value": 0
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0009"
           }
         ]
@@ -1624,8 +1961,7 @@
         "assertions": [
           {
             "path": "$.items[0].state",
-            "op": "equals",
-            "value": "accepted"
+            "op": "absent"
           }
         ]
       }
@@ -1660,11 +1996,12 @@
         "path": "/levels.mewmew/collapsed!9?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.items[0].instruction",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1683,11 +2020,11 @@
           {
             "path": "$.milestones",
             "op": "array_length",
-            "value": 1
+            "value": 0
           },
           {
             "path": "$.milestones",
-            "op": "array_contains_slug",
+            "op": "array_excludes_slug",
             "value": "cm2"
           }
         ]
@@ -1723,11 +2060,12 @@
         "path": "/levels.mewmew/collapsed@cm2?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.milestones[0].note",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1741,26 +2079,12 @@
         "path": "/levels.mewmew/!10?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.kind",
+            "path": "$.code",
             "op": "equals",
-            "value": "ticket"
-          },
-          {
-            "path": "$.target.ticket_id",
-            "op": "equals",
-            "value": "LEVELS-0010"
-          },
-          {
-            "path": "$.items",
-            "op": "array_contains_ticket",
-            "value": "LEVELS-0010"
-          },
-          {
-            "path": "$.items[0].milestone",
-            "op": "absent"
+            "value": "not_found"
           }
         ]
       }
@@ -1778,11 +2102,6 @@
         "assertions": [
           {
             "path": "$.unassigned",
-            "op": "array_contains_ticket",
-            "value": "LEVELS-0010"
-          },
-          {
-            "path": "$.unassigned[0].milestone",
             "op": "absent"
           }
         ]
@@ -1791,18 +2110,18 @@
     {
       "case_id": "front.levels.unassigned.the_ticket_is_in_no_milestone_list",
       "case_type": "unassigned",
-      "note": "The ticket that carries no milestone belongs to no milestone list: the list of the milestone of its domain does not hold it.",
+      "note": "The page of the milestone is below the cap of the vitals, so the answer is a 404. The ticket that carries no milestone is in no milestone list either.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/unassigned@um1?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.items",
-            "op": "array_excludes_ticket",
-            "value": "LEVELS-0010"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1837,11 +2156,12 @@
         "path": "/levels.mewmew/!10?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.items[0].instruction",
-            "op": "absent"
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
           }
         ]
       }
@@ -1849,7 +2169,7 @@
     {
       "case_id": "front.levels.unassigned.the_ticket_leaves_the_unassigned_array_after_the_binding",
       "case_type": "unassigned",
-      "note": "The ticket is published again, and the second entry DOES carry a milestone. The binding of a ticket is the milestone of the newest entry that CARRIES one, so the ticket leaves the section of the unassigned tickets.",
+      "note": "The ticket is published again, and the second entry DOES carry a milestone. The binding of a ticket is the milestone of the newest entry that CARRIES one, so the ticket leaves the section of the unassigned tickets. The section itself is a list, so the anonymous viewer does not see it at all.",
       "before": {
         "method": "POST",
         "path": "/levels.mewmew/api/v1/push",
@@ -1886,8 +2206,7 @@
         "assertions": [
           {
             "path": "$.unassigned",
-            "op": "array_excludes_ticket",
-            "value": "LEVELS-0010"
+            "op": "absent"
           }
         ]
       }
@@ -1941,7 +2260,7 @@
     {
       "case_id": "front.levels.unassigned.the_milestone_address_works_after_the_binding",
       "case_type": "unassigned",
-      "note": "Once the ticket carries a milestone, the milestone address of it answers the page of the ticket.",
+      "note": "Once the ticket carries a milestone, the milestone address of it answers the page of the ticket. The page is below the cap of the vitals, so the answer is a 404.",
       "before": {
         "method": "POST",
         "path": "/levels.mewmew/api/v1/push",
@@ -1974,17 +2293,12 @@
         "path": "/levels.mewmew/unassigned@um1!10?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.ticket_id",
+            "path": "$.code",
             "op": "equals",
-            "value": "LEVELS-0010"
-          },
-          {
-            "path": "$.items[0].milestone",
-            "op": "equals",
-            "value": "um1"
+            "value": "not_found"
           }
         ]
       }
@@ -2069,7 +2383,7 @@
     {
       "case_id": "front.levels.deleted.the_deleted_milestone_is_not_listed",
       "case_type": "deleted",
-      "note": "The milestone whose payload carries `deleted: true` has no card: the page of the domain lists the milestone that is not deleted only.",
+      "note": "The anonymous viewer sees no card at all: the cap of the vitals cuts the cards of the milestones. The milestone whose payload carries `deleted: true` is not listed, and the milestone that is not deleted is not listed either, because the cap is below the cards.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/deleted?format=json"
@@ -2079,18 +2393,18 @@
         "assertions": [
           {
             "path": "$.milestones",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.milestones",
             "op": "array_excludes_slug",
             "value": "dm1"
           },
           {
             "path": "$.milestones",
-            "op": "array_contains_slug",
+            "op": "array_excludes_slug",
             "value": "dm2"
-          },
-          {
-            "path": "$.milestones",
-            "op": "array_length",
-            "value": 1
           }
         ]
       }
@@ -2108,18 +2422,18 @@
         "assertions": [
           {
             "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
             "op": "array_excludes_ticket",
             "value": "LEVELS-0011"
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0012"
-          },
-          {
-            "path": "$.items",
-            "op": "array_length",
-            "value": 1
           }
         ]
       }
@@ -2194,7 +2508,7 @@
     {
       "case_id": "front.levels.deleted.the_undeleted_milestone_is_listed",
       "case_type": "deleted",
-      "note": "The milestone that is not deleted is listed as it is: its card is there, its ticket is in the list and the ticket is counted in the aggregates. The deletion of the other milestone does not touch it.",
+      "note": "The milestone that is not deleted is not listed for the anonymous viewer either: the cap of the vitals cuts the cards and the lists. Its ticket is counted in the aggregates, because the aggregates are the vitals.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/deleted?format=json"
@@ -2204,12 +2518,12 @@
         "assertions": [
           {
             "path": "$.milestones",
-            "op": "array_contains_slug",
+            "op": "array_excludes_slug",
             "value": "dm2"
           },
           {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0012"
           },
           {
@@ -2223,7 +2537,7 @@
     {
       "case_id": "front.levels.deleted.the_deletion_is_reversible",
       "case_type": "deleted",
-      "note": "The milestone is published again with `deleted: false` **explicitly**. The state of the deletion is the state of the newest entry that carries the mark, so everything comes back: the card, the ticket in the list, the count and the page. Publishing the milestone again **without** the mark would not bring it back: an entry that omits a field does not erase it.",
+      "note": "The milestone is published again with `deleted: false` **explicitly**. The state of the deletion is the state of the newest entry that carries the mark, so everything comes back: the card, the ticket in the list, the count and the page. The anonymous viewer sees no card all the same, because the cap of the vitals cuts the cards; the count of the aggregates shows that the ticket is counted again.",
       "before": {
         "method": "POST",
         "path": "/levels.mewmew/api/v1/push",
@@ -2255,12 +2569,17 @@
         "assertions": [
           {
             "path": "$.milestones",
-            "op": "array_contains_slug",
+            "op": "array_excludes_slug",
             "value": "dm1"
           },
           {
+            "path": "$.milestones",
+            "op": "array_length",
+            "value": 0
+          },
+          {
             "path": "$.items",
-            "op": "array_contains_ticket",
+            "op": "array_excludes_ticket",
             "value": "LEVELS-0011"
           },
           {
@@ -2274,23 +2593,18 @@
     {
       "case_id": "front.levels.deleted.a_milestone_without_the_mark_is_not_deleted",
       "case_type": "deleted",
-      "note": "A milestone whose payload carries no mark of the deletion is not deleted: the absence of the mark is the absence of the deletion (backward compatibility). Its page answers.",
+      "note": "A milestone whose payload carries no mark of the deletion is not deleted: the absence of the mark is the absence of the deletion (backward compatibility). The page of the milestone is below the cap of the vitals all the same, so the answer is a 404.",
       "request": {
         "method": "GET",
         "path": "/levels.mewmew/deleted@dm2?format=json"
       },
       "expect": {
-        "status": 200,
+        "status": 404,
         "assertions": [
           {
-            "path": "$.target.kind",
+            "path": "$.code",
             "op": "equals",
-            "value": "milestone"
-          },
-          {
-            "path": "$.milestones",
-            "op": "array_contains_slug",
-            "value": "dm2"
+            "value": "not_found"
           }
         ]
       }
@@ -2343,6 +2657,557 @@
           }
         ]
       }
+    },
+    {
+      "case_id": "front.levels.vitals.the_anonymous_viewer_sees_the_vitals_only",
+      "case_type": "vitals",
+      "note": "The cap of the anonymous viewer is `full_closed`: the projection of the repository top carries the vitals only. The domains, the milestones and the items are empty.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.domains",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.milestones",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "19"
+          },
+          {
+            "path": "$.totals.completed",
+            "op": "equals",
+            "value": "4"
+          },
+          {
+            "path": "$.totals.cancelled",
+            "op": "equals",
+            "value": "2"
+          },
+          {
+            "path": "$.totals.clear_rate",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_vitals_carry_no_status_counts",
+      "case_type": "vitals",
+      "note": "The vitals carry no breakdown: the counts by status, the counts by milestone and the counts by domain are not carried at all. The keys are gone, not empty.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.by_status",
+            "op": "absent"
+          },
+          {
+            "path": "$.totals.by_milestone",
+            "op": "absent"
+          },
+          {
+            "path": "$.totals.by_domain",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_clear_rate_follows_the_house_definition",
+      "case_type": "vitals",
+      "note": "The clear rate is the completed count divided by the total count minus the cancelled count: one accepted of three living tickets is 0.3333333333333333.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/vitals?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "4"
+          },
+          {
+            "path": "$.totals.completed",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.cancelled",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.clear_rate",
+            "op": "equals",
+            "value": "0.3333333333333333"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_clear_rate_is_zero_when_everything_is_cancelled",
+      "case_type": "vitals",
+      "note": "The denominator of the clear rate is zero when every ticket is cancelled. The rate is 0 then, and no exception is thrown.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/cancelled?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.total",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.completed",
+            "op": "equals",
+            "value": "0"
+          },
+          {
+            "path": "$.totals.cancelled",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.clear_rate",
+            "op": "equals",
+            "value": "0.0"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_full_open_rule_does_not_lift_the_anonymous_cap",
+      "case_type": "vitals",
+      "note": "The rule of the node says `full_open`, but the cap of the anonymous viewer is the vitals: the level of the target is `full_closed` and the list of the tickets is empty.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items[0].instruction",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_anonymous_ticket_page_is_not_found",
+      "case_type": "vitals",
+      "note": "The ticket of a node whose rule is `summary_open` has no page for the anonymous viewer: the ticket is below the cap, so the answer is a 404.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary!3?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_anonymous_milestone_page_is_not_found",
+      "case_type": "vitals",
+      "note": "The milestone of a node whose rule is `summary_open` has no page for the anonymous viewer either.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/summary@sm1?format=json"
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.vitals.the_repository_name_and_the_path_are_carried",
+      "case_type": "vitals",
+      "note": "The vitals cut the content of the node, not its name: the repository and the path of the target are carried, so that the reader knows which repository the vitals are of.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew?format=json"
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.repository",
+            "op": "present"
+          },
+          {
+            "path": "$.target.path",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_account_without_a_stage_sees_the_vitals",
+      "case_type": "stages",
+      "note": "The account without a stage is the stage 1, and the cap of the stage 1 is the vitals (the boss ruling of 2026-12-16). The account sees the same as the anonymous viewer.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-one"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.totals.total",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_two_account_sees_the_rates_and_no_list",
+      "case_type": "stages",
+      "note": "The cap of the stage 2 is `progress_open`: the account sees the rates and the rate of every milestone, and no list of tickets.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-two"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "progress_open"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.totals.clear_rate",
+            "op": "present"
+          },
+          {
+            "path": "$.totals.by_milestone",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_two_account_sees_no_ticket_state",
+      "case_type": "stages",
+      "note": "The stage 2 sees no ticket state and no ticket title: the list is empty, so there is no title and no state to read.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-two"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          },
+          {
+            "path": "$.items[0].title",
+            "op": "absent"
+          },
+          {
+            "path": "$.items[0].state",
+            "op": "absent"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_two_account_sees_the_rate_of_every_milestone",
+      "case_type": "stages",
+      "note": "The stage 2 sees the rate of every milestone: every group of `by_milestone` carries the total, the completed count, the cancelled count and the clear rate.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-two"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.totals.by_milestone.sg1.total",
+            "op": "equals",
+            "value": "2"
+          },
+          {
+            "path": "$.totals.by_milestone.sg1.completed",
+            "op": "equals",
+            "value": "1"
+          },
+          {
+            "path": "$.totals.by_milestone.sg1.cancelled",
+            "op": "equals",
+            "value": "0"
+          },
+          {
+            "path": "$.totals.by_milestone.sg1.clear_rate",
+            "op": "equals",
+            "value": "0.5"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_three_account_sees_the_instruction",
+      "case_type": "stages",
+      "note": "The cap of the stage 3 is `full_open`: the page of the ticket carries the instruction.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages@sg1!18?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-three"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_three_account_sees_the_note",
+      "case_type": "stages",
+      "note": "The cap of the stage 3 is `full_open`: the page of the milestone carries the note.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages@sg1?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-three"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.milestones[0].note",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_three_account_does_not_see_a_private_node",
+      "case_type": "stages",
+      "note": "`private` is not a level of the ladder: the stage 3 does not exceed it. The page of the milestone of the node whose rule is `private` answers a 404.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/hidden@hm1?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-three"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_one_account_does_not_see_the_instruction",
+      "case_type": "stages",
+      "note": "The cap of the stage 1 is the vitals: the page of the ticket is below the cap, so the answer is a 404 and the instruction is not carried.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages@sg1!18?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-one"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_two_account_does_not_see_the_instruction",
+      "case_type": "stages",
+      "note": "The cap of the stage 2 is `progress_open`: the page of the ticket is below the cap, so the answer is a 404 and the instruction is not carried.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/stages@sg1!18?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-two"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_administrator_role_is_outside_the_stages",
+      "case_type": "stages",
+      "note": "The roles of the administrators are outside the stages: the boss sees the node at its own level, and the cap of the stage does not apply to it. The page of the ticket carries the instruction.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/full@fm1!4?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-boss"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_open"
+          },
+          {
+            "path": "$.items[0].instruction",
+            "op": "present"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_does_not_lift_a_closed_rule",
+      "case_type": "stages",
+      "note": "The cap of the stage is composed with the level of the rule and the more closed side wins: the stage 3 does not lift a rule that says `full_closed`.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/closed?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-three"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "assertions": [
+          {
+            "path": "$.target.level",
+            "op": "equals",
+            "value": "full_closed"
+          },
+          {
+            "path": "$.items",
+            "op": "array_length",
+            "value": 0
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "front.levels.stages.the_stage_does_not_open_a_private_rule",
+      "case_type": "stages",
+      "note": "The stage 3 does not open a rule that says `private` either: the ticket of the hidden milestone has no page.",
+      "request": {
+        "method": "GET",
+        "path": "/levels.mewmew/hidden@hm1!21?format=json",
+        "headers": {
+          "authorization": "Bearer front-session-stage-three"
+        }
+      },
+      "expect": {
+        "status": 404,
+        "assertions": [
+          {
+            "path": "$.code",
+            "op": "equals",
+            "value": "not_found"
+          }
+        ]
+      }
     }
   ],
   "disclosure_levels": [
@@ -2352,5 +3217,5 @@
     "summary_open",
     "full_open"
   ],
-  "disclosure_levels_note": "The ladder of the levels, from the most closed to the most open. Several rules for the same subject are a setting change: the newest rule wins. The anonymous viewer is capped at `summary_open`."
+  "disclosure_levels_note": "The ladder of the levels, from the most closed to the most open. Several rules for the same subject are a setting change: the newest rule wins. The anonymous viewer is capped at `full_closed` (the vitals), and the account without a stage is capped the same way (the boss ruling of 2026-12-16)."
 }
