@@ -248,6 +248,30 @@ public sealed class StubTower : IDisposable
                 continue;
             }
 
+            // The content idempotency: an entry of the same kind, the same identity key and the
+            // same content hash is not recorded a second time. The check comes after the scope
+            // check and the authority check, so that the tower does not tell an issuer that an
+            // entry of this content exists when the issuer may not know of it (spec 3.3).
+            if (_defect != "content" && IdentityKeyOf(kind, payload, ticketId) is { } identityKey)
+            {
+                var same = ledger.Entries.FirstOrDefault(candidate =>
+                    candidate.Kind == kind &&
+                    string.Equals(candidate.Sha256, declared, StringComparison.OrdinalIgnoreCase) &&
+                    IdentityKeyOf(candidate.Kind, candidate.Payload, candidate.TicketId) == identityKey);
+                if (same is not null)
+                {
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = id,
+                        ["status"] = "duplicate",
+                        ["sha256"] = declared,
+                        ["watermark"] = same.Watermark,
+                        ["duplicate_of"] = same.Id
+                    });
+                    continue;
+                }
+            }
+
             // A frozen domain rejects new work. The registration of the tree and of the tickets
             // that already exist is kept, so the tree stays readable.
             if (domain is not null && IsFrozen(ledger, domain) && kind is not ("domain" or "ticket"))
@@ -685,6 +709,38 @@ public sealed class StubTower : IDisposable
         return null;
     }
 
+    /// <summary>
+    /// The identity key of an entry: the key of the object the entry speaks of.
+    ///
+    /// The key is defined per kind (spec 2.3): a milestone is the pair of its domain id and its
+    /// slug, a ticket is its ticket id and a domain is the domain id of its payload. A kind
+    /// without a key has no key at all, so every entry of it is a new entry.
+    /// </summary>
+    private static string? IdentityKeyOf(string kind, JsonNode? payload, string? ticketId)
+    {
+        switch (kind)
+        {
+            case "milestone":
+                {
+                    if (payload is not JsonObject map) return null;
+                    var domainId = map["domain_id"]?.GetValue<string>() ?? "";
+                    var slug = map["slug"]?.GetValue<string>() ?? "";
+                    if (domainId.Length == 0 || slug.Length == 0) return null;
+                    return domainId + "\0" + slug;
+                }
+            case "ticket":
+                return string.IsNullOrEmpty(ticketId) ? null : "ticket\0" + ticketId;
+            case "domain":
+                {
+                    if (payload is not JsonObject map) return null;
+                    var domainId = map["domain_id"]?.GetValue<string>() ?? "";
+                    return domainId.Length == 0 ? null : "domain\0" + domainId;
+                }
+            default:
+                return null;
+        }
+    }
+
     /// <summary>Whether the kind carries a state transition (spec 3.6 and 4.1).</summary>
     private static bool IsStateTransition(string kind) => kind == "verdict";
 
@@ -806,6 +862,13 @@ public sealed class StubTower : IDisposable
                 Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
                 return;
             }
+            // A ticket whose milestone is deleted has no page either: the tower does not tell
+            // that it exists (spec 9.1).
+            if (IsTicketDeleted(ledger, target.TicketId))
+            {
+                Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+                return;
+            }
             var ticketDomain = entry.Payload?["domain_id"]?.GetValue<string>()
                 ?? (ledger.TicketDomains.TryGetValue(target.TicketId, out var known) ? known : null);
             var labels = LabelsOf(ledger, target.TicketId);
@@ -817,6 +880,16 @@ public sealed class StubTower : IDisposable
                 Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
                 return;
             }
+        }
+
+        // A milestone that is deleted has no page either: a node that is not published is
+        // answered with a 404 and not with a 403, because the front must not tell that the node
+        // exists (spec 9.1).
+        if (target.Kind == "milestone" && target.DomainId is not null && target.Milestone is not null &&
+            IsMilestoneDeleted(ledger, target.DomainId, target.Milestone))
+        {
+            Write(context.Response, 404, new JsonObject { ["code"] = "not_found", ["status"] = "error" });
+            return;
         }
 
         var projection = new JsonObject
@@ -876,6 +949,9 @@ public sealed class StubTower : IDisposable
             var domainId = identity.DomainId ?? "";
             var slug = identity.Slug ?? "";
             if (slug.Length == 0) continue;
+            // A milestone that is deleted has no card: the deletion hides the object itself, not
+            // only its content (spec 9.1).
+            if (identity.BoolOf("deleted")) continue;
             var node = ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is null || !IsBelowTarget(ledger, node, target)) continue;
             if (target.Kind == "milestone" && (slug != target.Milestone || domainId != target.DomainId)) continue;
@@ -918,6 +994,10 @@ public sealed class StubTower : IDisposable
                 if (node is null) continue;
                 if (!IsBelowTarget(ledger, node, target)) continue;
             }
+
+            // A ticket whose milestone is deleted is hidden as well: the parent disappears and
+            // the child must not float (spec 9.1).
+            if (IsTicketDeleted(ledger, ticketId)) continue;
 
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
@@ -1013,6 +1093,9 @@ public sealed class StubTower : IDisposable
             var node = domainId is null ? null : ledger.Domains.FirstOrDefault(candidate => candidate.DomainId == domainId);
             if (node is not null && !IsBelowTarget(ledger, node, target)) continue;
             if (target.Kind == "milestone" && MilestoneOf(ledger, ticketId) != target.Milestone) continue;
+            // A ticket of a deleted milestone is not counted: the aggregates follow the objects
+            // that are shown (spec 9.1).
+            if (IsTicketDeleted(ledger, ticketId)) continue;
 
             var labels = LabelsOf(ledger, ticketId);
             var milestone = MilestoneOf(ledger, ticketId);
@@ -1521,6 +1604,61 @@ public sealed class StubTower : IDisposable
             }
             return null;
         }
+
+        /// <summary>
+        /// The boolean a field of the identity holds, and false when no entry carries it.
+        ///
+        /// The mark of the deletion is read the way every other carried field is read: the newest
+        /// entry that CARRIES the mark wins, and an entry that omits the mark does not erase it
+        /// (spec 9.1).
+        /// </summary>
+        public bool BoolOf(string name)
+        {
+            foreach (var entry in _entries.OrderByDescending(entry => entry.Watermark))
+            {
+                if (entry.Payload?[name] is not JsonNode mark) continue;
+                if (mark.GetValueKind() == JsonValueKind.True) return true;
+                if (mark.GetValueKind() == JsonValueKind.False) return false;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The state the ledger holds of the milestones that are deleted.
+    ///
+    /// The defect "deleted" makes the front ignore the mark of the deletion, so that the suite
+    /// can prove that it detects a tower that shows a milestone that was deleted.
+    /// </summary>
+    private bool IsMilestoneDeleted(Ledger ledger, string domainId, string slug)
+    {
+        if (_defect == "deleted") return false;
+        foreach (var identity in MilestoneIdentities(ledger))
+        {
+            if (identity.DomainId != domainId || identity.Slug != slug) continue;
+            return identity.BoolOf("deleted");
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the milestone the ticket is bound to is deleted (spec 9.1).
+    ///
+    /// A ticket whose current milestone binding points at a deleted milestone is hidden as well:
+    /// the parent disappears and the child must not float.
+    /// </summary>
+    private bool IsTicketDeleted(Ledger ledger, string ticketId)
+    {
+        var milestone = MilestoneOf(ledger, ticketId);
+        if (milestone is null) return false;
+        var domainId = ledger.TicketDomains.TryGetValue(ticketId, out var known)
+            ? known
+            : ledger.Entries
+                .Where(entry => entry.Kind == "ticket" && entry.TicketId == ticketId)
+                .Select(entry => entry.Payload?["domain_id"]?.GetValue<string>())
+                .FirstOrDefault(candidate => candidate is not null);
+        if (domainId is null) return false;
+        return IsMilestoneDeleted(ledger, domainId, milestone);
     }
 
     private void HandleVisibility(HttpListenerContext context, string scope, Ledger ledger)

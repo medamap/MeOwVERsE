@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.6.4",
+  "conformance_version": "1.7.0",
   "fixture_id": "push.golden",
   "title": "Push request and response goldens",
   "spec_refs": [
@@ -35,6 +35,16 @@
         "id": "tower-invalid-entry-v1",
         "item": "A malformed entry is rejected per entry with the reason invalid_entry. It does not fail the whole batch.",
         "decided_in": "conformance.md#第7章-72"
+      },
+      {
+        "id": "tower-push-content-idempotency-v1",
+        "item": "The content idempotency: a re-publish of the same kind, the same identity key and the same content hash (the sha256 of the canonical form of the payload) makes no new entry. The answer is `status: \"duplicate\"`, it carries the watermark of the entry that carries the content, and it carries the id of that entry in `duplicate_of`. The head watermark does not move. The duplicate of the id carries no `duplicate_of`: the presence of the member tells the two duplicates apart.",
+        "decided_in": "conformance.md#第7章-712"
+      },
+      {
+        "id": "tower-push-identity-key-v1",
+        "item": "The identity key is defined per kind: a milestone is its domain id and its slug, a ticket is its ticket id, and a domain is the domain id of its payload. The keys of a milestone and of a ticket are the identities the front counts with (TOWER-7-DISCLOSURE-4).",
+        "decided_in": "conformance.md#第7章-712"
       }
     ]
   },
@@ -198,9 +208,9 @@
             "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
             "kind": "implement",
             "status": "new",
-            "title": "Implement the pull endpoint"
+            "title": "Implement the pull endpoint (registered)"
           },
-          "sha256": "d380920ba5433613fffa5f608206a3e920174e327e952724e9979148b0f7508f"
+          "sha256": "2cbdf800dd3b62bddbe5422729ee4bae081f67729cd8506583bf1bd0600f50d6"
         },
         {
           "id": "018f4c3c-0000-7a3e-9c55-2b8e1f0d3011",
@@ -266,7 +276,8 @@
       "detail": "Human readable detail. Present when status is rejected.",
       "authority_repository": "Authoritative repository name. Present for reason not_authoritative and mounted_elsewhere.",
       "expected_version": "Current version of the target ticket. Present for reason version_mismatch.",
-      "current_version": "Current version of the target ticket. Present for reason version_mismatch."
+      "current_version": "Current version of the target ticket. Present for reason version_mismatch.",
+      "duplicate_of": "Id of the entry that carries the same content. Present when the status is duplicate and the duplicate is the content idempotency; the duplicate of the id carries none."
     }
   },
   "rejection_reasons": {
@@ -308,9 +319,10 @@
     "sha256 verification",
     "scope check",
     "authority check",
+    "content idempotency (kind, identity key and content hash)",
     "state transition check (expected-version)"
   ],
-  "inspection_order_note": "The tower inspects in this order (spec 3.3 with the scope and authority checks inserted by domain design 4.2). An entry that fails an earlier check is not evaluated by later checks, and the reported reason is the first failing check.",
+  "inspection_order_note": "The tower inspects in this order (spec 3.3 with the scope and authority checks inserted by domain design 4.2, and the content idempotency of spec 2.3 between the authority check and the name conflict). An entry that fails an earlier check is not evaluated by later checks, and the reported reason is the first failing check. The content idempotency comes after the checks that do not leak: the tower does not tell an issuer that an entry of this content exists when the issuer may not know of it.",
   "cases": [
     {
       "case_id": "push.accept.single_entry",
@@ -1595,6 +1607,544 @@
         ]
       },
       "sequence": "push_concurrency"
+    },
+    {
+      "case_id": "push.content_idempotency.the_same_ticket_content_is_taken_once",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "The ticket is published once. The entry is accepted and receives a watermark: the ledger holds it as the current state of its identity.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e01",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:00:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency"
+              },
+              "sha256": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "integer_gt",
+            "value": 0
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.the_same_ticket_content_again_is_a_duplicate",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "The same content is published again under another entry id. The tower recognises the identity and the content, so it does not make a second entry: the answer is `duplicate`, it names the entry that carries the content, and the head watermark does not move.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e02",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:01:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency"
+              },
+              "sha256": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "duplicate"
+          },
+          {
+            "path": "$.results[0].duplicate_of",
+            "op": "equals",
+            "value": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e01"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "equals",
+            "value": "previous_head"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.the_same_milestone_content_again_is_a_duplicate",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "The same milestone content is published twice in one batch. The first entry is accepted, the second one is the same content under the same identity key, so it is a duplicate that names the entry of the first one and carries its watermark.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e03",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-16T00:00:00.000Z",
+              "payload": {
+                "display_name": "M20",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m20",
+                "title": "M20"
+              },
+              "sha256": "70d85e59c16666ba10ed125d9c3c0feb5c79fdb525b006be95d44c8f25d5be7d"
+            },
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e04",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-16T00:02:00.000Z",
+              "payload": {
+                "display_name": "M20",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m20",
+                "title": "M20"
+              },
+              "sha256": "70d85e59c16666ba10ed125d9c3c0feb5c79fdb525b006be95d44c8f25d5be7d"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 2
+          },
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.results[1].status",
+            "op": "equals",
+            "value": "duplicate"
+          },
+          {
+            "path": "$.results[1].duplicate_of",
+            "op": "equals",
+            "value": "$.results[0].id"
+          },
+          {
+            "path": "$.results[1].watermark",
+            "op": "equals",
+            "value": "$.results[0].watermark"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.a_changed_ticket_content_is_accepted_as_history",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "The same identity is published with another content. The content hash differs, so this is not a duplicate: the entry is accepted and the ledger keeps it as the history of the identity.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e05",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:03:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency, changed"
+              },
+              "sha256": "e3395af41d3662683166e149ca397fd4b468496d5ca0cdd4b67cefc90b01f0c6",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.a_changed_ticket_content_keeps_the_identity_once",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "The identity is published a third time with another content. The entry is accepted again: the ledger keeps the history, and the front counts the identity once (the front fixes the counting in its own group).",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e06",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:04:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency, changed twice"
+              },
+              "sha256": "a4a3ae3f720762033bca9b0323efacef847d0fdf02e47e4cfdb29a9bb6da0983",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.a_different_ticket_with_the_same_payload_is_accepted",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "Another ticket carries the same payload. The content hash is the same, but the identity key is not, so this is not a duplicate: two tickets with the same title are two tickets.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e07",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:05:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency"
+              },
+              "sha256": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c",
+              "ticket_id": "PUSH-CI-0002"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].sha256",
+            "op": "equals",
+            "value": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.a_different_milestone_slug_with_the_same_payload_is_accepted",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "note": "Another milestone carries the same payload beside another slug. The identity key of a milestone is the pair of its domain id and its slug, so this is not a duplicate either.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e08",
+              "kind": "milestone",
+              "actor_id": "actor:auditor:tetra",
+              "created_at": "2026-12-16T00:06:00.000Z",
+              "payload": {
+                "display_name": "M21",
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "slug": "m21",
+                "title": "M21"
+              },
+              "sha256": "38d6f05d02d97d8e0205b00dc13d8b5f9b21d7bff03234bb558ff9b0f1c08473"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "accepted"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "watermark_assigned"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_increased"
+          },
+          {
+            "path": "$.results",
+            "op": "array_length",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.the_content_idempotency_is_checked_after_the_scope",
+      "case_type": "content_idempotency",
+      "sequence": "push_content_idempotency",
+      "scope": "sound",
+      "note": "The content is the content of the first case, but the domain of the entry is outside the scope of the issuing node. The scope check comes before the comparison of the identities, so the answer is `out_of_scope` and not `duplicate`: the tower does not tell that an entry of this content exists.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e09",
+              "kind": "ticket",
+              "actor_id": "actor:worker:mc",
+              "created_at": "2026-12-16T00:07:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency"
+              },
+              "sha256": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "out_of_scope"
+          },
+          {
+            "path": "$.results[0].duplicate_of",
+            "op": "absent"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "push.content_idempotency.the_content_idempotency_is_checked_after_the_hash",
+      "case_type": "hash_mismatch",
+      "sequence": "push_content_idempotency",
+      "note": "The declared sha256 is the digest of the content of the first case, but the payload is another one. The comparison of the sha256 comes before the comparison of the identities, so the answer is `hash_mismatch` and not `duplicate`: the tower does not judge the content of an entry whose digest it has not verified.",
+      "request": {
+        "method": "POST",
+        "path": "/push.mewmew/api/v1/push",
+        "body": {
+          "entries": [
+            {
+              "id": "018f4c42-0000-7a3e-9c55-2b8e1f0d3e0a",
+              "kind": "ticket",
+              "actor_id": "actor:operator:kk",
+              "created_at": "2026-12-16T00:08:00.000Z",
+              "payload": {
+                "domain_id": "018f4c2a-1111-7a3e-9c55-2b8e1f0d3a61",
+                "kind": "implement",
+                "status": "new",
+                "title": "The ticket of the content idempotency, changed for the hash"
+              },
+              "sha256": "f5d9a866a6314106564eafd4231585d6c40dcb86d45b5625d370ef7dcb117d0c",
+              "ticket_id": "PUSH-CI-0001"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "x-tower-protocol-version": "v1"
+        },
+        "assertions": [
+          {
+            "path": "$.results[0].status",
+            "op": "equals",
+            "value": "rejected"
+          },
+          {
+            "path": "$.results[0].reason",
+            "op": "equals",
+            "value": "hash_mismatch"
+          },
+          {
+            "path": "$.results[0].duplicate_of",
+            "op": "absent"
+          },
+          {
+            "path": "$.results[0].watermark",
+            "op": "absent"
+          },
+          {
+            "path": "$.head_watermark",
+            "op": "watermark_unchanged"
+          }
+        ]
+      }
     }
   ],
   "repository": "push"

@@ -60,6 +60,25 @@ DECISIONS = {
                     "does not fail the whole batch.",
             "decided_in": "conformance.md#第7章-72",
         },
+        {
+            "id": "tower-push-content-idempotency-v1",
+            "item": "The content idempotency: a re-publish of the same kind, the same identity "
+                    "key and the same content hash (the sha256 of the canonical form of the "
+                    "payload) makes no new entry. The answer is `status: \"duplicate\"`, it "
+                    "carries the watermark of the entry that carries the content, and it carries "
+                    "the id of that entry in `duplicate_of`. The head watermark does not move. "
+                    "The duplicate of the id carries no `duplicate_of`: the presence of the "
+                    "member tells the two duplicates apart.",
+            "decided_in": "conformance.md#第7章-712",
+        },
+        {
+            "id": "tower-push-identity-key-v1",
+            "item": "The identity key is defined per kind: a milestone is its domain id and its "
+                    "slug, a ticket is its ticket id, and a domain is the domain id of its "
+                    "payload. The keys of a milestone and of a ticket are the identities the "
+                    "front counts with (TOWER-7-DISCLOSURE-4).",
+            "decided_in": "conformance.md#第7章-712",
+        },
     ],
     "pull.golden.json": [
         {
@@ -284,6 +303,30 @@ DECISIONS = {
                     "section of the unassigned tickets, and its root address answers a 404 while "
                     "the milestone address answers.",
             "decided_in": "conformance.md#第7章-710",
+        },
+        {
+            "id": "tower-front-milestone-deleted-v1",
+            "item": "The payload of a milestone carries the mark of the deletion: `deleted` "
+                    "(boolean), at the top of the payload. The absence of the mark is the "
+                    "absence of the deletion (backward compatibility). A milestone that is "
+                    "deleted is hidden with the tickets below it: no card, no ticket of it in the "
+                    "lists, no count in the aggregates, and the pages of the milestone and of "
+                    "its tickets answer a 404. The deletion is a state, so a later entry that "
+                    "says `deleted: false` **explicitly** brings everything back. The deletion "
+                    "hides the tickets from the authenticated viewer too: it is a system of its "
+                    "own and not a cut of the visibility.",
+            "decided_in": "conformance.md#第7章-712",
+        },
+        {
+            "id": "tower-milestone-deleted-mark-v1",
+            "item": "The mark of the deletion is the boolean `deleted` at the top of the payload "
+                    "of a milestone. The closed state of the client is not the ground of it (a "
+                    "milestone that was completed and closed stays in the history): the ground "
+                    "is the list of the slugs of the publisher of the CSCP "
+                    "(`MewMew/tower-milestone-deleted.json`), and the first set of it is "
+                    "M8〜M16・M18. The set belongs to the publisher: the tower reads the mark and "
+                    "nothing else.",
+            "decided_in": "conformance.md#第7章-712",
         },
     ],
 }
