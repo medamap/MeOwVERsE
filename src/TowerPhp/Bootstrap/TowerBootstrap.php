@@ -38,6 +38,7 @@ use MeOwVERsE\TowerPhp\Presentation\Front\FrontStyles;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontThemes;
 use MeOwVERsE\TowerPhp\Presentation\Front\LoginPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\PlainHtmlRenderer;
+use MeOwVERsE\TowerPhp\Presentation\Front\UserPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\TowerController;
 
 /**
@@ -164,6 +165,8 @@ final class TowerBootstrap
             new BootstrapPageRenderer($themes, $panel),
             $bootstrapConfig,
             $bootstrap,
+            new UserPageRenderer(),
+            $users,
         );
 
         return new HttpKernel($controller, $front);

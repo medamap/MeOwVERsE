@@ -8,11 +8,15 @@ use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
+use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontResolver;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
 use MeOwVERsE\TowerPhp\Domain\Front\Projection;
+use MeOwVERsE\TowerPhp\Domain\Front\UserOperationOutcome;
+use MeOwVERsE\TowerPhp\Domain\Front\UserOperator;
+use MeOwVERsE\TowerPhp\Domain\Front\UserSummary;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
@@ -59,6 +63,12 @@ final class FrontController
     /** The segment that closes the session of a human user. */
     public const LOGOUT_SEGMENT = 'logout';
 
+    /** The segment that shows the page of the own account (TOWER-M2-3A). */
+    public const ME_SEGMENT = 'me';
+
+    /** The segment that opens the page of another account of the front (TOWER-M2-3A). */
+    public const USERS_SEGMENT = 'users';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly ProjectionService|CachedProjectionService $projection,
@@ -69,6 +79,8 @@ final class FrontController
         private readonly ?BootstrapPageRenderer $bootstrapPage = null,
         private readonly ?BootstrapConfigProvider $bootstrapConfig = null,
         private readonly ?BootstrapService $bootstrap = null,
+        private readonly ?UserPageRenderer $userPages = null,
+        private readonly ?UserRegistrationService $users = null,
     ) {
     }
 
@@ -113,6 +125,16 @@ final class FrontController
         $bootstrapScreen = $this->bootstrapScreen();
         if ($bootstrapScreen !== null) {
             return $this->handleBootstrapScreen($route, $request, $bootstrapScreen);
+        }
+
+        // The page of the own account and the page of another account are the reserved segments
+        // of the users of the front (TOWER-M2-3A). They are answered before the path is resolved
+        // into a target of the tree, because they address a user and not a node of the tree.
+        if ($route->segments === [self::ME_SEGMENT]) {
+            return $this->handleMe($route, $request);
+        }
+        if (count($route->segments) === 2 && $route->segments[0] === self::USERS_SEGMENT) {
+            return $this->handleUserPage($route, $request, $route->segments[1]);
         }
 
         if ($request->method !== 'GET') {
@@ -364,6 +386,136 @@ final class FrontController
             [
                 'Content-Type' => self::HTML_CONTENT_TYPE,
                 'X-Tower-Front-Renderer' => BootstrapPageRenderer::NAME,
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
+            ],
+            $resolution->cookies,
+        );
+    }
+
+    /**
+     * Answers the page of the own account.
+     *
+     * The page shows the account that the session belongs to (TOWER-M2-3A). The screen is
+     * reserved for a signed in user: without a credential the page is not answered, and an
+     * absent credential is not a state that carries the page of an account.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     */
+    private function handleMe(FrontRoute $route, HttpRequest $request): HttpResponse
+    {
+        $missing = $this->userScreensMissing();
+        if ($missing !== null) {
+            return $missing;
+        }
+
+        // The repository is looked up with find(), and not with open(): open() would create the
+        // repository on the spot, and the page of an account must not create a repository.
+        if ($this->repositories->find($route->repository) === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such repository.');
+        }
+
+        $user = $this->authentication->authenticate($this->credentialOf($request));
+        if ($user === null) {
+            return HttpResponse::error(401, 'unauthenticated', 'The page of an account needs a session.');
+        }
+
+        $ownName = FrontViewer::of($user)->userName;
+        $outcome = $this->users->detail(UserOperator::ofUser($user), $ownName);
+        if (!$outcome->succeeded() || $outcome->user === null) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return $this->renderUserPage($route, $request, $outcome->user);
+    }
+
+    /**
+     * Answers the page of another account of the front.
+     *
+     * The page of another account is the privilege of an administrator (TOWER-M2-3A). The
+     * refusal of a plain user is answered before the account is looked up, so that the existence
+     * of an account is not revealed to a caller without the privilege.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     * @param string $name The name of the account the page is about.
+     */
+    private function handleUserPage(FrontRoute $route, HttpRequest $request, string $name): HttpResponse
+    {
+        $missing = $this->userScreensMissing();
+        if ($missing !== null) {
+            return $missing;
+        }
+
+        if ($this->repositories->find($route->repository) === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such repository.');
+        }
+
+        $user = $this->authentication->authenticate($this->credentialOf($request));
+        if ($user === null) {
+            return HttpResponse::error(401, 'unauthenticated', 'The page of an account needs a session.');
+        }
+
+        if (!$user->isAdministrator()) {
+            return HttpResponse::error(
+                403,
+                'permission_denied',
+                'Only an administrator may open the page of another account.',
+            );
+        }
+
+        $outcome = $this->users->detail(UserOperator::ofUser($user), $name);
+        if (!$outcome->succeeded() || $outcome->user === null) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return $this->renderUserPage($route, $request, $outcome->user);
+    }
+
+    /**
+     * The answer when the screens of the users are not wired into the controller.
+     *
+     * The screens are optional dependencies of the controller: a wiring that holds no screen
+     * answers the page with the same absence as an unknown path.
+     */
+    private function userScreensMissing(): ?HttpResponse
+    {
+        if ($this->users === null || $this->userPages === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no page of a user.');
+        }
+        return null;
+    }
+
+    /**
+     * Renders the page of a user and answers it.
+     *
+     * The page carries the display options of the visitor in the same way as the other screens
+     * of the front (TOWER-M2-3A).
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     * @param UserSummary $user The summary of the account the page shows.
+     */
+    private function renderUserPage(FrontRoute $route, HttpRequest $request, UserSummary $user): HttpResponse
+    {
+        $resolution = $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request->path,
+            false,
+        );
+
+        $html = $this->userPages->render($route->repositoryFullName(), $user, $context);
+
+        return new HttpResponse(
+            200,
+            ['html' => $html],
+            [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+                'X-Tower-Front-Renderer' => UserPageRenderer::NAME,
                 'X-Tower-Front-Theme' => $resolution->options->theme,
                 'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
                 'X-Tower-Front-Refresh' => $resolution->options->refresh,
