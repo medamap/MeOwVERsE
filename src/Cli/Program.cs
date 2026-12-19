@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.KittenKitten.Core.Infrastructure;
@@ -123,7 +124,9 @@ public static class Program
             ConsoleApp.LogError = message => failure = message;
             if (remaining.SequenceEqual(new[] { "version" }))
             {
-                Emit(new { version = "0.1.0" });
+                var informational = typeof(Program).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+                Emit(new { version = informational.Split('+')[0] });
                 return 0;
             }
             // Help is available before project/actor setup.

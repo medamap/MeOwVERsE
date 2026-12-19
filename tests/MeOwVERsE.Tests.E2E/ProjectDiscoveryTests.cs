@@ -394,7 +394,7 @@ public sealed class ProjectDiscoveryTests : IDisposable
         Assert.Contains("Project discovery:", help.Json.GetProperty("help").GetString());
         var version = await Invoke(Deep, ["version"]);
         Assert.Equal(0, version.Code);
-        Assert.Equal("0.1.0", version.Json.GetProperty("version").GetString());
+        Assert.Equal("1.1.3", version.Json.GetProperty("version").GetString());
     }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
