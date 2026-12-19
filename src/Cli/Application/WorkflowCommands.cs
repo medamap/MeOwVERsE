@@ -21,6 +21,7 @@ using MeOwVERsE.KittenKitten.Verification.Domain;
 namespace MeOwVERsE.Cli.Application;
 
 public sealed record ArchiveWarning(string Message, string ActionToken, string[] Files);
+public sealed record WorkflowCorrectionResult(Correction Correction, bool EscalationWarning);
 public sealed record WorkflowVerdictResult(Verdict Verdict, int RejectCount, bool EscalationWarning,
     string ActionToken, ArchiveRecord? Archive, ArchiveWarning? ArchiveWarning);
 
@@ -32,7 +33,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff,
     IArchiveRepository archiveIndex, DelegationService? delegations = null, ContextService? contextFiles = null,
     IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null,
-    ICorrectionStore? corrections = null)
+    ICorrectionStore? corrections = null, IParticipantRepository? participants = null)
 {
     /// <summary>Model recorded for a manual session when the caller omits one.</summary>
     private const string ManualModel = "manual";
@@ -269,6 +270,75 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         if (string.IsNullOrWhiteSpace(instruction))
             throw new ArgumentException("The verdict prompt must not be blank.");
         return instruction;
+    }
+
+    /// <summary>Registers a correction instruction outside a verdict (CORRECT-1): the auditor's
+    /// instrument for steering work that is still running. The correction waits as pending and the
+    /// next execution of the ticket receives it (the entrance rules are CORRECT-1-IMPL-3).</summary>
+    public WorkflowCorrectionResult Correct(TicketId id, ActorId actor, string? prompt, string? promptFile,
+        string? supersedes)
+    {
+        var text = ReadCorrectionPrompt(prompt, promptFile);
+        var ticket = tickets.Get(id) ?? throw new KeyNotFoundException("Ticket does not exist.");
+        if (ticket.Status is not (TicketStatus.InProgress or TicketStatus.Processed or TicketStatus.InReview
+            or TicketStatus.Rejected or TicketStatus.Interrupted or TicketStatus.OnHold))
+            throw new InvalidOperationException(
+                $"A correction can only be registered while the ticket is in progress, processed, in review, rejected, interrupted or on hold; the ticket is {ticket.Status.ToWireName()}.");
+        RequireCorrectionActor(ticket, actor);
+        var store = corrections ?? throw new InvalidOperationException("Corrections are not configured for this host.");
+        Correction? supersedeTarget = null;
+        if (supersedes is not null)
+        {
+            if (!Guid.TryParse(supersedes, out var targetId))
+                throw new ArgumentException("--supersedes must name a correction id.");
+            supersedeTarget = store.GetByTicket(id).FirstOrDefault(c => c.CorrectionId == targetId)
+                ?? throw new ArgumentException("The correction named by --supersedes does not belong to this ticket.");
+            if (supersedeTarget.State != CorrectionState.Pending)
+                throw new InvalidOperationException("Only a pending correction can be superseded.");
+        }
+        // The warning mirrors the verdict escalation warning: two delivered corrections that did
+        // not land are a signal to change approach, not a gate on registering another one.
+        var warning = store.CountByState(id).Delivered >= 2;
+        var now = clock.UtcNow;
+        var correction = new Correction(Guid.NewGuid(), id, CorrectionSource.Manual, null, actor.Value, null,
+            text, CorrectionState.Pending, null, null, now, now);
+        if (supersedeTarget is not null) store.SupersedeOne(supersedeTarget.CorrectionId, correction.CorrectionId, now);
+        store.InsertPending(correction);
+        return new(correction, warning);
+    }
+
+    /// <summary>The gate for registering a correction: the boss, a top-level auditor, or the actor
+    /// bound to the ticket's auditor participant — the same people who may judge the ticket.</summary>
+    private void RequireCorrectionActor(Ticket ticket, ActorId actor)
+    {
+        if (registry.IsBoss(actor)) return;
+        var registered = registry.GetActor(actor);
+        if (registered is { State: ActorState.Active } &&
+            registered.SkillTags.Contains(ConsultService.TopLevelTag, StringComparer.Ordinal)) return;
+        if (ticket.AuditorParticipant is { } auditor && participants is not null &&
+            participants.GetActors(auditor).Contains(actor)) return;
+        throw new UnauthorizedAccessException(
+            "Only the ticket's auditor, a top-level auditor or the boss may register a correction.");
+    }
+
+    /// <summary>Reads the correction text. Exactly one of the two forms, never blank — the same
+    /// discipline as the verdict prompt.</summary>
+    private static string ReadCorrectionPrompt(string? prompt, string? promptFile)
+    {
+        if (prompt is null && promptFile is null)
+            throw new ArgumentException("Supply --prompt or --prompt-file.");
+        if (prompt is not null && promptFile is not null)
+            throw new ArgumentException("Supply exactly one of --prompt or --prompt-file.");
+        string? text = prompt;
+        if (promptFile is not null)
+        {
+            try { text = File.ReadAllText(promptFile); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { throw new ArgumentException($"Prompt file could not be read: {promptFile} ({ex.Message})", ex); }
+        }
+        if (string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException("The correction prompt must not be blank.");
+        return text;
     }
 
     public WorkflowVerdictResult Accept(TicketId id, ActorId actor, string reason, string session, string? authorization = null)
