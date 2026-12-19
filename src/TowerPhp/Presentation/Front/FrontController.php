@@ -69,6 +69,9 @@ final class FrontController
     /** The segment that opens the page of another account of the front (TOWER-M2-3A). */
     public const USERS_SEGMENT = 'users';
 
+    /** The segment that opens the page of the administration of the front (TOWER-M2-3B). */
+    public const ADMIN_SEGMENT = 'admin';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly ProjectionService|CachedProjectionService $projection,
@@ -81,6 +84,7 @@ final class FrontController
         private readonly ?BootstrapService $bootstrap = null,
         private readonly ?UserPageRenderer $userPages = null,
         private readonly ?UserRegistrationService $users = null,
+        private readonly ?AdminPageRenderer $adminPage = null,
     ) {
     }
 
@@ -135,6 +139,19 @@ final class FrontController
         }
         if (count($route->segments) === 2 && $route->segments[0] === self::USERS_SEGMENT) {
             return $this->handleUserPage($route, $request, $route->segments[1]);
+        }
+
+        // The page of the administration and the registration of a user are the reserved segments
+        // of the administration of the front (TOWER-M2-3B). They are answered before the path is
+        // resolved into a target of the tree, and the POST is answered before the GET-only check
+        // below refuses it.
+        if ($route->segments === [self::ADMIN_SEGMENT]) {
+            return $this->handleAdminPage($route, $request);
+        }
+        if (count($route->segments) === 2
+            && $route->segments[0] === self::ADMIN_SEGMENT
+            && $route->segments[1] === self::USERS_SEGMENT) {
+            return $this->handleAdminUsers($route, $request);
         }
 
         if ($request->method !== 'GET') {
@@ -472,6 +489,161 @@ final class FrontController
         }
 
         return $this->renderUserPage($route, $request, $outcome->user);
+    }
+
+    /**
+     * Answers the page of the administration of the front.
+     *
+     * The page is the privilege of the boss (TOWER-M2-3B). The refusal of a plain user is
+     * answered before the list of the users is read, so that no account is revealed to a caller
+     * without the privilege.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     */
+    private function handleAdminPage(FrontRoute $route, HttpRequest $request): HttpResponse
+    {
+        $missing = $this->adminScreenMissing();
+        if ($missing !== null) {
+            return $missing;
+        }
+
+        if ($this->repositories->find($route->repository) === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such repository.');
+        }
+
+        $user = $this->authentication->authenticate($this->credentialOf($request));
+        if ($user === null) {
+            return HttpResponse::error(401, 'unauthenticated', 'The page of the administration needs a session.');
+        }
+
+        if (!$user->isAdministrator()) {
+            return HttpResponse::error(
+                403,
+                'permission_denied',
+                'Only a boss may open the page of the administration.',
+            );
+        }
+
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The page of the administration is a GET request.');
+        }
+
+        $outcome = $this->users->list(UserOperator::ofUser($user));
+        if (!$outcome->succeeded()) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return $this->renderAdminPage($route, $request, $outcome->users, null);
+    }
+
+    /**
+     * Answers the registration of a user from the administration page.
+     *
+     * The registration goes through the same application entry as the POST of the API
+     * (TOWER-M2-3B): the same service, the same request keys. On success the browser is sent back
+     * to the page of the administration; on failure the form is answered again with the error, and
+     * the tower does not crash.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     */
+    private function handleAdminUsers(FrontRoute $route, HttpRequest $request): HttpResponse
+    {
+        $missing = $this->adminScreenMissing();
+        if ($missing !== null) {
+            return $missing;
+        }
+
+        if ($this->repositories->find($route->repository) === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such repository.');
+        }
+
+        $user = $this->authentication->authenticate($this->credentialOf($request));
+        if ($user === null) {
+            return HttpResponse::error(401, 'unauthenticated', 'The registration needs a session.');
+        }
+
+        if (!$user->isAdministrator()) {
+            return HttpResponse::error(
+                403,
+                'permission_denied',
+                'Only a boss may register a user.',
+            );
+        }
+
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The registration is a POST request.');
+        }
+
+        $fields = $request->formBody() ?? [];
+        $outcome = $this->users->register(UserOperator::ofUser($user), $fields);
+
+        if ($outcome->succeeded()) {
+            return HttpResponse::redirect(
+                '/' . $route->repositoryFullName() . '/' . self::ADMIN_SEGMENT,
+                ['Content-Type' => self::HTML_CONTENT_TYPE],
+            );
+        }
+
+        // The form is answered again with the error of the registration. The list of the users is
+        // read once more so that the page holds the accounts of the moment.
+        $list = $this->users->list(UserOperator::ofUser($user));
+        $users = $list->succeeded() ? $list->users : [];
+
+        return $this->renderAdminPage($route, $request, $users, $outcome->detail !== '' ? $outcome->detail : $outcome->reason);
+    }
+
+    /**
+     * The answer when the screen of the administration is not wired into the controller.
+     *
+     * The screen is an optional dependency of the controller: a wiring that holds no screen
+     * answers the page with the same absence as an unknown path.
+     */
+    private function adminScreenMissing(): ?HttpResponse
+    {
+        if ($this->users === null || $this->adminPage === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no page of the administration.');
+        }
+        return null;
+    }
+
+    /**
+     * Renders the page of the administration and answers it.
+     *
+     * The page carries the display options of the visitor in the same way as the other screens of
+     * the front (TOWER-M2-3B).
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param HttpRequest $request The request.
+     * @param array<int, UserSummary> $users The users of the tower the list shows.
+     * @param string|null $error The error of a failed registration, when the form is answered
+     *                           again.
+     */
+    private function renderAdminPage(FrontRoute $route, HttpRequest $request, array $users, ?string $error): HttpResponse
+    {
+        $resolution = $this->resolveOptions($request);
+        $context = new FrontRenderContext(
+            $resolution->options,
+            $resolution->consent,
+            $request->path,
+            false,
+        );
+
+        $html = $this->adminPage->render($route->repositoryFullName(), $users, $error, $context);
+
+        return new HttpResponse(
+            200,
+            ['html' => $html],
+            [
+                'Content-Type' => self::HTML_CONTENT_TYPE,
+                'X-Tower-Front-Renderer' => AdminPageRenderer::NAME,
+                'X-Tower-Front-Theme' => $resolution->options->theme,
+                'X-Tower-Front-Font-Step' => (string) $resolution->options->fontStep,
+                'X-Tower-Front-Refresh' => $resolution->options->refresh,
+            ],
+            $resolution->cookies,
+        );
     }
 
     /**
