@@ -51,36 +51,39 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
                 ?? throw new ArgumentException("Actor has no probed model; specify --model."),
             _ => string.Empty
         } : throw new ArgumentException("Actor has no probed model; specify --model.");
-        // The instruction written at rejection time waits for the next execution. An explicit
-        // prompt wins, so the stored one is only delivered when the caller gave none.
-        var stored = corrections?.GetPending(id);
-        var explicitPrompt = prompt;
+        // CORRECT-1 D-3 fixes the entrance composition: (1) the ticket's own instruction,
+        // (2) the operator's explicit prompt as its own section, (3) every pending correction
+        // in registration order, (4) the failure lessons, (5) the progress wind, (6) the
+        // language section, (7) the staging section. An explicit prompt no longer supersedes
+        // a stored correction: corrections are always delivered (design 5.2).
+        var pending = PendingCorrections(id);
+        var composed = ticket.InstructionRef
+            ?? throw new ArgumentException("Ticket requires an instruction reference.");
+        if (prompt is not null)
+            composed += "\n\n# Operator instruction\n" + prompt;
+        for (var i = 0; i < pending.Count; i++)
+            composed += CorrectionSection(pending[i], i + 1);
         if (contextFiles is not null)
         {
             var generated = await contextFiles.RegenerateAsync();
             var lessons = generated.Files["30_open_items.md"];
             if (lessons.Contains("失敗経験:", StringComparison.Ordinal))
-                prompt = (prompt ?? ticket.InstructionRef) + "\n\n# 委任と失敗経験\n" + lessons;
+                composed += "\n\n# 委任と失敗経験\n" + lessons;
         }
         if (wind != "calm")
-            prompt = (prompt ?? ticket.InstructionRef) + ProgressSection(id, actor, wind);
+            composed += ProgressSection(id, actor, wind);
         var language = languages?.Refresh();
-        if (language?.Language is not null) prompt = (prompt ?? ticket.InstructionRef) + language.WorkerSection;
-        // The stored instruction rides in its own section, so it lands in the recorded request.
-        if (stored is not null && explicitPrompt is null)
-            prompt = (prompt ?? ticket.InstructionRef) + VerdictSection(stored);
+        if (language?.Language is not null) composed += language.WorkerSection;
         // The staging area is the place the worker writes its deliverables. It rides in its own
         // section, so the worker never has to guess where to put them.
         var staging = WorkerStagingDirectory.For(paths.Workspace, id.Value);
-        prompt = (prompt ?? ticket.InstructionRef) + StagingSection(staging);
+        composed += StagingSection(staging);
         var result = await execution.StartExecution(id, actor, new(id.Value,
-            ticket.InstructionRef ?? throw new ArgumentException("Ticket requires an instruction reference."),
-            paths.Workspace, sandbox, model, prompt ?? ticket.InstructionRef, staging));
-        // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
+            ticket.InstructionRef, paths.Workspace, sandbox, model, composed, staging));
+        // The consumption is fixed at acceptance: a launch that failed before it leaves them pending.
         var session = await Complete(id, result);
-        if (stored is not null)
-            corrections!.MarkConsumed(stored.CorrectionId,
-                explicitPrompt is null ? CorrectionState.Delivered : CorrectionState.Superseded,
+        foreach (var correction in pending)
+            corrections!.MarkConsumed(correction.CorrectionId, CorrectionState.Delivered,
                 session.SessionId.ToString("D"), clock.UtcNow);
         return session;
     }
@@ -90,11 +93,26 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         "\n\n# Staging directory\n" + staging +
         "\nWrite your deliverables under this directory. It is prepared for this run and is the only place outside the working directory you may write to.";
 
-    /// <summary>The section that carries the instruction written at rejection time into the prompt.</summary>
-    private static string VerdictSection(Correction stored) =>
-        "\n\n# Verdict instruction\n" + stored.Prompt +
-        "\nThis instruction was written with the rejection of verdict " + (stored.VerdictId ?? stored.CorrectionId).ToString("D") +
-        " and is delivered to this run.";
+    /// <summary>One pending correction as its own entrance section, numbered in registration
+    /// order (design 5.1 step 3).</summary>
+    private static string CorrectionSection(Correction correction, int number)
+    {
+        var origin = correction.Source == CorrectionSource.Verdict
+            ? "verdict " + (correction.VerdictId ?? correction.CorrectionId).ToString("D")
+            : "manual by " + correction.Author;
+        return $"\n\n# Correction {number} (id: {correction.CorrectionId:D}, origin: {origin})\n" +
+            correction.Prompt + "\nThis correction is delivered to this run.";
+    }
+
+    /// <summary>The pending corrections of a ticket, in registration order.</summary>
+    private List<Correction> PendingCorrections(TicketId id) =>
+        corrections is null ? [] :
+            corrections.GetByTicket(id).Where(c => c.State == CorrectionState.Pending).ToList();
+
+    /// <summary>Closes the corrections still pending on a ticket that reached a terminal state
+    /// (accepted or cancelled): they have nowhere left to be delivered (design 5.4 path 3).</summary>
+    public void ClosePendingCorrections(TicketId id) =>
+        corrections?.SupersedePending(id, clock.UtcNow);
 
     private static string ProgressSection(TicketId id, ActorId actor, string wind)
     {
@@ -138,9 +156,10 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         // A whitespace-only instruction is an operator mistake, not a silent no-op.
         if (instruction is not null && string.IsNullOrWhiteSpace(instruction))
             throw new ArgumentException("The operator instruction must not be blank.");
-        // The stored instruction waits for the next execution. An explicit
-        // prompt wins, so the stored one is only delivered when the caller gave none.
-        var stored = corrections?.GetPending(id);
+        // Every pending correction rides in the context, in registration order, whether or
+        // not the operator also gave an instruction (design 5.5).
+        var pending = PendingCorrections(id);
+        var firstVerdict = pending.FirstOrDefault(c => c.Source == CorrectionSource.Verdict);
         // The staging area is the place the worker writes its deliverables. The context names it,
         // so the worker never has to guess where to put them.
         var staging = WorkerStagingDirectory.For(paths.Workspace, id.Value);
@@ -155,11 +174,19 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             rejections = verdicts.GetByTicket(id).Where(v => v.Decision == VerdictDecision.Reject)
                 .Select(v => new { v.VerdictId, v.ReasonCode, v.Reason, v.ReasonLocation }),
             operator_instruction = instruction,
-            verdict_instruction = stored is null || instruction is not null ? null : new
+            // Compat for one release: the first verdict-born correction, as before.
+            verdict_instruction = firstVerdict is null ? null : new
             {
-                verdict_id = (stored.VerdictId ?? stored.CorrectionId).ToString("D"),
-                prompt = stored.Prompt
-            }
+                verdict_id = (firstVerdict.VerdictId ?? firstVerdict.CorrectionId).ToString("D"),
+                prompt = firstVerdict.Prompt
+            },
+            corrections = pending.Select(c => new
+            {
+                correction_id = c.CorrectionId.ToString("D"),
+                source = c.Source == CorrectionSource.Verdict ? "verdict" : "manual",
+                author = c.Author,
+                prompt = c.Prompt
+            }).ToArray()
         };
         var directory = Path.Combine(paths.MewMew, "Context", id.Value);
         Directory.CreateDirectory(directory);
@@ -169,9 +196,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             stagingDirectory: staging);
         // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
         var session = await Complete(id, result);
-        if (stored is not null)
-            corrections!.MarkConsumed(stored.CorrectionId,
-                instruction is null ? CorrectionState.Delivered : CorrectionState.Superseded,
+        foreach (var correction in pending)
+            corrections!.MarkConsumed(correction.CorrectionId, CorrectionState.Delivered,
                 session.SessionId.ToString("D"), clock.UtcNow);
         return session;
     }
@@ -344,6 +370,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     public WorkflowVerdictResult Accept(TicketId id, ActorId actor, string reason, string session, string? authorization = null)
     {
         var recorded = new BossAcceptanceService(registry, judgment, verdicts, clock, delegations).Accept(id, actor, reason, session, authorization, paths.Workspace);
+        ClosePendingCorrections(id);
         return ArchiveVerdict(id, "accept", recorded, reports.GetByTicket(id).LastOrDefault());
     }
 
