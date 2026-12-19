@@ -29,6 +29,7 @@ use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\SqliteTokenRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Persistence\TowerDatabase;
 use MeOwVERsE\TowerPhp\Infrastructure\Time\SystemClock;
+use MeOwVERsE\TowerPhp\Presentation\Front\AdminPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\BootstrapPageRenderer;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontController;
 use MeOwVERsE\TowerPhp\Presentation\Front\FrontOptionsPanel;
@@ -167,6 +168,7 @@ final class TowerBootstrap
             $bootstrap,
             new UserPageRenderer(),
             $users,
+            new AdminPageRenderer(),
         );
 
         return new HttpKernel($controller, $front);
