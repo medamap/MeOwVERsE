@@ -380,8 +380,8 @@ public sealed class VerdictPromptCliTests : IDisposable
             delivered.GetProperty("delivered_session_id").GetString());
     }
 
-    [Fact(DisplayName = "PROMPT-2/6: an explicit instruction wins and the stored one is superseded")]
-    public void AnExplicitInstructionWinsAndTheStoredOneIsSuperseded()
+    [Fact(DisplayName = "PROMPT-2/6: an explicit instruction no longer supersedes the stored one; both are delivered")]
+    public void AnExplicitInstructionDeliversTheStoredOneToo()
     {
         const string stored = "保存された指示";
         const string explicitInstruction = "明示的な指示";
@@ -395,15 +395,23 @@ public sealed class VerdictPromptCliTests : IDisposable
 
         Ok("worker", "resume", id, "--prompt", explicitInstruction, "--fake-script", wrapper);
 
-        // The explicit instruction is what the worker received.
-        var delivered = File.ReadAllText(capture);
-        Assert.Contains(explicitInstruction, delivered);
-        Assert.DoesNotContain(stored, delivered);
-        // The stored instruction is superseded and names the run that superseded it.
-        var superseded = Assert.Single(Prompts(id));
-        Assert.Equal("superseded", superseded.GetProperty("state").GetString());
+        // The worker received both: the operator instruction and the stored correction.
+        var deliveredText = File.ReadAllText(capture);
+        Assert.Contains(explicitInstruction, deliveredText);
+        Assert.Contains(stored, deliveredText);
+        // The context carries the correction in the corrections array and, for one release of
+        // compat, in verdict_instruction as well.
+        var context = Context(ContextReference(id));
+        var corrections = context.GetProperty("corrections");
+        Assert.Equal(1, corrections.GetArrayLength());
+        Assert.Equal(stored, corrections[0].GetProperty("prompt").GetString());
+        Assert.Equal("verdict", corrections[0].GetProperty("source").GetString());
+        Assert.Equal(stored, context.GetProperty("verdict_instruction").GetProperty("prompt").GetString());
+        // The stored correction is delivered, not superseded, with this session.
+        var delivered = Assert.Single(Prompts(id));
+        Assert.Equal("delivered", delivered.GetProperty("state").GetString());
         Assert.Equal(Show(id).GetProperty("sessions")[1].GetProperty("session_id").GetString(),
-            superseded.GetProperty("delivered_session_id").GetString());
+            delivered.GetProperty("delivered_session_id").GetString());
     }
 
     [Fact(DisplayName = "PROMPT-2/7: a launch that fails before acceptance leaves the instruction pending")]

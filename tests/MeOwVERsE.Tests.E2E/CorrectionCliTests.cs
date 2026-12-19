@@ -93,6 +93,32 @@ public sealed class CorrectionCliTests : IDisposable
         return (code, document.RootElement.Clone(), error.ToString());
     }
 
+    /// <summary>Calls with the worker fixture that reports a fresh session id for every spawn.</summary>
+    private (int Code, JsonElement Json, string Error) CallWithFreshSession(string actor, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var code = Program.Run(["--db", Db, "--workspace", root, "--actor", actor, "--json",
+            "--fake-script", UniqueSessionScript(), .. args], output, error);
+        using var document = JsonDocument.Parse(output.ToString());
+        return (code, document.RootElement.Clone(), error.ToString());
+    }
+
+    /// <summary>A worker fixture that reports a fresh session id for every spawn.</summary>
+    private string UniqueSessionScript()
+    {
+        var wrapper = Path.Combine(root, "unique-session.sh");
+        if (File.Exists(wrapper)) return wrapper;
+        var fixture = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh");
+        // The fixture reports one fixed session id, so a second spawn of the same ticket would
+        // collide with the recorded one. The wrapper replaces it with a fresh id on the way out.
+        File.WriteAllText(wrapper, "#!/bin/sh\n'" + fixture + "' \"$@\" | sed 's/11111111-2222-4333-8444-555555555555/" +
+            Guid.NewGuid().ToString("D") + "/'\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(wrapper,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return wrapper;
+    }
+
     private JsonElement Ok(string actor, params string[] args)
     {
         var result = Call(actor, args);
@@ -231,6 +257,81 @@ public sealed class CorrectionCliTests : IDisposable
         Fails("boss", "correct", id);
         Fails("boss", "correct", id, "--prompt-file", Path.Combine(root, "missing.txt"));
         Assert.Equal(0, Ok("operator", "correct", "list", id).GetArrayLength());
+    }
+
+    /// <summary>A rejected ticket (report, review, reject verdict without a prompt).</summary>
+    private string Rejected()
+    {
+        var id = InProgress();
+        Ok("worker", "report", id, "--file", Path.Combine(root, "report.md"),
+            "--claims", Path.Combine(root, "claims.json"));
+        Ok("operator", "review", id);
+        using (var provider = Provider())
+        {
+            if (!provider.GetRequiredService<MeOwVERsE.Nyajesty.Consultation.Application.HandoffService>()
+                    .GetStatus(new TicketId(id), new("operator"), "audit-session").AuditReady)
+            {
+                HandoffFixture.SeedInputs(Connection, MewMew, new(id));
+                HandoffFixture.Confirm(provider, root, new(id), new("operator"), "audit-session").GetAwaiter().GetResult();
+            }
+        }
+        Ok("operator", "verdict", id, "--result", "reject", "--reason", "needs steering",
+            "--model", "claude", "--session", "audit-session",
+            "--reason-code", "missing_file", "--reason-location", "ghost.txt");
+        Assert.Equal("rejected",
+            Ok("operator", "show", id).GetProperty("ticket").GetProperty("status").GetString());
+        return id;
+    }
+
+    [Fact(DisplayName = "CORRECT-1/12: a spawn delivers every pending correction in registration order")]
+    public void SpawnDeliversAllPendingInOrder()
+    {
+        var id = Rejected();
+        Ok("boss", "correct", id, "--prompt", "First steer.");
+        Ok("auditor", "correct", id, "--prompt", "Second steer.");
+        Ok("boss", "transition", id, "--to", "ready", "--reason", "reopen for the corrected run");
+        var spawned = CallWithFreshSession("worker", "spawn", id);
+        Assert.True(spawned.Code == 0, spawned.Json.ToString());
+
+        var sessions = Ok("operator", "show", id).GetProperty("sessions");
+        var session = sessions[sessions.GetArrayLength() - 1];
+        using var provenance = JsonDocument.Parse(session.GetProperty("capture_provenance").GetString()!);
+        var prompt = provenance.RootElement.GetProperty("Request").GetProperty("PromptReference").GetString()!;
+        var firstAt = prompt.IndexOf("# Correction 1", StringComparison.Ordinal);
+        var secondAt = prompt.IndexOf("# Correction 2", StringComparison.Ordinal);
+        Assert.True(firstAt >= 0 && secondAt > firstAt, prompt);
+        Assert.Contains("origin: manual by boss", prompt);
+        Assert.Contains("origin: manual by auditor", prompt);
+        Assert.True(prompt.IndexOf("First steer.", StringComparison.Ordinal) > firstAt);
+        Assert.True(prompt.IndexOf("Second steer.", StringComparison.Ordinal) > secondAt);
+        var counts = Ok("operator", "show", id).GetProperty("corrections");
+        Assert.Equal(0, counts.GetProperty("pending").GetInt32());
+        Assert.Equal(2, counts.GetProperty("delivered").GetInt32());
+    }
+
+    [Fact(DisplayName = "CORRECT-1/13: accepting a ticket closes its pending corrections as superseded")]
+    public void AcceptClosesPending()
+    {
+        var id = InProgress();
+        Ok("boss", "correct", id, "--prompt", "Steer before acceptance.");
+        Ok("worker", "report", id, "--file", Path.Combine(root, "report.md"),
+            "--claims", Path.Combine(root, "claims.json"));
+        Ok("operator", "review", id);
+        using (var provider = Provider())
+        {
+            if (!provider.GetRequiredService<MeOwVERsE.Nyajesty.Consultation.Application.HandoffService>()
+                    .GetStatus(new TicketId(id), new("operator"), "audit-session").AuditReady)
+            {
+                HandoffFixture.SeedInputs(Connection, MewMew, new(id));
+                HandoffFixture.Confirm(provider, root, new(id), new("operator"), "audit-session").GetAwaiter().GetResult();
+            }
+        }
+        Ok("operator", "verdict", id, "--result", "accept", "--reason", "verified", "--model", "claude",
+            "--session", "audit-session");
+        Ok("boss", "accept", id);
+        var list = Ok("operator", "correct", "list", id);
+        var closed = Assert.Single(list.EnumerateArray());
+        Assert.Equal("superseded", closed.GetProperty("state").GetString());
     }
 
     public void Dispose()

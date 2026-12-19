@@ -656,7 +656,13 @@ public static class Program
             app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Value.Unhold(new(id), actor, "Unhold"))));
             app.Add("transition", ([Argument] string id, string to, string reason, string? session = null) =>
                 EmitTicket(commands.Value.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
-            app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Value.Cancel(new(id), actor, reason)));
+            var workflowForCancel = Deferred<WorkflowCommands>();
+            app.Add("cancel", ([Argument] string id, string reason) =>
+            {
+                var cancelled = commands.Value.Cancel(new(id), actor, reason);
+                workflowForCancel.Value.ClosePendingCorrections(new(id));
+                EmitTicket(cancelled);
+            });
             app.Add("force-grant", (string reason) => Emit(commands.Value.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
                 EmitTicket(commands.Value.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
