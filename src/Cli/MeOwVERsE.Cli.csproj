@@ -5,7 +5,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>kk</ToolCommandName>
     <PackageId>MeOwVERsE.Cli</PackageId>
-    <Version>0.1.0</Version>
+    <Version>1.1.3</Version>
     <Authors>MeOwVERsE contributors</Authors>
     <Description>MeOwVERsE kk CLI for local AI agent ticket workflows.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
