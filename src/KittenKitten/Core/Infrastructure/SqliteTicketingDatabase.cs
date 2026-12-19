@@ -458,6 +458,27 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
         DROP INDEX IF EXISTS execution_project_active;
         CREATE UNIQUE INDEX execution_project_active ON execution_intents(project_key)
             WHERE state IN ('reserved','launching','accepted','stopping','uncertain') AND cli_kind<>'manual';
+        """,
+        """
+        -- CORRECT-1 (design D-1/D-5): verdict_prompts generalizes into corrections, the single
+        -- ledger home for correction instructions. Existing rows keep their identity: the
+        -- correction_id is the verdict_id they were stored under, the author and session are
+        -- read from the verdict they were written with. The verdicts ledger is not touched.
+        CREATE TABLE corrections (
+            correction_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            source TEXT NOT NULL CHECK(source IN ('verdict','manual')),
+            verdict_id TEXT REFERENCES verdicts(verdict_id),
+            author TEXT NOT NULL, session TEXT, prompt TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('pending','delivered','superseded')),
+            superseded_by TEXT, delivered_session_id TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        INSERT INTO corrections(correction_id,ticket_id,source,verdict_id,author,session,prompt,state,
+            superseded_by,delivered_session_id,created_at,updated_at)
+            SELECT vp.verdict_id, vp.ticket_id, 'verdict', vp.verdict_id, v.judge_actor_id, v.session_ref,
+                vp.prompt, vp.state, NULL, vp.delivered_session_id, vp.created_at, vp.updated_at
+            FROM verdict_prompts vp JOIN verdicts v ON v.verdict_id = vp.verdict_id;
+        DROP TABLE verdict_prompts;
+        CREATE INDEX corrections_ticket_state ON corrections(ticket_id,state);
         """];
 
 

@@ -46,7 +46,7 @@ public sealed class VerdictPromptMigrationTests : IDisposable
     private void CreateV25()
     {
         var migrations = Migrations();
-        Assert.Equal(27, migrations.Length);
+        Assert.Equal(28, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(25)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','25')");
@@ -73,11 +73,12 @@ public sealed class VerdictPromptMigrationTests : IDisposable
         CreateV25();
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"27\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0026'"));
-        // The new table exists and holds nothing yet.
-        Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='verdict_prompts'"));
-        Assert.Equal("[]", Rows("SELECT * FROM verdict_prompts"));
+        // CORRECT-1 (v28) generalized the table: verdict_prompts is gone, corrections holds the rows.
+        Assert.Equal("[[0]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='verdict_prompts'"));
+        Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='corrections'"));
+        Assert.Equal("[]", Rows("SELECT * FROM corrections"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
     }
 
@@ -110,22 +111,24 @@ public sealed class VerdictPromptMigrationTests : IDisposable
     {
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"27\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0026'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
     }
 
-    [Fact(DisplayName = "PROMPT-2/1: the prompt store round-trips the pending, delivered and superseded states")]
+    [Fact(DisplayName = "CORRECT-1/1: the correction store round-trips the pending, delivered and superseded states")]
     public void ThePromptStoreRoundTripsTheStates()
     {
         using var database = new SqliteTicketingDatabase(Connection);
-        var store = new SqliteVerdictPromptStore(database);
+        var store = new SqliteCorrectionStore(database);
         var ticket = new TicketId("KKT-0001");
         var verdictId = Guid.NewGuid();
         SeedVerdict(ticket, verdictId);
 
-        var stored = store.InsertPending(verdictId, ticket, "直した指示：テストを先に直せ", DateTimeOffset.UtcNow);
-        Assert.Equal(VerdictPromptState.Pending, stored.State);
+        var stored = store.InsertPending(new Correction(verdictId, ticket, CorrectionSource.Verdict, verdictId,
+            "auditor", "session", "直した指示：テストを先に直せ", CorrectionState.Pending, null, null,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
+        Assert.Equal(CorrectionState.Pending, stored.State);
         Assert.Null(stored.DeliveredSessionId);
 
         var pending = store.GetPending(ticket);
@@ -133,31 +136,33 @@ public sealed class VerdictPromptMigrationTests : IDisposable
         Assert.Equal(verdictId, pending!.VerdictId);
         Assert.Equal("直した指示：テストを先に直せ", pending.Prompt);
 
-        store.MarkConsumed(verdictId, VerdictPromptState.Delivered, "session-0001", DateTimeOffset.UtcNow);
+        store.MarkConsumed(verdictId, CorrectionState.Delivered, "session-0001", DateTimeOffset.UtcNow);
         Assert.Null(store.GetPending(ticket));
         var delivered = Assert.Single(store.GetByTicket(ticket));
-        Assert.Equal(VerdictPromptState.Delivered, delivered.State);
+        Assert.Equal(CorrectionState.Delivered, delivered.State);
         Assert.Equal("session-0001", delivered.DeliveredSessionId);
     }
 
-    [Fact(DisplayName = "PROMPT-2/3: superseding a pending prompt records no session")]
+    [Fact(DisplayName = "CORRECT-1/1: superseding a pending correction records no session")]
     public void SupersedingAPendingPromptRecordsNoSession()
     {
         using var database = new SqliteTicketingDatabase(Connection);
-        var store = new SqliteVerdictPromptStore(database);
+        var store = new SqliteCorrectionStore(database);
         var ticket = new TicketId("KKT-0001");
         var first = Guid.NewGuid();
         SeedVerdict(ticket, first);
-        store.InsertPending(first, ticket, "first", DateTimeOffset.UtcNow);
+        store.InsertPending(new Correction(first, ticket, CorrectionSource.Verdict, first,
+            "auditor", "session", "first", CorrectionState.Pending, null, null,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
 
         Assert.Equal(1, store.SupersedePending(ticket, DateTimeOffset.UtcNow));
 
         var superseded = Assert.Single(store.GetByTicket(ticket));
-        Assert.Equal(VerdictPromptState.Superseded, superseded.State);
+        Assert.Equal(CorrectionState.Superseded, superseded.State);
         // No run consumed it: the session stays null.
         Assert.Null(superseded.DeliveredSessionId);
         Assert.Equal(first, superseded.VerdictId);
-        // A superseded prompt is no longer pending.
+        // A superseded correction is no longer pending.
         Assert.Null(store.GetPending(ticket));
     }
 
