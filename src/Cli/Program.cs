@@ -634,10 +634,10 @@ public static class Program
                     verdicts = Resolve<IVerdictLedger>().GetByTicket(ticket.Id),
                     // The instruction written with a rejection: its state tells the operator
                     // whether a correction is still waiting for the next execution.
-                    verdict_prompts = Resolve<IVerdictPromptStore>().GetByTicket(ticket.Id).Select(p => new
+                    verdict_prompts = Resolve<ICorrectionStore>().GetByTicket(ticket.Id).Select(p => new
                     {
-                        verdict_id = p.VerdictId.ToString("D"),
-                        state = VerdictPrompt.Token(p.State),
+                        verdict_id = (p.VerdictId ?? p.CorrectionId).ToString("D"),
+                        state = Correction.Token(p.State),
                         delivered_session_id = p.DeliveredSessionId,
                         prompt = p.Prompt
                     }),

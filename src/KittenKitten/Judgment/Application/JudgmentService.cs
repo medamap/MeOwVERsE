@@ -7,7 +7,7 @@ namespace MeOwVERsE.KittenKitten.Judgment.Application;
 
 public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tickets,
     ITicketEventStore events, ITicketingTransaction transactions, TicketingService ticketing,
-    IExecutionRegistry? actorRegistry = null, IVerdictPromptStore? promptStore = null)
+    IExecutionRegistry? actorRegistry = null, ICorrectionStore? correctionStore = null)
 {
     // FinalAudit records an audit opinion. This operation never accepts or transitions a ticket.
     public RecordedVerdict RecordVerdict(Verdict verdict)
@@ -52,10 +52,12 @@ public sealed class JudgmentService(IVerdictLedger ledger, ITicketRepository tic
     /// consumed the superseded instruction.</summary>
     private void ApplyPromptRules(Verdict verdict, string? prompt)
     {
-        if (promptStore is null) return;
-        promptStore.SupersedePending(verdict.TicketId, verdict.DecidedAt);
+        if (correctionStore is null) return;
+        correctionStore.SupersedePending(verdict.TicketId, verdict.DecidedAt);
         if (prompt is not null)
-            promptStore.InsertPending(verdict.VerdictId, verdict.TicketId, prompt, verdict.DecidedAt);
+            correctionStore.InsertPending(new Correction(verdict.VerdictId, verdict.TicketId,
+                CorrectionSource.Verdict, verdict.VerdictId, verdict.JudgeActorId.Value, verdict.SessionRef,
+                prompt, CorrectionState.Pending, null, null, verdict.DecidedAt, verdict.DecidedAt));
     }
 
     private RecordedVerdict Append(Verdict verdict, string? authorization = null)

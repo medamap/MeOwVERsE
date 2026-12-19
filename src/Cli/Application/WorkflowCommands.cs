@@ -32,7 +32,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
     IReportRepository reports, IVerdictLedger verdicts, WorkflowPaths paths, IClock clock, HandoffService handoff,
     IArchiveRepository archiveIndex, DelegationService? delegations = null, ContextService? contextFiles = null,
     IProgressWindStore? progressWindStore = null, UserLanguageService? languages = null,
-    IVerdictPromptStore? verdictPrompts = null)
+    ICorrectionStore? corrections = null)
 {
     /// <summary>Model recorded for a manual session when the caller omits one.</summary>
     private const string ManualModel = "manual";
@@ -52,7 +52,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         } : throw new ArgumentException("Actor has no probed model; specify --model.");
         // The instruction written at rejection time waits for the next execution. An explicit
         // prompt wins, so the stored one is only delivered when the caller gave none.
-        var stored = verdictPrompts?.GetPending(id);
+        var stored = corrections?.GetPending(id);
         var explicitPrompt = prompt;
         if (contextFiles is not null)
         {
@@ -78,8 +78,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
         var session = await Complete(id, result);
         if (stored is not null)
-            verdictPrompts!.MarkConsumed(stored.VerdictId,
-                explicitPrompt is null ? VerdictPromptState.Delivered : VerdictPromptState.Superseded,
+            corrections!.MarkConsumed(stored.CorrectionId,
+                explicitPrompt is null ? CorrectionState.Delivered : CorrectionState.Superseded,
                 session.SessionId.ToString("D"), clock.UtcNow);
         return session;
     }
@@ -90,9 +90,9 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         "\nWrite your deliverables under this directory. It is prepared for this run and is the only place outside the working directory you may write to.";
 
     /// <summary>The section that carries the instruction written at rejection time into the prompt.</summary>
-    private static string VerdictSection(VerdictPrompt stored) =>
+    private static string VerdictSection(Correction stored) =>
         "\n\n# Verdict instruction\n" + stored.Prompt +
-        "\nThis instruction was written with the rejection of verdict " + stored.VerdictId.ToString("D") +
+        "\nThis instruction was written with the rejection of verdict " + (stored.VerdictId ?? stored.CorrectionId).ToString("D") +
         " and is delivered to this run.";
 
     private static string ProgressSection(TicketId id, ActorId actor, string wind)
@@ -139,7 +139,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             throw new ArgumentException("The operator instruction must not be blank.");
         // The stored instruction waits for the next execution. An explicit
         // prompt wins, so the stored one is only delivered when the caller gave none.
-        var stored = verdictPrompts?.GetPending(id);
+        var stored = corrections?.GetPending(id);
         // The staging area is the place the worker writes its deliverables. The context names it,
         // so the worker never has to guess where to put them.
         var staging = WorkerStagingDirectory.For(paths.Workspace, id.Value);
@@ -156,7 +156,7 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
             operator_instruction = instruction,
             verdict_instruction = stored is null || instruction is not null ? null : new
             {
-                verdict_id = stored.VerdictId.ToString("D"),
+                verdict_id = (stored.VerdictId ?? stored.CorrectionId).ToString("D"),
                 prompt = stored.Prompt
             }
         };
@@ -169,8 +169,8 @@ public sealed class WorkflowCommands(ExecutionSupervisor execution, Verification
         // The consumption is fixed at acceptance: a launch that failed before it leaves the prompt pending.
         var session = await Complete(id, result);
         if (stored is not null)
-            verdictPrompts!.MarkConsumed(stored.VerdictId,
-                instruction is null ? VerdictPromptState.Delivered : VerdictPromptState.Superseded,
+            corrections!.MarkConsumed(stored.CorrectionId,
+                instruction is null ? CorrectionState.Delivered : CorrectionState.Superseded,
                 session.SessionId.ToString("D"), clock.UtcNow);
         return session;
     }

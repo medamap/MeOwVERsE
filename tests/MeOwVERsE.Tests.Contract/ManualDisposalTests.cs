@@ -147,7 +147,7 @@ public sealed class ManualDisposalTests
         using var fixture = new MigrationFixture();
         using (var database = new SqliteTicketingDatabase(fixture.Connection)) { }
 
-        Assert.Equal("27", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("28", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("1", fixture.Scalar("SELECT count(*) FROM meta WHERE key='migration:0027'"));
         var definition = fixture.Scalar("SELECT sql FROM sqlite_master WHERE type='index' AND name='execution_project_active'");
         Assert.Contains("cli_kind<>'manual'", definition);
@@ -165,7 +165,7 @@ public sealed class ManualDisposalTests
 
         using (var database = new SqliteTicketingDatabase(fixture.Connection)) { }
 
-        Assert.Equal("27", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("28", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("1", fixture.Scalar("SELECT count(*) FROM meta WHERE key='migration:0027'"));
         var after = fixture.Scalar("SELECT sql FROM sqlite_master WHERE type='index' AND name='execution_project_active'");
         Assert.Contains("cli_kind<>'manual'", after);
@@ -178,7 +178,7 @@ public sealed class ManualDisposalTests
         using var fixture = new MigrationFixture(atV26: false);
         using (var database = new SqliteTicketingDatabase(fixture.Connection)) { }
 
-        Assert.Equal("27", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("28", fixture.Scalar("SELECT value FROM meta WHERE key='schema_version'"));
         var definition = fixture.Scalar("SELECT sql FROM sqlite_master WHERE type='index' AND name='execution_project_active'");
         Assert.Contains("cli_kind<>'manual'", definition);
         Assert.Equal("[]", fixture.Rows("PRAGMA foreign_key_check"));
