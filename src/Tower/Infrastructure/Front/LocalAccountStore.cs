@@ -44,6 +44,10 @@ public sealed class LocalAccountStore : IBootstrapAccountStore, IUserAccountStor
             """);
         var accounts = new Dictionary<string, LocalAccount>(StringComparer.Ordinal);
         using var reader = command.ExecuteReader();
+        // The columns of the profile are added to the accounts by the migration of the database
+        // (TOWER-M2 design 5.2). A table of the old shape is read the same way: the column that
+        // is not there is the value that is not there.
+        var columns = ColumnsOf(reader);
         while (reader.Read())
         {
             var account = new LocalAccount(
@@ -53,14 +57,28 @@ public sealed class LocalAccountStore : IBootstrapAccountStore, IUserAccountStor
                 reader.GetString(reader.GetOrdinal("display_name")),
                 reader.GetString(reader.GetOrdinal("role")),
                 SqliteLedgerRepository.DecodeList(reader.GetString(reader.GetOrdinal("domain_ids"))),
-                StageOf(reader),
-                BioOf(reader),
-                IconIdOf(reader),
-                LocaleOf(reader),
-                CreatedAtOf(reader));
+                StageOf(reader, columns),
+                BioOf(reader, columns),
+                IconIdOf(reader, columns),
+                LocaleOf(reader, columns),
+                CreatedAtOf(reader, columns));
             accounts[account.UserName] = account;
         }
         return accounts;
+    }
+
+    /// <summary>
+    /// The names of the columns the table carries.
+    /// </summary>
+    /// <param name="reader">The reader of the rows of the accounts.</param>
+    private static HashSet<string> ColumnsOf(SqliteDataReader reader)
+    {
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < reader.FieldCount; index++)
+        {
+            columns.Add(reader.GetName(index));
+        }
+        return columns;
     }
 
     /// <summary>
@@ -247,13 +265,16 @@ public sealed class LocalAccountStore : IBootstrapAccountStore, IUserAccountStor
     /// The stage of a row of the accounts, or null when the row carries none.
     ///
     /// The stage is a text column, and a row that was written before the stage existed has none:
-    /// the account without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES).
+    /// the account without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES). A table that
+    /// carries no stage column at all is read the same way: the column that is not there is the
+    /// stage that is not there.
     /// </summary>
-    private static string? StageOf(SqliteDataReader reader)
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    private static string? StageOf(SqliteDataReader reader, HashSet<string> columns)
     {
-        var ordinal = reader.GetOrdinal("stage");
-        if (reader.IsDBNull(ordinal)) return null;
-        var value = reader.GetString(ordinal);
+        var value = TextOf(reader, columns, "stage");
+        if (value is null) return null;
         return value.Trim().Length == 0 ? null : value;
     }
 
@@ -261,50 +282,67 @@ public sealed class LocalAccountStore : IBootstrapAccountStore, IUserAccountStor
     /// The bio of a row of the accounts, or the empty string when the row carries none.
     ///
     /// The bio is a text column, and a row that was written before the bio existed has none: the
-    /// user without a bio is the empty string (TOWER-M2 design 5.2).
+    /// user without a bio is the empty string (TOWER-M2 design 5.2). A table that carries no bio
+    /// column at all is read the same way.
     /// </summary>
-    private static string BioOf(SqliteDataReader reader)
-    {
-        var ordinal = reader.GetOrdinal("bio");
-        return reader.IsDBNull(ordinal) ? string.Empty : reader.GetString(ordinal);
-    }
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    private static string BioOf(SqliteDataReader reader, HashSet<string> columns) =>
+        TextOf(reader, columns, "bio") ?? string.Empty;
 
     /// <summary>
     /// The icon of a row of the accounts, or null when the row carries none.
     ///
     /// The icon is a text column, and a row that was written before the icon existed has none: the
-    /// user without an icon is null (TOWER-M2 design 5.2).
+    /// user without an icon is null (TOWER-M2 design 5.2). A table that carries no icon column at
+    /// all is read the same way.
     /// </summary>
-    private static string? IconIdOf(SqliteDataReader reader)
-    {
-        var ordinal = reader.GetOrdinal("icon_id");
-        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
-    }
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    private static string? IconIdOf(SqliteDataReader reader, HashSet<string> columns) =>
+        TextOf(reader, columns, "icon_id");
 
     /// <summary>
     /// The locale of a row of the accounts, or the default language when the row carries none.
     ///
     /// The locale is a text column, and a row that was written before the locale existed has none:
     /// the user reads the front in Japanese until the user changes the locale (TOWER-M2 design
-    /// 5.2).
+    /// 5.2). A table that carries no locale column at all is read the same way.
     /// </summary>
-    private static string LocaleOf(SqliteDataReader reader)
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    private static string LocaleOf(SqliteDataReader reader, HashSet<string> columns)
     {
-        var ordinal = reader.GetOrdinal("locale");
-        if (reader.IsDBNull(ordinal)) return "ja";
-        var value = reader.GetString(ordinal);
-        return value.Length == 0 ? "ja" : value;
+        var value = TextOf(reader, columns, "locale");
+        return string.IsNullOrEmpty(value) ? "ja" : value;
     }
 
     /// <summary>
     /// The registration time of a row of the accounts, or null when the row carries none.
     ///
     /// The registration time is a text column, and a row that was written before it was kept has
-    /// none (TOWER-M2 design 5.2).
+    /// none (TOWER-M2 design 5.2). A table that carries no registration time column at all is read
+    /// the same way.
     /// </summary>
-    private static string? CreatedAtOf(SqliteDataReader reader)
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    private static string? CreatedAtOf(SqliteDataReader reader, HashSet<string> columns) =>
+        TextOf(reader, columns, "created_at");
+
+    /// <summary>
+    /// The text of a column of the row, or null when the row carries none.
+    ///
+    /// A column that the table does not carry reads as null, exactly like a column that the row
+    /// carries as null: the columns of the profile are added to the accounts by the migration of
+    /// the database, and a store that reads a table of the old shape does not fail on it.
+    /// </summary>
+    /// <param name="reader">The reader of the row.</param>
+    /// <param name="columns">The columns the table carries.</param>
+    /// <param name="name">The name of the column.</param>
+    private static string? TextOf(SqliteDataReader reader, HashSet<string> columns, string name)
     {
-        var ordinal = reader.GetOrdinal("created_at");
+        if (!columns.Contains(name)) return null;
+        var ordinal = reader.GetOrdinal(name);
         return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
     }
 }
