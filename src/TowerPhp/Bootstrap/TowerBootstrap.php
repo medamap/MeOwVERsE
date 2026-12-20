@@ -118,10 +118,16 @@ final class TowerBootstrap
             $this->clock,
         );
 
+        // The actor profiles (TOWER-M2 design 5.5 and 5.7). The profile of an actor is an entry
+        // of the ledger of the kind `actor-profile`, so the service pushes the entry through the
+        // Push of the tower and reads the current profile out of the ledger.
+        $actors = new ActorProfileService($push);
+
         // The registration and the administration of the users of the front (TOWER-M2 design
         // 3.3). The service holds the rules of the users; the controller turns its answers into
-        // responses.
-        $users = new UserRegistrationService($this->accounts);
+        // responses. The actors are handed to it so that the count of the actors of a user is the
+        // real count out of the ledger (TOWER-M2-4D).
+        $users = new UserRegistrationService($this->accounts, $actors, $this->repositories);
 
         // The upload of the icons of the front (TOWER-M2 design 5.4 and 5.7). The icons are files
         // of the tower under `data/icons`, and the database holds the identification of them and
@@ -137,11 +143,6 @@ final class TowerBootstrap
         // The same service is the credential of the front and one of the two credential planes
         // of the operations on the users (design 8.3).
         $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
-
-        // The actor profiles (TOWER-M2 design 5.5 and 5.7). The profile of an actor is an entry
-        // of the ledger of the kind `actor-profile`, so the service pushes the entry through the
-        // Push of the tower and reads the current profile out of the ledger.
-        $actors = new ActorProfileService($push);
 
         $controller = new TowerController(
             $this->repositories,
@@ -183,11 +184,12 @@ final class TowerBootstrap
             new BootstrapPageRenderer($themes, $panel),
             $bootstrapConfig,
             $bootstrap,
-            new UserPageRenderer(),
+            new UserPageRenderer(null, null, $iconStore),
             $users,
-            new AdminPageRenderer(),
+            new AdminPageRenderer(null, null, $iconStore),
             $icons,
             $iconStore,
+            $actors,
         );
 
         return new HttpKernel($controller, $front);

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Presentation\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Front\ActorProfile;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
 use MeOwVERsE\TowerPhp\Domain\Front\UserSummary;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\IconStore;
 
 /**
  * The renderer of the administration page of the front (TOWER-M2-3B).
@@ -35,15 +37,25 @@ final class AdminPageRenderer
     /** @var FrontOptionsPanel The panel of the display options. */
     private readonly FrontOptionsPanel $panel;
 
+    /** @var IconStore|null The store of the icons of the tower (TOWER-M2 design 5.4). */
+    private readonly ?IconStore $iconStore;
+
     /**
      * @param FrontThemes|null $themes The registry of the themes. When it is null the registry
      *                                 next to the class is used.
      * @param FrontOptionsPanel|null $panel The panel of the display options.
+     * @param IconStore|null $iconStore The store of the icons. When it is null, or when the icon
+     *                                  of an actor is not on the tower, the actor is drawn with
+     *                                  the initial of its name (design 5.6).
      */
-    public function __construct(?FrontThemes $themes = null, ?FrontOptionsPanel $panel = null)
-    {
+    public function __construct(
+        ?FrontThemes $themes = null,
+        ?FrontOptionsPanel $panel = null,
+        ?IconStore $iconStore = null,
+    ) {
         $this->themes = $themes ?? new FrontThemes();
         $this->panel = $panel ?? new FrontOptionsPanel();
+        $this->iconStore = $iconStore;
     }
 
     /**
@@ -54,13 +66,14 @@ final class AdminPageRenderer
      *
      * @param string $repository The name of the repository, without the .mewmew suffix.
      * @param array<int, UserSummary> $users The users of the tower the list shows.
+     * @param array<int, ActorProfile> $actors The actors of every user the list shows (TOWER-M2-4D).
      * @param string|null $error The message of a failed registration, when the form is answered
      *                           again after a failure.
      * @param FrontRenderContext|null $context The context of the rendering.
      *
      * @return string The document.
      */
-    public function render(string $repository, array $users, ?string $error = null, ?FrontRenderContext $context = null): string
+    public function render(string $repository, array $users, array $actors = [], ?string $error = null, ?FrontRenderContext $context = null): string
     {
         $fullName = $repository . '.mewmew';
         $action = '/' . $fullName . '/' . FrontController::ADMIN_SEGMENT . '/users';
@@ -81,6 +94,7 @@ final class AdminPageRenderer
         $lines = array_merge($lines, $this->headerBand($repository, $context->viewer));
 
         $lines = array_merge($lines, $this->userList($users));
+        $lines = array_merge($lines, $this->actorSection($repository, $actors));
         $lines = array_merge($lines, $this->registrationForm($action, $error));
 
         $lines = array_merge($lines, $this->panel->render($this->themes, $context->options, $context->action));
@@ -125,6 +139,80 @@ final class AdminPageRenderer
         $lines[] = '</ul>';
         $lines[] = '</section>';
         return $lines;
+    }
+
+    /**
+     * The section of the list of the actors of every user (TOWER-M2-4D, design 4.3 and 5.5).
+     *
+     * The actor id is the main display and the namespace is the secondary one, in the form
+     * `actor_id（namespace）`. The complete identity `actor:{namespace}:{actor_id}` is carried in
+     * the title attribute, and the display and the identity are never mixed. The section is always
+     * drawn, so the page holds the shape of the actors even when the tower holds none.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param array<int, ActorProfile> $actors The actors of the users.
+     *
+     * @return array<int, string>
+     */
+    private function actorSection(string $repository, array $actors): array
+    {
+        $lines = [];
+        $lines[] = '<section class="section">';
+        $lines[] = '<div class="section-head">';
+        $lines[] = '<h2 class="section-title">アクター一覧</h2>';
+        $lines[] = '</div>';
+        $lines[] = '<ul class="meta-list">';
+        foreach ($actors as $actor) {
+            $lines = array_merge($lines, $this->actorItem($repository, $actor));
+        }
+        $lines[] = '</ul>';
+        $lines[] = '</section>';
+        return $lines;
+    }
+
+    /**
+     * The item of one actor of the list.
+     *
+     * The avatar is the shape of the header avatar (design 5.6): the image of the icon when the
+     * icon is on the tower, and the initial of the name in the circle when it is not.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param ActorProfile $actor The actor of the item.
+     *
+     * @return array<int, string>
+     */
+    private function actorItem(string $repository, ActorProfile $actor): array
+    {
+        $lines = [];
+        $lines[] = '<li class="meta-item" data-meta="actor" title="' . self::escape($actor->identity()) . '">';
+        $lines[] = '<span class="header-avatar" data-avatar="actor" aria-hidden="true">';
+        if ($this->holdsIcon($actor)) {
+            $lines[] = FrontIconAsset::markup($repository, (string) $actor->iconId);
+        } else {
+            $viewer = new FrontViewer($actor->displayName, $actor->actorId, $actor->iconId);
+            $lines[] = '<span class="header-avatar-letter">' . self::escape($viewer->initial()) . '</span>';
+        }
+        $lines[] = '</span>';
+        $lines[] = '<span class="meta-label">' . self::escape($actor->actorId) . '</span>';
+        $lines[] = '<span class="meta-value"><span class="meta-namespace">（'
+            . self::escape($actor->namespace) . '）</span></span>';
+        $lines[] = '</li>';
+        return $lines;
+    }
+
+    /**
+     * Whether the icon of the actor is on the tower (design 5.4).
+     *
+     * An actor without an icon, and an actor whose icon is not on the tower, are drawn with the
+     * initial of the name: the image is drawn only when the icon file exists.
+     */
+    private function holdsIcon(ActorProfile $actor): bool
+    {
+        $iconId = $actor->iconId;
+        if ($iconId === null || $iconId === '') {
+            return false;
+        }
+        return $this->iconStore !== null && $this->iconStore->pathOf($iconId) !== null;
     }
 
     /**
