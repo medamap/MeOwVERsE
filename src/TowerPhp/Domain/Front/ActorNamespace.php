@@ -26,6 +26,12 @@ final class ActorNamespace
     /** The separator of the elements of a namespace that an actor owns. */
     public const ELEMENT_SEPARATOR = '/';
 
+    /** The least number of characters an actor id holds (TOWER-M2 design 4.1). */
+    public const ACTOR_ID_MINIMUM = 1;
+
+    /** The most number of characters an actor id holds (TOWER-M2 design 4.1). */
+    public const ACTOR_ID_MAXIMUM = 32;
+
     /**
      * The namespace of a user id.
      *
@@ -112,5 +118,22 @@ final class ActorNamespace
             }
         }
         return true;
+    }
+
+    /**
+     * Whether an actor id is one the tower accepts (TOWER-M2 design 4.1).
+     *
+     * The actor id is the identifier inside the namespace of the owner. It holds lowercase
+     * letters, digits, hyphens and underscores, and it is 1 to 32 characters long.
+     *
+     * @param string $actorId The actor id.
+     */
+    public static function isValidActorId(string $actorId): bool
+    {
+        $length = strlen($actorId);
+        if ($length < self::ACTOR_ID_MINIMUM || $length > self::ACTOR_ID_MAXIMUM) {
+            return false;
+        }
+        return preg_match('/^[a-z0-9][a-z0-9_-]*$/', $actorId) === 1;
     }
 }

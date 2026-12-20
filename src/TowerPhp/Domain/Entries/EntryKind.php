@@ -30,6 +30,14 @@ final class EntryKind
     public const TRANSFER_APPROVAL = 'transfer-approval';
     public const VISIBILITY_RULE = 'visibility-rule';
 
+    /**
+     * The kind of the entries that carry an actor profile (TOWER-M2 design 5.5).
+     *
+     * The actor profile is a ledger entry: the ledger is the canonical home of the profile and
+     * the tower local copy is a cache over it (design 5.5).
+     */
+    public const ACTOR_PROFILE = 'actor-profile';
+
     /** @var array<string, true> */
     private const KNOWN = [
         self::DOMAIN => true,
@@ -48,6 +56,7 @@ final class EntryKind
         self::TRANSFER_REQUEST => true,
         self::TRANSFER_APPROVAL => true,
         self::VISIBILITY_RULE => true,
+        self::ACTOR_PROFILE => true,
     ];
 
     /** Whether the kind is one the tower knows. */

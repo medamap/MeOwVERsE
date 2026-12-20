@@ -312,6 +312,36 @@ DECISIONS = {
                     "opened.",
             "decided_in": "conformance.md#第7章-715",
         },
+        {
+            "id": "tower-actor-profile-entry-v1",
+            "item": "The actor profile is a ledger entry of the kind `actor-profile`, and the "
+                    "ledger is its canonical home. The entry belongs to no domain, so it is "
+                    "delivered to every scope of the repository. Its payload carries the members "
+                    "`namespace`, `actor_id`, `display_name`, `bio`, `icon_id`, `kind` and "
+                    "`owner_user_id`. The identity of an actor profile is the pair of its "
+                    "namespace and its actor id: the entries of one identity are merged on the "
+                    "read side, and every field is taken from the newest entry that carries it, "
+                    "so a change is append only and the old entry stays in the ledger. The "
+                    "registration of an actor is POST {repository}.mewmew/api/v1/actors: the "
+                    "request carries the members `actor_id`, `display_name` and optionally `bio`, "
+                    "`kind` and `icon_id`, and the namespace is NOT named by the request, because "
+                    "it comes from the owner (the part of the user id behind the `user:` prefix). "
+                    "The answer is "
+                    "`{\"status\":\"ok\",\"actor_id\":\"actor:{namespace}:{actor_id}\","
+                    "\"namespace\":\"...\",\"display_name\":\"...\"}`. The actor id holds "
+                    "lowercase letters, digits, hyphens and underscores, and it is 1 to 32 "
+                    "characters long. A registration outside the namespace of the caller is "
+                    "refused with the reason `permission_denied` (403), a request without a "
+                    "credential is refused with the reason `unauthorized` (401), and an actor id "
+                    "that breaks the grammar is refused with the reason `invalid_request` (400). "
+                    "The change of an actor is PATCH "
+                    "{repository}.mewmew/api/v1/actors/{namespace}/{actor_id}, and it adds a new "
+                    "entry: the entries of the old profile are not removed. The upload of the "
+                    "icon of an actor is POST "
+                    "{repository}.mewmew/api/v1/actors/{namespace}/{actor_id}/icon, and it "
+                    "answers `{\"status\":\"ok\",\"icon_id\":\"...\"}`.",
+            "decided_in": "conformance.md#第7章-716",
+        },
     ],
     "front.levels.golden.json": [
         {

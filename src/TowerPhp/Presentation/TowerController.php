@@ -8,6 +8,7 @@ use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationException;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Front\ActorProfileService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
@@ -21,6 +22,8 @@ use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapRegistration;
 use MeOwVERsE\TowerPhp\Domain\Entries\CanonicalJson;
 use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
+use MeOwVERsE\TowerPhp\Domain\Front\ActorNamespace;
+use MeOwVERsE\TowerPhp\Domain\Front\ActorProfileOutcome;
 use MeOwVERsE\TowerPhp\Domain\Front\UserOperationOutcome;
 use MeOwVERsE\TowerPhp\Domain\Front\UserOperator;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
@@ -69,6 +72,7 @@ final class TowerController
         private readonly ?UserRegistrationService $users = null,
         private readonly ?FrontAuthenticationService $frontAuthentication = null,
         private readonly ?IconUploadService $icons = null,
+        private readonly ?ActorProfileService $actors = null,
     ) {
     }
 
@@ -121,21 +125,37 @@ final class TowerController
             return $this->handleUsers($route, $request);
         }
 
-        try {
-            $caller = $this->authentication->authenticate($request->bearer());
-        } catch (AuthenticationException $failure) {
-            return HttpResponse::error(401, 'unauthorized', $failure->getMessage());
-        }
-
         // The upload of the icon of an actor (TOWER-M2 design 5.7) calls the same application
         // entrance as the upload of the icon of a user. The entry of the actor profile in the
         // ledger is the work of the piece that carries the actor profiles (design 5.5), and this
         // piece only wires the entrance.
         //
         // The entrance is behind the authentication of the machine plane: an icon of an actor is
-        // written into the tower, and only a caller of the machine plane may write it.
+        // written into the tower, and only a caller of the machine plane may write it. It is
+        // therefore answered before the operations on the actors of the front, which open with
+        // the two credential planes of the design 8.3.
         if (self::addressesActorIcon($route->operation)) {
+            try {
+                $caller = $this->authentication->authenticate($request->bearer());
+            } catch (AuthenticationException $failure) {
+                return HttpResponse::error(401, 'unauthorized', $failure->getMessage());
+            }
             return $this->handleActorIconUpload($request);
+        }
+
+        // The operations on the actors of the front (TOWER-M2 design 5.7) open with the two
+        // credential planes of the design 8.3 as well. The registration of an actor is a
+        // management operation of the front, and the namespace of the actor comes from its
+        // owner, so the credential of a human user is the one that carries it (design 4.2).
+        if ($route->operation === self::ACTORS
+            || str_starts_with($route->operation, self::ACTORS . '/')) {
+            return $this->handleActors($route, $request);
+        }
+
+        try {
+            $caller = $this->authentication->authenticate($request->bearer());
+        } catch (AuthenticationException $failure) {
+            return HttpResponse::error(401, 'unauthorized', $failure->getMessage());
         }
 
         return match ($route->operation) {
@@ -582,6 +602,218 @@ final class TowerController
             return $this->handleUserDelete($operator, $userName);
         }
         return HttpResponse::error(405, 'method_not_allowed', 'The operation is not known.');
+    }
+
+    /**
+     * The operations on the actors of the front (TOWER-M2 design 5.7).
+     *
+     * The operations are three: the registration, the change and the list of the actors of an
+     * owner. They share one shape: the credential of the request is resolved into a caller first,
+     * and the service of the actors decides what the caller may do.
+     *
+     * The credential is resolved out of the two planes of the design 8.3, exactly as the
+     * operations on the users do it. A request that carries no credential at all is refused with
+     * a 401, and a request that carries a credential of a caller that may not do the operation is
+     * refused with a 403 `permission_denied`: the difference between the two is the difference
+     * between an authentication and an authorization (design 3.3.1 and 3.6).
+     */
+    private function handleActors(Route $route, HttpRequest $request): HttpResponse
+    {
+        if ($this->actors === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+
+        $operator = $this->operatorOf($request);
+        if ($operator === null) {
+            return HttpResponse::error(
+                401,
+                'unauthorized',
+                'The request carries no credential of a user.',
+            );
+        }
+
+        $segments = array_values(array_filter(
+            explode('/', $route->operation),
+            static fn (string $s): bool => $s !== '',
+        ));
+        $namespace = $segments[1] ?? '';
+        $actorId = $segments[2] ?? '';
+
+        if ($namespace === '' || $actorId === '') {
+            if ($request->method === 'GET') {
+                return $this->handleActorList($route, $operator);
+            }
+            if ($request->method === 'POST') {
+                return $this->handleActorRegister($route, $request, $operator);
+            }
+            return HttpResponse::error(405, 'method_not_allowed', 'The operation is not known.');
+        }
+
+        if ($request->method === 'GET') {
+            return $this->handleActorDetail($route, $operator, $namespace, $actorId);
+        }
+        if ($request->method === 'PATCH') {
+            return $this->handleActorUpdate($route, $request, $operator, $namespace, $actorId);
+        }
+        return HttpResponse::error(405, 'method_not_allowed', 'The operation is not known.');
+    }
+
+    /**
+     * The registration of an actor (TOWER-M2 design 5.7).
+     *
+     * The answer carries the identity of the actor, its namespace and its display name. The
+     * registration goes through the Push of the tower, and the answer of the API is the answer of
+     * that Push (design 5.7).
+     */
+    private function handleActorRegister(
+        Route $route,
+        HttpRequest $request,
+        UserOperator $operator,
+    ): HttpResponse {
+        $body = $request->jsonBody();
+        if ($body === null) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The registration carries a JSON object.',
+            );
+        }
+
+        $outcome = $this->actors->register(
+            $operator,
+            $this->repositories->open($route->repository),
+            $body,
+        );
+        if ($outcome->succeeded() && $outcome->profile !== null) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+                'actor_id' => $outcome->profile->identity(),
+                'namespace' => $outcome->profile->namespace,
+                'display_name' => $outcome->profile->displayName,
+            ]);
+        }
+        return $this->actorError($outcome);
+    }
+
+    /**
+     * The change of an actor (TOWER-M2 design 5.7).
+     *
+     * The change is append only: it is recorded as a new entry of the ledger, and the old entry
+     * stays there (design 5.5). The answer carries the merged view of the identity, so the
+     * fields the request did not name keep the value they had.
+     */
+    private function handleActorUpdate(
+        Route $route,
+        HttpRequest $request,
+        UserOperator $operator,
+        string $namespace,
+        string $actorId,
+    ): HttpResponse {
+        $body = $request->jsonBody();
+        if ($body === null) {
+            return HttpResponse::error(
+                400,
+                'invalid_request',
+                'The change carries a JSON object.',
+            );
+        }
+
+        $outcome = $this->actors->update(
+            $operator,
+            $this->repositories->open($route->repository),
+            $namespace,
+            $actorId,
+            $body,
+        );
+        if ($outcome->succeeded() && $outcome->profile !== null) {
+            return HttpResponse::ok([
+                'status' => 'ok',
+            ] + $outcome->profile->toWire());
+        }
+        return $this->actorError($outcome);
+    }
+
+    /**
+     * The detail of one actor (TOWER-M2 design 5.5).
+     */
+    private function handleActorDetail(
+        Route $route,
+        UserOperator $operator,
+        string $namespace,
+        string $actorId,
+    ): HttpResponse {
+        if (!$operator->mayAdministerUsers()
+            && ActorNamespace::ofUser($operator->userId()) !== $namespace) {
+            // The refusal comes before the ledger is read, so that the existence of another
+            // actor is never revealed (design 3.6).
+            return HttpResponse::error(
+                403,
+                'permission_denied',
+                'Only the owner of the namespace may read an actor of it.',
+            );
+        }
+
+        $profile = $this->actors->profileOf(
+            $this->repositories->open($route->repository),
+            $namespace,
+            $actorId,
+        );
+        if ($profile === null) {
+            return HttpResponse::error(
+                404,
+                'not_found',
+                'The ledger holds no actor profile of that identity.',
+            );
+        }
+
+        return HttpResponse::ok([
+            'status' => 'ok',
+        ] + $profile->toWire());
+    }
+
+    /**
+     * The list of the actors of the caller (TOWER-M2 design 5.5).
+     *
+     * The list holds the actors of the namespace of the caller. A caller that owns no namespace
+     * of its own reads nothing: the namespace of an actor comes from its owner (design 4.2), and
+     * an administrator reads the actors of every namespace.
+     */
+    private function handleActorList(Route $route, UserOperator $operator): HttpResponse
+    {
+        $namespace = ActorNamespace::ofUser($operator->userId());
+        if ($namespace === '' && !$operator->mayAdministerUsers()) {
+            return HttpResponse::error(
+                403,
+                'permission_denied',
+                'The caller owns no namespace of its own.',
+            );
+        }
+
+        $outcome = $this->actors->list($this->repositories->open($route->repository), $namespace);
+        if (!$outcome->succeeded()) {
+            return $this->actorError($outcome);
+        }
+
+        $actors = [];
+        foreach ($outcome->profiles as $profile) {
+            $actors[] = $profile->toWire();
+        }
+        return HttpResponse::ok([
+            'status' => 'ok',
+            'actors' => $actors,
+            'count' => count($actors),
+        ]);
+    }
+
+    /**
+     * The error answer of an operation on the actors (TOWER-M2 design 3.6).
+     *
+     * The envelope is the one of the conformance rule `tower-error-envelope-v1`: the body carries
+     * a code, a detail and the status "error".
+     */
+    private function actorError(ActorProfileOutcome $outcome): HttpResponse
+    {
+        return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
     }
 
     /**

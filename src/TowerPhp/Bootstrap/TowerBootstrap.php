@@ -7,6 +7,7 @@ namespace MeOwVERsE\TowerPhp\Bootstrap;
 use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
+use MeOwVERsE\TowerPhp\Application\Front\ActorProfileService;
 use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
@@ -137,6 +138,11 @@ final class TowerBootstrap
         // of the operations on the users (design 8.3).
         $frontAuthentication = new FrontAuthenticationService($this->frontAuthProvider());
 
+        // The actor profiles (TOWER-M2 design 5.5 and 5.7). The profile of an actor is an entry
+        // of the ledger of the kind `actor-profile`, so the service pushes the entry through the
+        // Push of the tower and reads the current profile out of the ledger.
+        $actors = new ActorProfileService($push);
+
         $controller = new TowerController(
             $this->repositories,
             $authentication,
@@ -151,6 +157,7 @@ final class TowerBootstrap
             $users,
             $frontAuthentication,
             $icons,
+            $actors,
         );
 
         // The front of the tower (spec 9).
