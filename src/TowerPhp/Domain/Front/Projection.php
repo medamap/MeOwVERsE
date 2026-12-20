@@ -42,6 +42,9 @@ final class Projection
      * @param ProjectionItem[] $unassigned The items whose current milestone binding is null. They
      *                                      are carried by the root of the repository and by the
      *                                      root domain only (TOWER-8-UNASSIGNED).
+     * @param ProjectionBadge[] $badges The badges of the ticket of the target. They are carried
+     *                                  by a ticket target only, and only for an authenticated
+     *                                  viewer (TOWER-M2 design 6.3).
      */
     public function __construct(
         public readonly FrontTarget $target,
@@ -53,6 +56,7 @@ final class Projection
         public readonly ?DisclosureLevel $level = null,
         public readonly array $totals = [],
         public readonly array $unassigned = [],
+        public readonly array $badges = [],
     ) {
     }
 
@@ -120,6 +124,16 @@ final class Projection
             $wire['history'] = array_map(
                 static fn (ProjectionHistoryEntry $entry): array => $entry->toWire(),
                 $this->history
+            );
+        }
+
+        // The badges belong to a ticket, and they are carried only for an authenticated viewer
+        // (TOWER-M2 design 6.3). The key is left out entirely for the anonymous viewer, and it is
+        // never an empty array.
+        if ($this->badges !== []) {
+            $wire['badges'] = array_map(
+                static fn (ProjectionBadge $badge): array => $badge->toWire(),
+                $this->badges
             );
         }
 
@@ -196,6 +210,18 @@ final class Projection
             $totals = $wire['totals'];
         }
 
+        $badges = [];
+        foreach (self::listOf($wire['badges'] ?? null) as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $badge = ProjectionBadge::fromWire($entry);
+            if ($badge === null) {
+                continue;
+            }
+            $badges[] = $badge;
+        }
+
         return new self(
             $target,
             $nodes,
@@ -206,6 +232,7 @@ final class Projection
             $level,
             $totals,
             $unassigned,
+            $badges,
         );
     }
 

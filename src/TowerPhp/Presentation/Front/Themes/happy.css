@@ -114,6 +114,44 @@ body {
   background: var(--card);
 }
 .badge-full { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+/* The badges of the actors of a ticket (TOWER-M2 design 6.4): the five roles, in their order. */
+.actor-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem;
+  margin: -.25rem 0 1rem;
+}
+.actor-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: var(--avatar-bg);
+  color: var(--avatar-ink);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1;
+  overflow: hidden;
+}
+.actor-badge-letter { display: inline-block; }
+.actor-badge-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+}
+.actor-badge-empty {
+  background: var(--line);
+  color: var(--ink-soft);
+  border: 1px solid var(--line);
+}
+.actor-badges-small { margin: 0; gap: .25rem; }
+.actor-badges-small .actor-badge { width: 1.125rem; height: 1.125rem; font-size: .625rem; }
 .story { margin-bottom: 2rem; }
 .story-text {
   margin: 0;

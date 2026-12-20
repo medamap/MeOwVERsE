@@ -24,6 +24,11 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\DisclosureLevel;
  * The instruction of the ticket is carried only when the model allows it: the level of the
  * ticket is `full_open` and the viewer is authenticated. It never appears in any other
  * projection, JSON or HTML.
+ *
+ * The badges of the ticket are carried only when the viewer is authenticated (TOWER-M2 design
+ * 6.3). They are the five roles of the ticket, and they are the same badges the page of the
+ * ticket shows. They appear in no projection of an anonymous viewer, in no list of a domain and
+ * in no list of a milestone, and they are never carried beside a count of their length.
  */
 final class ProjectionItem
 {
@@ -42,6 +47,8 @@ final class ProjectionItem
      * @param DisclosureLevel|null $level The disclosure level of the ticket, for the viewer.
      * @param string|null $instruction The instruction of the ticket. It is carried only at
      *                                  `full_open` and only for an authenticated viewer.
+     * @param array<int, ProjectionBadge>|null $badges The badges of the ticket. They are carried
+     *                                                only for an authenticated viewer.
      */
     public function __construct(
         public readonly string $id,
@@ -57,6 +64,7 @@ final class ProjectionItem
         public readonly array $labels = [],
         public readonly ?DisclosureLevel $level = null,
         public readonly ?string $instruction = null,
+        public readonly ?array $badges = null,
     ) {
     }
 
@@ -102,6 +110,14 @@ final class ProjectionItem
             // beside a count of its length, and it appears in no other projection.
             $wire['instruction'] = $this->instruction;
         }
+        if ($this->badges !== null && $this->badges !== []) {
+            // The badges are carried only for an authenticated viewer (TOWER-M2 design 6.3). The
+            // key is left out entirely for the anonymous viewer, and it is never an empty array.
+            $wire['badges'] = array_map(
+                static fn (ProjectionBadge $badge): array => $badge->toWire(),
+                $this->badges,
+            );
+        }
         return $wire;
     }
 
@@ -142,6 +158,25 @@ final class ProjectionItem
             $level = DisclosureLevel::of($levelName);
         }
 
+        $badges = null;
+        $badgeWires = self::listOf($wire['badges'] ?? null);
+        if ($badgeWires !== []) {
+            $badges = [];
+            foreach ($badgeWires as $badgeWire) {
+                if (!is_array($badgeWire)) {
+                    continue;
+                }
+                $badge = ProjectionBadge::fromWire($badgeWire);
+                if ($badge === null) {
+                    continue;
+                }
+                $badges[] = $badge;
+            }
+            if ($badges === []) {
+                $badges = null;
+            }
+        }
+
         return new self(
             $id,
             $kind,
@@ -156,6 +191,7 @@ final class ProjectionItem
             $labels,
             $level,
             is_string($instruction) && $instruction !== '' ? $instruction : null,
+            $badges,
         );
     }
 

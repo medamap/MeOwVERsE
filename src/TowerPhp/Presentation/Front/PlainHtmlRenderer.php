@@ -925,6 +925,12 @@ final class PlainHtmlRenderer implements FrontRenderer
         }
         $lines[] = '</header>';
 
+        // The badges of the ticket (TOWER-M2 design 6.4). The row of the badges sits right under
+        // the head of the section: the title, the identity of the ticket and the state chip are
+        // above it. The row is drawn only when the projection carries the badges, and the
+        // projection carries them only for an authenticated viewer (design 6.3).
+        $lines = array_merge($lines, self::badgeRow($repository, self::badgesOf($ticket)));
+
         $lines[] = '<section class="meta" data-meta="ticket">';
         $lines[] = '<ul class="meta-list">';
         if ($kind !== '') {
@@ -1542,6 +1548,11 @@ final class PlainHtmlRenderer implements FrontRenderer
             $lines[] = '<span class="chip chip-' . self::escape(self::chipClass($state)) . '">'
                 . self::escape(self::statusLabel($state)) . '</span>';
         }
+        // The badges of the ticket, in the reduced form of the design 6.4: the row of the badges
+        // sits at the right end of the row, beside the state chip. The rules of the badges are the
+        // rules of the page: one badge per role, the same actor in two roles has two badges, and
+        // a role nobody holds is the empty badge.
+        $lines = array_merge($lines, self::badgeRow($repository, self::badgesOf($ticket), true));
         if ($labels !== []) {
             $lines[] = '<span class="tags">';
             foreach ($labels as $label) {
@@ -1554,6 +1565,142 @@ final class PlainHtmlRenderer implements FrontRenderer
         }
         $lines[] = '</li>';
         return $lines;
+    }
+
+    /**
+     * The badges of one item of the projection.
+     *
+     * The badges are carried only for an authenticated viewer (TOWER-M2 design 6.3), so an item
+     * that carries no badges holds no badge at all: the renderer draws no row of badges for it.
+     *
+     * @param array<string, mixed>|null $item The item of the projection.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private static function badgesOf(?array $item): array
+    {
+        if ($item === null) {
+            return [];
+        }
+        return self::listOf($item['badges'] ?? null);
+    }
+
+    /**
+     * The row of the badges of a ticket (TOWER-M2 design 6.4).
+     *
+     * The order of the row is the order of the design 6.4: the creator, the operator, the worker,
+     * the auditor and the top auditor. The row is not thinned: a role nobody holds stays in the
+     * row as the empty badge, the grey circle of the design 6.4.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<int, array<string, mixed>> $badges The badges of the ticket.
+     * @param bool $small Whether the reduced form of the row is wanted. The reduced form is the
+     *                    one of the rows of the lists of the tickets (design 6.4).
+     *
+     * @return array<int, string>
+     */
+    private static function badgeRow(string $repository, array $badges, bool $small = false): array
+    {
+        if ($badges === []) {
+            return [];
+        }
+
+        $lines = [];
+        $lines[] = '<div class="actor-badges' . ($small ? ' actor-badges-small' : '') . '"'
+            . ' data-badges="ticket" role="list">';
+        foreach ($badges as $badge) {
+            $lines = array_merge($lines, self::badge($repository, $badge, $small));
+        }
+        $lines[] = '</div>';
+        return $lines;
+    }
+
+    /**
+     * One badge of a ticket (TOWER-M2 design 6.4).
+     *
+     * The badge is tied to the title of the target: the `title` attribute carries the name of the
+     * role and the name of the actor, and the badge has a reading role of its own.
+     *
+     * An actor that has an icon is drawn with the image of it, and an actor that has none is drawn
+     * with the initial of its name in the circle (the design 5.6 and the design 6.4). The two are
+     * never drawn at the same time.
+     *
+     * @param string $repository The name of the repository.
+     * @param array<string, mixed> $badge The badge of the projection.
+     * @param bool $small Whether the reduced form of the badge is wanted.
+     *
+     * @return array<int, string>
+     */
+    private static function badge(string $repository, array $badge, bool $small): array
+    {
+        $role = (string) ($badge['role'] ?? '');
+        $label = (string) ($badge['label'] ?? '');
+        $actorId = (string) ($badge['actor_id'] ?? '');
+        $displayName = (string) ($badge['display_name'] ?? '');
+        $iconUrl = (string) ($badge['icon_url'] ?? '');
+
+        if ($actorId === '') {
+            // The role is unset: the badge is the empty one, the grey circle with no icon. Its
+            // label is the name of the role alone (design 6.4).
+            $title = $label;
+            $lines = [];
+            $lines[] = '<span class="actor-badge actor-badge-empty" data-badge="'
+                . self::escape($role) . '" role="listitem" title="' . self::escape($title) . '">';
+            $lines[] = '<span class="actor-badge-letter"></span>';
+            $lines[] = '</span>';
+            return $lines;
+        }
+
+        $title = $label . '：' . ($displayName === '' ? $actorId : $displayName);
+        $lines = [];
+        $lines[] = '<span class="actor-badge" data-badge="' . self::escape($role) . '"'
+            . ' role="listitem" title="' . self::escape($title) . '">';
+        if ($iconUrl !== '') {
+            $lines[] = '<img class="actor-badge-image" src="' . self::escape($iconUrl)
+                . '" alt="" width="24" height="24" loading="lazy" decoding="async">';
+        } else {
+            $lines[] = '<span class="actor-badge-letter">'
+                . self::escape(self::initialOf($displayName, $actorId)) . '</span>';
+        }
+        $lines[] = '</span>';
+        return $lines;
+    }
+
+    /**
+     * The initial of an actor, for the circle of the badge (TOWER-M2 design 6.4).
+     *
+     * The initial is the first character of the name of the actor, and the first character of the
+     * identity of the actor when the name is empty. The identity of an actor has the form
+     * `actor:{namespace}:{actor_id}`, and the initial of the alias form `actor:boss` is the first
+     * character of the name behind the separator.
+     *
+     * @param string $displayName The name of the actor.
+     * @param string $actorId The complete identity of the actor.
+     */
+    private static function initialOf(string $displayName, string $actorId): string
+    {
+        $source = $displayName !== '' ? $displayName : self::nameBehindIdentity($actorId);
+        if ($source === '') {
+            return '';
+        }
+        $character = mb_substr($source, 0, 1, 'UTF-8');
+        return $character === false ? '' : $character;
+    }
+
+    /**
+     * The name of an actor behind the separators of its identity.
+     *
+     * The identity of an actor is `actor:{namespace}:{actor_id}`, and the identity of the boss is
+     * the alias form `actor:boss`. The initial of the alias is the first character of the name
+     * behind the separator (design 6.4).
+     *
+     * @param string $actorId The complete identity of the actor.
+     */
+    private static function nameBehindIdentity(string $actorId): string
+    {
+        $parts = explode(':', $actorId);
+        $last = end($parts);
+        return $last === false ? '' : $last;
     }
 
     /**
