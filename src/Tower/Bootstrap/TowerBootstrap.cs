@@ -109,11 +109,30 @@ public sealed class TowerBootstrap : IDisposable
         // The front of the tower (spec 9). The authentication provider of the human users is
         // replaceable: the local accounts are the first implementation of the boundary, and an
         // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
+        //
+        // The themes of the front are discovered from the directory of the themes, and the
+        // options of the display are resolved out of the request and the cookies of the consent
+        // (MCT-0029, TOWER-6-THEME).
+        var themes = FrontThemes();
+        var panel = new FrontOptionsPanel();
+        FrontStyles.UseThemes(themes);
+
         var front = new FrontController(_repositories, new ProjectionService(), frontAuthentication,
-            FrontRenderer(), new BootstrapPageRenderer(), bootstrapConfig, bootstrap);
+            FrontRenderer(themes, panel), new LoginPageRenderer(themes, panel),
+            new FrontOptionsResolver(themes), new BootstrapPageRenderer(themes, panel),
+            bootstrapConfig, bootstrap, new UserPageRenderer(themes, panel), users,
+            new AdminPageRenderer(themes, panel));
 
         return new TowerKernel(api, front);
     }
+
+    /// <summary>
+    /// The registry of the themes of the front (MCT-0029, TOWER-6-THEME).
+    ///
+    /// The themes are discovered from the directory of the themes: dropping a file of a style
+    /// sheet in there makes a new theme selectable.
+    /// </summary>
+    public FrontThemes FrontThemes() => new();
 
     /// <summary>
     /// The authentication provider of the human front users (spec 5.5).
@@ -131,7 +150,10 @@ public sealed class TowerBootstrap : IDisposable
     /// The design of the front is not decided yet, so the renderer is plain HTML and it is
     /// replaceable: another implementation of IFrontRenderer takes its place here.
     /// </summary>
-    public IFrontRenderer FrontRenderer() => new PlainHtmlRenderer();
+    /// <param name="themes">The registry of the themes of the front.</param>
+    /// <param name="panel">The panel of the display options.</param>
+    public IFrontRenderer FrontRenderer(FrontThemes? themes = null, FrontOptionsPanel? panel = null) =>
+        new PlainHtmlRenderer(themes, panel);
 
     /// <summary>
     /// The registration of the nodes, for the operations the tower performs on itself.

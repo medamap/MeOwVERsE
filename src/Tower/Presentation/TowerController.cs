@@ -828,11 +828,15 @@ public sealed class TowerResponse
     /// <param name="status">The HTTP status code.</param>
     /// <param name="body">The body of the response.</param>
     /// <param name="headers">The headers of the response.</param>
-    public TowerResponse(int status, object body, IReadOnlyDictionary<string, string>? headers = null)
+    /// <param name="cookies">The values of the Set-Cookie headers of the response. A response may
+    /// set more than one cookie, and the header is written once per value.</param>
+    public TowerResponse(int status, object body, IReadOnlyDictionary<string, string>? headers = null,
+        IReadOnlyList<string>? cookies = null)
     {
         Status = status;
         Body = body;
         Headers = headers ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        Cookies = cookies ?? Array.Empty<string>();
     }
 
     /// <summary>The HTTP status code.</summary>
@@ -845,10 +849,54 @@ public sealed class TowerResponse
     public IReadOnlyDictionary<string, string> Headers { get; }
 
     /// <summary>
+    /// The values of the Set-Cookie headers of the response. The header is written once per value.
+    /// </summary>
+    public IReadOnlyList<string> Cookies { get; }
+
+    /// <summary>
+    /// The response of a request that answered with bytes of its own.
+    ///
+    /// The body of the answer is not a document and not a JSON object, but the bytes of a static
+    /// asset. The bytes travel under the member `binary`, and the host writes them as they are.
+    /// </summary>
+    /// <param name="status">The HTTP status code.</param>
+    /// <param name="content">The bytes of the answer.</param>
+    /// <param name="headers">The headers of the response.</param>
+    public static TowerResponse Binary(int status, byte[] content,
+        IReadOnlyDictionary<string, string>? headers = null) =>
+        new(status, new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["binary"] = content
+        }, headers);
+
+    /// <summary>
     /// The response of a request that succeeded.
     /// </summary>
     public static TowerResponse Ok(Dictionary<string, object?> body) =>
         new(200, body);
+
+    /// <summary>
+    /// The response that sends the browser somewhere else.
+    ///
+    /// The body is empty, because the address of the answer is in the Location header.
+    /// </summary>
+    /// <param name="location">The address the browser is sent to.</param>
+    /// <param name="headers">The headers of the response.</param>
+    /// <param name="cookies">The values of the Set-Cookie headers of the response.</param>
+    public static TowerResponse Redirect(string location, IReadOnlyDictionary<string, string>? headers = null,
+        IReadOnlyList<string>? cookies = null)
+    {
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (headers is not null)
+        {
+            foreach (var header in headers) merged[header.Key] = header.Value;
+        }
+        merged["Location"] = location;
+        return new TowerResponse(302, new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["html"] = string.Empty
+        }, merged, cookies);
+    }
 
     /// <summary>
     /// The response of a request the tower refused.
@@ -873,6 +921,18 @@ public sealed class TowerResponse
         {
             [name] = value
         };
-        return new TowerResponse(Status, Body, headers);
+        return new TowerResponse(Status, Body, headers, Cookies);
+    }
+
+    /// <summary>
+    /// Adds the cookies of the answer to the response.
+    /// </summary>
+    /// <param name="cookies">The values of the Set-Cookie headers of the response.</param>
+    public TowerResponse WithCookies(IReadOnlyList<string> cookies)
+    {
+        if (cookies.Count == 0) return this;
+        var merged = new List<string>(Cookies);
+        merged.AddRange(cookies);
+        return new TowerResponse(Status, Body, Headers, merged);
     }
 }

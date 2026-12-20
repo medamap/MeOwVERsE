@@ -45,6 +45,22 @@ public static class FrontSeedPlan
     public const string ViewerUserId = "user:viewer";
 
     /// <summary>
+    /// The accounts of the stages (TOWER-11-DISCLOSURE-STAGES).
+    ///
+    /// The conformance harness drives the front of the stages with one session token per stage.
+    /// The account of the stage 1 has no stage at all: an account without a stage is the stage 1.
+    /// </summary>
+    public static readonly IReadOnlyList<StageAccount> StageAccounts = new[]
+    {
+        new StageAccount("one", "stage-one", "tower-stage-one", "Stage One", null,
+            "front-session-stage-one"),
+        new StageAccount("two", "stage-two", "tower-stage-two", "Stage Two", FrontUser.StageTwo,
+            "front-session-stage-two"),
+        new StageAccount("three", "stage-three", "tower-stage-three", "Stage Three",
+            FrontUser.StageThree, "front-session-stage-three")
+    };
+
+    /// <summary>
     /// The salt of the seeded accounts. The salt is fixed, so that the seeding of the tower is
     /// idempotent: running it twice does not change the hash of the password and the account
     /// keeps working.
@@ -59,22 +75,71 @@ public static class FrontSeedPlan
     /// <param name="clock">The clock of the tower.</param>
     public static void Apply(LocalAccountStore store, IClock clock)
     {
-        store.Save(new LocalAccount(
-            BossUserId,
-            BossUserName,
-            LocalAccount.HashPasswordWithSalt(Salt, BossPassword),
-            "Boss",
-            FrontUser.RoleBoss));
-        store.Save(new LocalAccount(
-            ViewerUserId,
-            ViewerUserName,
-            LocalAccount.HashPasswordWithSalt(Salt, ViewerPassword),
-            "Viewer",
-            FrontUser.RoleViewer));
+        store.Save(AccountOf(store, BossUserId, BossUserName, BossPassword, "Boss",
+            FrontUser.RoleBoss, null));
+        store.Save(AccountOf(store, ViewerUserId, ViewerUserName, ViewerPassword, "Viewer",
+            FrontUser.RoleViewer, null));
+
+        // The accounts of the stages. The account of the stage 1 carries no stage: an account
+        // without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES design 3.1).
+        foreach (var account in StageAccounts)
+        {
+            store.Save(AccountOf(store, "user:" + account.UserName, account.UserName,
+                account.Password, account.DisplayName, FrontUser.RoleViewer, account.Stage));
+        }
 
         // The session of the conformance run. The tower keeps only the hash of the token, so the
         // session is opened with the fixed value and the store keeps its hash.
         store.OpenSessionWithToken(BossUserId, BossSessionToken, clock.Now(),
             LocalAccountProvider.SessionSeconds);
+        foreach (var account in StageAccounts)
+        {
+            store.OpenSessionWithToken("user:" + account.UserName, account.Token, clock.Now(),
+                LocalAccountProvider.SessionSeconds);
+        }
+    }
+
+    /// <summary>
+    /// The account of the seed, with the profile of the account that is already in the tower kept.
+    ///
+    /// The seed names the identity, the password, the display name, the role and the stage of an
+    /// account. The bio, the icon and the language of an account that is already in the tower
+    /// belong to the user, and the seed leaves them alone (TOWER-M2 design 5.1 and 5.4).
+    /// </summary>
+    /// <param name="store">The store of the accounts.</param>
+    /// <param name="userId">The identity of the account.</param>
+    /// <param name="userName">The name of the account.</param>
+    /// <param name="password">The password of the account.</param>
+    /// <param name="displayName">The name the front shows.</param>
+    /// <param name="role">The role of the account.</param>
+    /// <param name="stage">The stage of the account.</param>
+    private static LocalAccount AccountOf(LocalAccountStore store, string userId, string userName,
+        string password, string displayName, string role, string? stage)
+    {
+        var existing = store.Find(userName);
+        return new LocalAccount(
+            userId,
+            userName,
+            LocalAccount.HashPasswordWithSalt(Salt, password),
+            displayName,
+            role,
+            Array.Empty<string>(),
+            stage,
+            existing is null ? string.Empty : existing.Bio,
+            existing is null ? null : existing.IconId,
+            existing is null ? "ja" : existing.Locale,
+            existing is null ? null : existing.CreatedAt);
     }
 }
+
+/// <summary>
+/// One account of the stages of the seed plan (TOWER-11-DISCLOSURE-STAGES).
+/// </summary>
+/// <param name="Name">The name of the stage in the plan.</param>
+/// <param name="UserName">The name the account logs in with.</param>
+/// <param name="Password">The password of the account.</param>
+/// <param name="DisplayName">The name the front shows for the account.</param>
+/// <param name="Stage">The stage of the account, or null when it has none.</param>
+/// <param name="Token">The token of the session of the conformance run.</param>
+public sealed record StageAccount(string Name, string UserName, string Password, string DisplayName,
+    string? Stage, string Token);

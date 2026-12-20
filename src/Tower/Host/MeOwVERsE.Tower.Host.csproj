@@ -8,4 +8,18 @@
   <ItemGroup>
     <ProjectReference Include="../Bootstrap/MeOwVERsE.Tower.Bootstrap.csproj" />
   </ItemGroup>
+  <!-- The themes of the front (MCT-0029, TOWER-6-THEME). The themes are discovered from the
+       directory of the themes at the runtime, so the style sheets travel with the host. -->
+  <ItemGroup>
+    <Content Include="../Presentation/Front/Themes/*.css" CopyToOutputDirectory="PreserveNewest"
+             Link="Themes/%(Filename)%(Extension)" />
+    <Content Include="../Presentation/Front/Themes/themes.json" CopyToOutputDirectory="PreserveNewest"
+             Link="Themes/themes.json" />
+  </ItemGroup>
+  <!-- The logo of the tower (MCT-0029, TOWER-6-THEME). The front serves it from a route of its
+       own, and the artwork travels with the host. -->
+  <ItemGroup>
+    <Content Include="../assets/meowverse-logo.png" CopyToOutputDirectory="PreserveNewest"
+             Link="assets/meowverse-logo.png" />
+  </ItemGroup>
 </Project>

@@ -16,8 +16,11 @@ public interface IFrontRenderer
     /// </summary>
     /// <param name="projection">The wire form of the projection.</param>
     /// <param name="title">The title of the document.</param>
+    /// <param name="context">The context of the rendering: the options of the visitor, the state
+    /// of the consent and the viewer of the page.</param>
     /// <returns>The document.</returns>
-    string Render(IReadOnlyDictionary<string, object?> projection, string title);
+    string Render(IReadOnlyDictionary<string, object?> projection, string title,
+        FrontRenderContext? context = null);
 
     /// <summary>
     /// The name of the renderer.
