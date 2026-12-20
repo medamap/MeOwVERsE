@@ -1,10 +1,12 @@
 using System.Text.Json;
 using MeOwVERsE.Tower.Application.Auth;
+using MeOwVERsE.Tower.Application.Bootstrap;
 using MeOwVERsE.Tower.Application.Dequeue;
 using MeOwVERsE.Tower.Application.Leases;
 using MeOwVERsE.Tower.Application.Pull;
 using MeOwVERsE.Tower.Application.Push;
 using MeOwVERsE.Tower.Application.Queue;
+using MeOwVERsE.Tower.Domain.Bootstrap;
 using MeOwVERsE.Tower.Domain.Entries;
 using MeOwVERsE.Tower.Domain.Repositories;
 using MeOwVERsE.Tower.Domain.Scope;
@@ -24,6 +26,12 @@ public sealed class TowerController
     /// <summary>The protocol version the tower speaks.</summary>
     public const string ProtocolVersion = "v1";
 
+    /// <summary>The operation that registers the first administrator of the tower.</summary>
+    public const string BootstrapRegister = "bootstrap/register";
+
+    /// <summary>The operation that answers whether the tower may still be initialized.</summary>
+    public const string BootstrapStatus = "bootstrap/status";
+
     private readonly IRepositoryRegistry _repositories;
     private readonly AuthenticationService _authentication;
     private readonly PullService _pull;
@@ -32,13 +40,16 @@ public sealed class TowerController
     private readonly DequeueService _dequeue;
     private readonly LeaseExtendService _leaseExtend;
     private readonly IClock _clock;
+    private readonly BootstrapService? _bootstrap;
+    private readonly IBootstrapConfigProvider? _bootstrapConfig;
 
     /// <summary>
     /// Creates the controller.
     /// </summary>
     public TowerController(IRepositoryRegistry repositories, AuthenticationService authentication,
         PullService pull, PushService push, QueueService queue, DequeueService dequeue,
-        LeaseExtendService leaseExtend, IClock clock)
+        LeaseExtendService leaseExtend, IClock clock,
+        BootstrapService? bootstrap = null, IBootstrapConfigProvider? bootstrapConfig = null)
     {
         _repositories = repositories;
         _authentication = authentication;
@@ -48,6 +59,8 @@ public sealed class TowerController
         _dequeue = dequeue;
         _leaseExtend = leaseExtend;
         _clock = clock;
+        _bootstrap = bootstrap;
+        _bootstrapConfig = bootstrapConfig;
     }
 
     /// <summary>
@@ -83,6 +96,16 @@ public sealed class TowerController
     private TowerResponse Dispatch(Route route, string method, IReadOnlyDictionary<string, string> query,
         string? bearer, string body)
     {
+        // The operations of the bootstrap are pre-authenticated (design 3.1). The credential of
+        // the bootstrap is not a credential of the machine plane: it opens the registration of the
+        // first administrator and nothing else, so the actor authentication does not apply to it.
+        // The service of the bootstrap decides on its own whether the credential may be used, and
+        // it decides that before it reads the credential (design 8.2).
+        if (route.Operation == BootstrapRegister || route.Operation == BootstrapStatus)
+        {
+            return HandleBootstrap(route, method, body);
+        }
+
         Domain.Auth.AuthenticatedCaller caller;
         try
         {
@@ -104,6 +127,89 @@ public sealed class TowerController
             "test/expire-leases" => HandleExpireLeases(route),
             _ => TowerResponse.Error(404, "not_found", "The operation is not known.")
         };
+    }
+
+    /// <summary>
+    /// The operations of the bootstrap of the tower (TOWER-M2 design 3.2).
+    /// The tower that holds no service of the bootstrap answers the operations as unknown.
+    /// </summary>
+    /// <param name="route">The route the request carries.</param>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="body">The raw body of the request.</param>
+    private TowerResponse HandleBootstrap(Route route, string method, string body)
+    {
+        if (_bootstrap is null || _bootstrapConfig is null)
+        {
+            return TowerResponse.Error(404, "not_found", "The operation is not known.");
+        }
+
+        var config = _bootstrapConfig.Config();
+        if (route.Operation == BootstrapStatus)
+        {
+            return HandleBootstrapStatus(method, config);
+        }
+        return HandleBootstrapRegister(method, body, config);
+    }
+
+    /// <summary>
+    /// The registration of the first administrator of the tower (TOWER-M2 design 3.2.1).
+    ///
+    /// The credential of the bootstrap travels in the body of the request as two members, and not
+    /// in an authorization header: the request is self contained, so that a curl call reproduces
+    /// it exactly.
+    /// </summary>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="body">The raw body of the request.</param>
+    /// <param name="config">The configuration of the bootstrap.</param>
+    private TowerResponse HandleBootstrapRegister(string method, string body, BootstrapConfig config)
+    {
+        if (method != "POST")
+            return TowerResponse.Error(405, "method_not_allowed", "The registration is a POST request.");
+
+        var decoded = JsonBody(body);
+        if (decoded.ValueKind != JsonValueKind.Object)
+        {
+            return TowerResponse.Error(400, "invalid_request", "The registration carries a JSON object.");
+        }
+
+        var members = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var member in decoded.EnumerateObject())
+        {
+            members[member.Name] = member.Value.Clone();
+        }
+
+        var outcome = _bootstrap!.Register(config, members);
+
+        if (outcome.Succeeded())
+        {
+            return TowerResponse.Ok(outcome.ToWire());
+        }
+        return outcome.Outcome switch
+        {
+            BootstrapRegistration.OutcomeAdministratorExists => TowerResponse.Error(409,
+                outcome.Reason, outcome.Detail),
+            BootstrapRegistration.OutcomeUnavailable => TowerResponse.Error(401,
+                outcome.Reason, outcome.Detail),
+            _ => TowerResponse.Error(400, outcome.Reason, outcome.Detail)
+        };
+    }
+
+    /// <summary>
+    /// The status of the bootstrap of the tower (TOWER-M2 design 3.2.2).
+    ///
+    /// The status needs no credential. It holds no password and no path of the configuration
+    /// file: it says whether the tower may be initialized and whether an administrator was
+    /// registered already.
+    /// </summary>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="config">The configuration of the bootstrap.</param>
+    private TowerResponse HandleBootstrapStatus(string method, BootstrapConfig config)
+    {
+        if (method != "GET")
+            return TowerResponse.Error(405, "method_not_allowed", "The status is a GET request.");
+
+        var status = _bootstrap!.Status(config);
+        return TowerResponse.Ok(status.ToWire());
     }
 
     /// <summary>

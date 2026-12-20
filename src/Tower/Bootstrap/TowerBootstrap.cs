@@ -1,4 +1,5 @@
 using MeOwVERsE.Tower.Application.Auth;
+using MeOwVERsE.Tower.Application.Bootstrap;
 using MeOwVERsE.Tower.Application.Dequeue;
 using MeOwVERsE.Tower.Application.Front;
 using MeOwVERsE.Tower.Application.Leases;
@@ -10,6 +11,7 @@ using MeOwVERsE.Tower.Bootstrap.Seed;
 using MeOwVERsE.Tower.Domain.Front;
 using MeOwVERsE.Tower.Domain.Repositories;
 using MeOwVERsE.Tower.Domain.Time;
+using MeOwVERsE.Tower.Infrastructure.Bootstrap;
 using MeOwVERsE.Tower.Infrastructure.Front;
 using MeOwVERsE.Tower.Infrastructure.Persistence;
 using MeOwVERsE.Tower.Infrastructure.Time;
@@ -77,15 +79,26 @@ public sealed class TowerBootstrap : IDisposable
         var dequeue = new DequeueService(_clock);
         var leaseExtend = new LeaseExtendService(_clock);
 
+        // The bootstrap of the tower (TOWER-M2 design 2). The configuration file is looked for
+        // outside the web root, and the state of the bootstrap lives in the database of the
+        // tower. The credential of the bootstrap is never stored in the database.
+        var bootstrapConfig = new BootstrapConfigProvider(
+            SourceRoot(),
+            Directory.GetCurrentDirectory());
+        var bootstrap = new BootstrapService(
+            new BootstrapStateStore(_database),
+            _accounts,
+            _clock);
+
         var api = new TowerController(_repositories, authentication, pull, push, queue, dequeue,
-            leaseExtend, _clock);
+            leaseExtend, _clock, bootstrap, bootstrapConfig);
 
         // The front of the tower (spec 9). The authentication provider of the human users is
         // replaceable: the local accounts are the first implementation of the boundary, and an
         // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
         var frontAuthentication = new FrontAuthenticationService(FrontAuthProvider());
         var front = new FrontController(_repositories, new ProjectionService(), frontAuthentication,
-            FrontRenderer());
+            FrontRenderer(), new BootstrapPageRenderer(), bootstrapConfig, bootstrap);
 
         return new TowerKernel(api, front);
     }
@@ -208,6 +221,20 @@ public sealed class TowerBootstrap : IDisposable
             directory = directory.Parent;
         }
         return Directory.GetCurrentDirectory();
+    }
+
+    /// <summary>
+    /// The root of the source of the tower.
+    /// It is the directory the source of the tower lives in: src/Tower under the repository. The
+    /// configuration file of the bootstrap is looked for in the `config/` directory next to it,
+    /// and never below the web root (TOWER-M2 design 2.1 and 8.6).
+    /// </summary>
+    public static string SourceRoot()
+    {
+        var root = RepositoryRoot();
+        var candidate = Path.Combine(root, "src", "Tower");
+        if (Directory.Exists(candidate)) return candidate;
+        return root;
     }
 
     /// <summary>
