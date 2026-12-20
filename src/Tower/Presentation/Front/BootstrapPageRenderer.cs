@@ -22,6 +22,21 @@ namespace MeOwVERsE.Tower.Presentation.Front;
 /// </summary>
 public sealed class BootstrapPageRenderer
 {
+    private readonly FrontThemes _themes;
+    private readonly FrontOptionsPanel _panel;
+
+    /// <summary>
+    /// Creates the renderer.
+    /// </summary>
+    /// <param name="themes">The registry of the themes. When it is null the registry next to the
+    /// class is used.</param>
+    /// <param name="panel">The panel of the display options.</param>
+    public BootstrapPageRenderer(FrontThemes? themes = null, FrontOptionsPanel? panel = null)
+    {
+        _themes = themes ?? new FrontThemes();
+        _panel = panel ?? new FrontOptionsPanel();
+    }
+
     /// <summary>The name of the renderer, for the answers of the front.</summary>
     public const string Name = "story-bootstrap";
 
@@ -63,13 +78,16 @@ public sealed class BootstrapPageRenderer
     /// exists and is enabled (design 2.3).
     /// </summary>
     /// <param name="repository">The name of the repository, without the .mewmew suffix.</param>
+    /// <param name="context">The context of the rendering.</param>
     /// <returns>The document.</returns>
-    public string RenderGuidance(string repository)
+    public string RenderGuidance(string repository, FrontRenderContext? context = null)
     {
         var fullName = repository + FrontRoute.RepositorySuffix;
+        context ??= FrontRenderContext.Defaults("/" + fullName);
+        var theme = _themes.Find(context.Options.Theme);
 
         var lines = new List<string>();
-        lines.AddRange(Head(fullName, GuidanceTitle));
+        lines.AddRange(Head(fullName, GuidanceTitle, theme, context));
 
         lines.Add("<section class=\"section\">");
         lines.Add("<header class=\"section-head\">");
@@ -110,13 +128,17 @@ public sealed class BootstrapPageRenderer
     /// </summary>
     /// <param name="repository">The name of the repository, without the .mewmew suffix.</param>
     /// <param name="config">The configuration of the bootstrap.</param>
+    /// <param name="context">The context of the rendering.</param>
     /// <returns>The document.</returns>
-    public string RenderUninitialized(string repository, BootstrapConfig config)
+    public string RenderUninitialized(string repository, BootstrapConfig config,
+        FrontRenderContext? context = null)
     {
         var fullName = repository + FrontRoute.RepositorySuffix;
+        context ??= FrontRenderContext.Defaults("/" + fullName);
+        var theme = _themes.Find(context.Options.Theme);
 
         var lines = new List<string>();
-        lines.AddRange(Head(fullName, UninitializedTitle));
+        lines.AddRange(Head(fullName, UninitializedTitle, theme, context));
 
         lines.Add("<section class=\"section\">");
         lines.Add("<header class=\"section-head\">");
@@ -147,14 +169,18 @@ public sealed class BootstrapPageRenderer
     /// </summary>
     /// <param name="fullName">The full name of the repository, with the .mewmew suffix.</param>
     /// <param name="title">The title of the document.</param>
-    private static IEnumerable<string> Head(string fullName, string title)
+    /// <param name="theme">The theme in charge.</param>
+    /// <param name="context">The context of the rendering.</param>
+    private static IEnumerable<string> Head(string fullName, string title, FrontTheme theme,
+        FrontRenderContext context)
     {
         yield return "<!DOCTYPE html>";
-        yield return "<html lang=\"ja\">";
+        yield return $"<html lang=\"ja\" data-theme=\"{Escape(theme.Slug)}\">";
         yield return "<head>";
         yield return "<meta charset=\"utf-8\">";
         yield return "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
         yield return $"<title>{Escape(title + " · " + fullName)}</title>";
+        yield return $"<style>{FrontStyles.SheetWithOptions(theme, context.Options)}</style>";
         yield return "</head>";
         yield return "<body>";
         yield return "<div class=\"page page-narrow\">";

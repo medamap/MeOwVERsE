@@ -39,16 +39,60 @@ public sealed class TowerKernel
     /// <param name="query">The query parameters of the request.</param>
     /// <param name="bearer">The value of the authorization header, without the scheme.</param>
     /// <param name="body">The raw body of the request.</param>
+    /// <param name="cookies">The cookies of the request, by name.</param>
+    /// <param name="secure">Whether the request came in over HTTPS.</param>
+    /// <param name="contentType">The media type of the body of the request.</param>
     public TowerResponse Handle(string method, string path, IReadOnlyDictionary<string, string> query,
-        string? bearer, string body)
+        string? bearer, string body, IReadOnlyDictionary<string, string>? cookies = null,
+        bool secure = false, string contentType = "")
     {
         // The API entry of a repository belongs to the protocol. Every other path of the same
         // repository belongs to the front.
         if (AddressesApi(path)) return Api.Handle(method, path, query, bearer, body);
 
+        // The sign in at the root of the tower carries no repository, so it is answered before a
+        // repository is resolved. The path of a repository carries the .mewmew suffix, so the
+        // path /login names no repository and no existing route is broken by it.
+        if (AddressesRootLogin(path))
+        {
+            return Front.HandleRootLogin(Request(method, path, query, bearer, body, cookies, secure,
+                contentType));
+        }
+
         var frontRoute = FrontRoute.Parse(path);
         if (frontRoute is null) return Api.Handle(method, path, query, bearer, body);
-        return Front.Handle(frontRoute, method, query, bearer, body);
+
+        return Front.Handle(frontRoute,
+            Request(method, path, query, bearer, body, cookies, secure, contentType));
+    }
+
+    /// <summary>
+    /// The request the front controller reads.
+    /// </summary>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="path">The path of the request.</param>
+    /// <param name="query">The query parameters of the request.</param>
+    /// <param name="bearer">The value of the authorization header, without the scheme.</param>
+    /// <param name="body">The raw body of the request.</param>
+    /// <param name="cookies">The cookies of the request, by name.</param>
+    /// <param name="secure">Whether the request came in over HTTPS.</param>
+    /// <param name="contentType">The media type of the body of the request.</param>
+    private static FrontRequest Request(string method, string path,
+        IReadOnlyDictionary<string, string> query, string? bearer, string body,
+        IReadOnlyDictionary<string, string>? cookies, bool secure, string contentType) =>
+        new(method, path, query, cookies, secure, contentType, body) { Bearer = bearer };
+
+    /// <summary>
+    /// Whether the path addresses the sign in at the root of the tower.
+    ///
+    /// The path is exactly /login. A path that names a repository is not one of them, because the
+    /// name of a repository carries the .mewmew suffix.
+    /// </summary>
+    /// <param name="path">The path of the request.</param>
+    public static bool AddressesRootLogin(string path)
+    {
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length == 1 && segments[0] == FrontController.LoginSegment;
     }
 
     /// <summary>

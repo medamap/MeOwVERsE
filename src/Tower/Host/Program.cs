@@ -60,7 +60,10 @@ internal static class Program
                     pair => pair.Value.ToString(),
                     StringComparer.Ordinal),
                 Bearer(context),
-                await ReadBody(context).ConfigureAwait(false));
+                await ReadBody(context).ConfigureAwait(false),
+                Cookies(context),
+                Secure(context),
+                context.Request.ContentType ?? string.Empty);
 
             context.Response.StatusCode = response.Status;
             // The content type of the answer is the one the controller that answered decided. The
@@ -73,6 +76,21 @@ internal static class Program
             {
                 if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
                 context.Response.Headers[header.Key] = header.Value;
+            }
+            // A response may set more than one cookie, and the header is written once per value.
+            foreach (var cookie in response.Cookies)
+            {
+                context.Response.Headers.Append("Set-Cookie", cookie);
+            }
+            // The static assets of the front carry their bytes under the member binary, and the
+            // host writes them as they are.
+            if (response.Body is Dictionary<string, object?> members
+                && members.Count == 1
+                && members.TryGetValue("binary", out var binary)
+                && binary is byte[] bytes)
+            {
+                await context.Response.Body.WriteAsync(bytes).ConfigureAwait(false);
+                return;
             }
             await context.Response.WriteAsync(Serialize(response.Body)).ConfigureAwait(false);
         });
@@ -92,6 +110,41 @@ internal static class Program
         var trimmed = value.Trim();
         if (!trimmed.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;
         return trimmed["Bearer ".Length..].Trim();
+    }
+
+    /// <summary>
+    /// The cookies of the request, by name.
+    ///
+    /// The cookie of the session of the front travels in the header of the request, and the
+    /// browser of a human presents it there (TOWER-8-HEADER).
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> Cookies(HttpContext context)
+    {
+        var cookies = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var cookie in context.Request.Cookies)
+        {
+            cookies[cookie.Key] = cookie.Value;
+        }
+        return cookies;
+    }
+
+    /// <summary>
+    /// Whether the request came in over HTTPS.
+    ///
+    /// The cookie of the session is marked Secure only when the request itself was secure, so
+    /// that the tower works behind a plain HTTP proxy in a local run and does not hand the token
+    /// of a session over an encrypted connection that the request did not use.
+    /// </summary>
+    private static bool Secure(HttpContext context)
+    {
+        var forwarded = context.Request.Headers["x-forwarded-proto"].ToString();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+        {
+            var first = forwarded.Split(',')[0].Trim();
+            if (string.Equals(first, "https", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return string.Equals(context.Request.Headers["https"].ToString(), "on",
+            StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Reads the raw body of the request.</summary>

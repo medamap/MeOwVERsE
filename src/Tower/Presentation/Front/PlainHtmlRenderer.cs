@@ -17,6 +17,21 @@ namespace MeOwVERsE.Tower.Presentation.Front;
 /// </summary>
 public sealed class PlainHtmlRenderer : IFrontRenderer
 {
+    private readonly FrontThemes _themes;
+    private readonly FrontOptionsPanel _panel;
+
+    /// <summary>
+    /// Creates the renderer.
+    /// </summary>
+    /// <param name="themes">The registry of the themes. When it is null the registry next to the
+    /// class is used.</param>
+    /// <param name="panel">The panel of the display options.</param>
+    public PlainHtmlRenderer(FrontThemes? themes = null, FrontOptionsPanel? panel = null)
+    {
+        _themes = themes ?? new FrontThemes();
+        _panel = panel ?? new FrontOptionsPanel();
+    }
+
     /// <summary>The name of the renderer.</summary>
     public string Name() => "plain-html";
 
@@ -25,22 +40,30 @@ public sealed class PlainHtmlRenderer : IFrontRenderer
     /// </summary>
     /// <param name="projection">The wire form of the projection.</param>
     /// <param name="title">The title of the document.</param>
-    public string Render(IReadOnlyDictionary<string, object?> projection, string title)
+    /// <param name="context">The context of the rendering.</param>
+    public string Render(IReadOnlyDictionary<string, object?> projection, string title,
+        FrontRenderContext? context = null)
     {
         var target = Map(projection, "target");
         var kind = Text(target, "kind");
         var path = Text(target, "path");
+        var repository = Text(projection, "repository");
+
+        context ??= FrontRenderContext.Defaults("/" + repository + FrontRoute.RepositorySuffix);
+        var theme = _themes.Find(context.Options.Theme);
 
         var lines = new List<string>
         {
             "<!DOCTYPE html>",
-            "<html lang=\"ja\">",
+            $"<html lang=\"ja\" data-theme=\"{Escape(theme.Slug)}\">",
             "<head>",
             "<meta charset=\"utf-8\">",
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
             $"<title>{Escape(title)}</title>",
+            $"<style>{FrontStyles.SheetWithOptions(theme, context.Options)}</style>",
             "</head>",
             "<body>",
+            "<div class=\"page\">",
             "<header>",
             $"<h1>{Escape(title)}</h1>",
             $"<p class=\"target\">view: {Escape(kind)}{(path.Length == 0 ? "" : " / " + Escape(path))}</p>",
@@ -118,6 +141,12 @@ public sealed class PlainHtmlRenderer : IFrontRenderer
         lines.Add("<footer>");
         lines.Add($"<p class=\"complete\">{(complete ? "full view" : "public view")}</p>");
         lines.Add("</footer>");
+        lines.AddRange(_panel.Render(_themes, context.Options, context.Action));
+        if (context.ShowsBanner())
+        {
+            lines.AddRange(_panel.ConsentBanner(context.Action));
+        }
+        lines.Add("</div>");
         lines.Add("</body>");
         lines.Add("</html>");
 
