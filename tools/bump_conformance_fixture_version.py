@@ -22,6 +22,49 @@ VERSION = "1.1.1"
 
 DECIDED_REF = "conformance.md#第7章"
 
+# The four items of the disclosure stages (TOWER-11-DISCLOSURE-STAGES, fixture 1.8.0). They are
+# carried by the two front fixtures both.
+STAGE_ITEMS = [
+    {
+        "id": "tower-front-anonymous-vitals-cap-v1",
+        "item": "The cap of the anonymous viewer is `full_closed`: the anonymous projection carries "
+                "the vitals only (`totals.total`, `totals.completed`, `totals.cancelled` and "
+                "`totals.clear_rate`), `domains`, `milestones` and `items` are empty, and "
+                "`totals.by_status`, `totals.by_milestone` and `totals.by_domain` are not carried. "
+                "The rule of the node does not lift the cap: a node whose rule is `full_open` is "
+                "not seen by the anonymous viewer beyond the vitals.",
+        "decided_in": "conformance.md#第7章-714",
+    },
+    {
+        "id": "tower-front-clear-rate-v1",
+        "item": "The clear rate is the completed count divided by the total count minus the "
+                "cancelled count (the definition of the house). Its type is a real number between "
+                "0 and 1, it is not rounded, and it is 0 when the denominator is 0. The percentage "
+                "of the HTML is the existing one: `floor(completed * 100 / (total - cancelled))`.",
+        "decided_in": "conformance.md#第7章-714",
+    },
+    {
+        "id": "tower-front-account-stage-v1",
+        "item": "The stage is an attribute of the front account (the column `stage` of "
+                "`front_accounts`). Its values are '1' (the default, the same as `NULL`), '2' and "
+                "'3'. The cap of the stage 2 is `progress_open`, the cap of the stage 3 is "
+                "`full_open`, and the cap of the stage 1 is `full_closed` (the vitals, like the "
+                "anonymous viewer). The cap is composed with the level of the rule and the more "
+                "closed side wins. `private` is not exceeded by the stage 3. The authenticated "
+                "account without a stage is the stage 1.",
+        "decided_in": "conformance.md#第7章-714",
+    },
+    {
+        "id": "tower-front-stage-role-exclusion-v1",
+        "item": "The roles of the administrators (`boss` and `top-auditor`) are outside the stages. "
+                "A stage is not a permission but an attribute of the way of seeing. Only an "
+                "administrator may change a stage (the member `stage` of `POST /api/v1/users` and "
+                "the member `stage` of `PATCH /api/v1/users/{user_name}`). A stage the tower does "
+                "not know is refused with the status 400 and the reason `invalid_stage`.",
+        "decided_in": "conformance.md#第7章-714",
+    },
+]
+
 # The decided items of section 7 and the fixtures that carry them.
 DECISIONS = {
     "entries.canonical.json": [
@@ -247,6 +290,28 @@ DECISIONS = {
                     "separator. The same actor id under two owners is two different actors.",
             "decided_in": "conformance.md#第7章-713",
         },
+        *STAGE_ITEMS,
+        {
+            "id": "tower-icon-upload-v1",
+            "item": "The upload of the icon of a user: POST "
+                    "{repository}.mewmew/api/v1/users/{user_name}/icon, and the same operation on "
+                    "the front plane, POST {repository}.mewmew/me/icon. The request is a "
+                    "multipart one and it carries one file in the field `icon`. Only a PNG and a "
+                    "JPEG are accepted, the bytes are looked at and not the name of the file the "
+                    "sender sent, the bytes are at most 512 KiB and the image is at most 512 by "
+                    "512 pixels, and everything else is refused with the reason `invalid_icon` "
+                    "(400). The identification of the icon is the first 16 hex digits of the "
+                    "SHA-256 of the bytes, the file of the icon lives under "
+                    "`data/icons/{icon_id}.{ext}` and the database holds the identification and "
+                    "no path. The answer is `{\"status\":\"ok\",\"icon_id\":\"...\"}`. The "
+                    "delivery of an icon is GET {repository}.mewmew/assets/icon/{icon_id}: the "
+                    "bytes are the bytes of the file, the media type is `image/png` or "
+                    "`image/jpeg`, the cache is `public, max-age=86400` and the ETag is the "
+                    "SHA-256 of the bytes. The delivery needs no authentication, and an "
+                    "identification that is not 16 hex digits is a 404 without a file being "
+                    "opened.",
+            "decided_in": "conformance.md#第7章-715",
+        },
     ],
     "front.levels.golden.json": [
         {
@@ -360,6 +425,7 @@ DECISIONS = {
                     "nothing else.",
             "decided_in": "conformance.md#第7章-712",
         },
+        *STAGE_ITEMS,
     ],
 }
 

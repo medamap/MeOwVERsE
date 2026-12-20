@@ -9,6 +9,7 @@ use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
 use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
@@ -20,6 +21,7 @@ use MeOwVERsE\TowerPhp\Domain\Front\FrontAuthProvider;
 use MeOwVERsE\TowerPhp\Domain\Time\IClock;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapStateStore;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\IconStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountProvider;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\ProjectionCache;
@@ -120,6 +122,13 @@ final class TowerBootstrap
         // responses.
         $users = new UserRegistrationService($this->accounts);
 
+        // The upload of the icons of the front (TOWER-M2 design 5.4 and 5.7). The icons are files
+        // of the tower under `data/icons`, and the database holds the identification of them and
+        // no path. The service is the one entrance of the upload: the API plane and the front
+        // plane call it both.
+        $iconStore = new IconStore(self::iconDirectory());
+        $icons = new IconUploadService($this->accounts, $iconStore);
+
         // The authentication of the human front users. The provider is replaceable: the local
         // accounts are the first implementation of the boundary, and an OIDC, SAML or LDAP
         // provider takes its place when a company deploys the tower.
@@ -141,6 +150,7 @@ final class TowerBootstrap
             $bootstrapConfig,
             $users,
             $frontAuthentication,
+            $icons,
         );
 
         // The front of the tower (spec 9).
@@ -169,6 +179,8 @@ final class TowerBootstrap
             new UserPageRenderer(),
             $users,
             new AdminPageRenderer(),
+            $icons,
+            $iconStore,
         );
 
         return new HttpKernel($controller, $front);
@@ -361,6 +373,19 @@ final class TowerBootstrap
     {
         // src/TowerPhp/Bootstrap/TowerBootstrap.php -> src/TowerPhp -> src -> the repository.
         return dirname(__DIR__, 3);
+    }
+
+    /**
+     * The directory the icons of the front live in (TOWER-M2 design 5.4).
+     *
+     * The icons are files of the tower, and they live under the data directory of the
+     * repository: `data/icons`. The path of the file of an icon is derived from the
+     * identification of the icon and from nothing else (design 5.4).
+     */
+    public static function iconDirectory(): string
+    {
+        return self::repositoryRoot() . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR
+            . IconStore::DIRECTORY_NAME;
     }
 
     /**

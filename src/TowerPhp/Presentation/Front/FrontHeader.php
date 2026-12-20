@@ -79,7 +79,7 @@ final class FrontHeader
                 . ' aria-label="' . self::escape(self::SIGN_OUT_NAME) . '"'
                 . ' href="' . self::escape(self::logoutUrl($repository)) . '">'
                 . self::escape(self::SIGN_OUT_LABEL) . '</a>';
-            $lines = array_merge($lines, self::avatar($viewer));
+            $lines = array_merge($lines, self::avatar($repository, $viewer));
         }
         $lines[] = '</div>';
         return $lines;
@@ -88,24 +88,33 @@ final class FrontHeader
     /**
      * The markup of the avatar of the viewer.
      *
-     * The avatar is the round icon at the top right of the front. The accounts of the front carry
-     * no image yet, so the circle carries the first character of the name of the viewer. The
-     * letter lives in an element of its own (`header-avatar-letter`), beside the circle itself
-     * (`header-avatar`), so that an image may take the place of the letter later without the
-     * header being restructured.
+     * The avatar is the round icon at the top right of the front. A viewer that has an icon
+     * sees the image of it (TOWER-M2 design 5.4 and 5.6); a viewer that has none sees the first
+     * character of the name of the viewer in the circle.
      *
+     * The two are never drawn at the same time: the image replaces the letter, and the letter
+     * replaces the image. The image covers the circle, and the letter is the fallback of the
+     * circle (design 5.6).
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
      * @param FrontViewer $viewer The viewer of the page.
      *
      * @return array<int, string>
      */
-    private static function avatar(FrontViewer $viewer): array
+    private static function avatar(string $repository, FrontViewer $viewer): array
     {
-        $initial = $viewer->initial();
-
         $lines = [];
         $lines[] = '<span class="header-avatar" data-avatar="viewer"'
             . ' aria-hidden="true">';
-        $lines[] = '<span class="header-avatar-letter">' . self::escape($initial) . '</span>';
+
+        $iconId = $viewer->iconId;
+        if ($iconId !== null && $iconId !== '') {
+            $lines[] = FrontIconAsset::markup($repository, $iconId);
+        } else {
+            $lines[] = '<span class="header-avatar-letter">'
+                . self::escape($viewer->initial()) . '</span>';
+        }
+
         $lines[] = '</span>';
         return $lines;
     }

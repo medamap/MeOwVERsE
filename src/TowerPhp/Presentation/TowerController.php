@@ -9,6 +9,7 @@ use MeOwVERsE\TowerPhp\Application\Auth\AuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Dequeue\DequeueService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtensionRefusedException;
@@ -51,6 +52,9 @@ final class TowerController
     /** The operation that registers a user of the front. */
     public const USERS = 'users';
 
+    /** The operation on the actors of the front (TOWER-M2 design 5.7). */
+    public const ACTORS = 'actors';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly AuthenticationService $authentication,
@@ -64,6 +68,7 @@ final class TowerController
         private readonly ?BootstrapConfigProvider $bootstrapConfig = null,
         private readonly ?UserRegistrationService $users = null,
         private readonly ?FrontAuthenticationService $frontAuthentication = null,
+        private readonly ?IconUploadService $icons = null,
     ) {
     }
 
@@ -120,6 +125,17 @@ final class TowerController
             $caller = $this->authentication->authenticate($request->bearer());
         } catch (AuthenticationException $failure) {
             return HttpResponse::error(401, 'unauthorized', $failure->getMessage());
+        }
+
+        // The upload of the icon of an actor (TOWER-M2 design 5.7) calls the same application
+        // entrance as the upload of the icon of a user. The entry of the actor profile in the
+        // ledger is the work of the piece that carries the actor profiles (design 5.5), and this
+        // piece only wires the entrance.
+        //
+        // The entrance is behind the authentication of the machine plane: an icon of an actor is
+        // written into the tower, and only a caller of the machine plane may write it.
+        if (self::addressesActorIcon($route->operation)) {
+            return $this->handleActorIconUpload($request);
         }
 
         return match ($route->operation) {
@@ -539,6 +555,13 @@ final class TowerController
         ));
         $userName = $segments[1] ?? '';
 
+        // The upload of the icon of a user is the API plane of the upload (TOWER-M2 design 5.7).
+        // It calls the same application entrance as the front plane, so that the rules of the
+        // icon live in one place.
+        if ($userName !== '' && ($segments[2] ?? '') === 'icon') {
+            return $this->handleUserIconUpload($request, $operator, $userName);
+        }
+
         if ($userName === '') {
             if ($request->method === 'GET') {
                 return $this->handleUserList($operator);
@@ -713,6 +736,115 @@ final class TowerController
     private function userError(UserOperationOutcome $outcome): HttpResponse
     {
         return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+    }
+
+    /**
+     * Whether the operation addresses the upload of the icon of an actor (TOWER-M2 design 5.7).
+     *
+     * The operation is `actors/{namespace}/{actor_id}/icon`: the namespace and the name of the
+     * actor, and the segment `icon` at the end.
+     *
+     * @param string $operation The operation of the route.
+     */
+    private static function addressesActorIcon(string $operation): bool
+    {
+        $segments = array_values(array_filter(
+            explode('/', $operation),
+            static fn (string $s): bool => $s !== '',
+        ));
+        return count($segments) === 4
+            && $segments[0] === self::ACTORS
+            && $segments[3] === 'icon';
+    }
+
+    /**
+     * The upload of the icon of an actor (TOWER-M2 design 5.7).
+     *
+     * The request is a multipart one, and it carries one file in the field `icon`. The bytes are
+     * looked at by the service, and the extension of the name of the file says nothing about the
+     * format of the image (design 5.4).
+     *
+     * The answer carries the identification of the icon: `{"status":"ok","icon_id":"..."}`. The
+     * entry of the actor profile in the ledger is the work of the piece that carries the actor
+     * profiles (design 5.5): the icon travels out of the tower with its identification, and the
+     * entry of the ledger carries the identification and not the bytes.
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function handleActorIconUpload(HttpRequest $request): HttpResponse
+    {
+        if ($this->icons === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The upload of an icon is a POST request.');
+        }
+
+        $file = $request->files()[IconUploadService::FIELD_NAME] ?? null;
+        $bytes = $file === null ? null : $file->bytes();
+        if ($bytes === null) {
+            return HttpResponse::error(
+                400,
+                IconUploadService::REASON_INVALID_ICON,
+                'The upload carries one file in the field "' . IconUploadService::FIELD_NAME . '".',
+            );
+        }
+
+        $outcome = $this->icons->uploadActor($bytes);
+        if (!$outcome->succeeded()) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return HttpResponse::ok([
+            'status' => 'ok',
+            'icon_id' => $outcome->iconId,
+        ]);
+    }
+
+    /**
+     * The upload of the icon of a user (TOWER-M2 design 5.7).
+     *
+     * The request is a multipart one, and it carries one file in the field `icon`. The bytes are
+     * looked at by the service, and the extension of the name of the file says nothing about the
+     * format of the image (design 5.4).
+     *
+     * The answer carries the identification of the icon: `{"status":"ok","icon_id":"..."}`.
+     *
+     * @param HttpRequest $request The request.
+     * @param UserOperator $operator The caller.
+     * @param string $userName The name of the user whose icon is uploaded.
+     */
+    private function handleUserIconUpload(
+        HttpRequest $request,
+        UserOperator $operator,
+        string $userName,
+    ): HttpResponse {
+        if ($this->icons === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The upload of an icon is a POST request.');
+        }
+
+        $file = $request->files()[IconUploadService::FIELD_NAME] ?? null;
+        $bytes = $file === null ? null : $file->bytes();
+        if ($bytes === null) {
+            return HttpResponse::error(
+                400,
+                IconUploadService::REASON_INVALID_ICON,
+                'The upload carries one file in the field "' . IconUploadService::FIELD_NAME . '".',
+            );
+        }
+
+        $outcome = $this->icons->upload($operator, $userName, $bytes);
+        if (!$outcome->succeeded()) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return HttpResponse::ok([
+            'status' => 'ok',
+            'icon_id' => $outcome->iconId,
+        ]);
     }
 
     /**

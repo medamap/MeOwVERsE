@@ -7,9 +7,11 @@ namespace MeOwVERsE\TowerPhp\Presentation\Front;
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
 use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
+use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
+use MeOwVERsE\TowerPhp\Domain\Front\FrontIcon;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontResolver;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
@@ -20,6 +22,7 @@ use MeOwVERsE\TowerPhp\Domain\Front\UserSummary;
 use MeOwVERsE\TowerPhp\Domain\Repositories\ILedgerRepository;
 use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Bootstrap\BootstrapConfigProvider;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\IconStore;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpRequest;
 use MeOwVERsE\TowerPhp\Infrastructure\Http\HttpResponse;
 use MeOwVERsE\TowerPhp\Presentation\FrontRoute;
@@ -72,6 +75,9 @@ final class FrontController
     /** The segment that opens the page of the administration of the front (TOWER-M2-3B). */
     public const ADMIN_SEGMENT = 'admin';
 
+    /** The segment that names the icon of an account (TOWER-M2 design 5.7). */
+    public const ICON_SEGMENT = 'icon';
+
     public function __construct(
         private readonly IRepositoryRegistry $repositories,
         private readonly ProjectionService|CachedProjectionService $projection,
@@ -85,6 +91,8 @@ final class FrontController
         private readonly ?UserPageRenderer $userPages = null,
         private readonly ?UserRegistrationService $users = null,
         private readonly ?AdminPageRenderer $adminPage = null,
+        private readonly ?IconUploadService $icons = null,
+        private readonly ?IconStore $iconStore = null,
     ) {
     }
 
@@ -106,6 +114,14 @@ final class FrontController
         // resolved into a target of the tree, because it addresses no node of the tree.
         if (FrontLogo::addresses($route->segments)) {
             return $this->handleLogo($route->repository, $request);
+        }
+
+        // The icon of an account is a static asset of the front as well (TOWER-M2 design 5.4).
+        // Its path has three segments below the repository, so it is told apart from the logo by
+        // its shape. The icon is answered without an authentication: an icon is a face, and not a
+        // secret.
+        if (FrontIconAsset::addresses($route->segments)) {
+            return $this->handleIcon($route->repository, $route->segments[2], $request);
         }
 
         // The page of the sign in and the closing of a session are the browser way of the same
@@ -136,6 +152,11 @@ final class FrontController
         // into a target of the tree, because they address a user and not a node of the tree.
         if ($route->segments === [self::ME_SEGMENT]) {
             return $this->handleMe($route, $request);
+        }
+        if ($route->segments === [self::ME_SEGMENT, self::ICON_SEGMENT]) {
+            // The upload of the icon of the own account is the front plane of the upload
+            // (TOWER-M2 design 5.7). It calls the same application entrance as the API plane.
+            return $this->handleOwnIconUpload($request);
         }
         if (count($route->segments) === 2 && $route->segments[0] === self::USERS_SEGMENT) {
             return $this->handleUserPage($route, $request, $route->segments[1]);
@@ -738,6 +759,113 @@ final class FrontController
         }
         $bytes = @file_get_contents($path);
         return $bytes === false ? null : $bytes;
+    }
+
+    /**
+     * Answers the request of an icon of the front (TOWER-M2 design 5.4).
+     *
+     * The icon is answered without an authentication: an icon is a face, and not a secret. The
+     * identification of the icon is checked before the file is opened, so that a path is never
+     * guessed from an arbitrary text, and an icon the tower does not hold is a 404.
+     *
+     * The answer carries the bytes of the icon as they are, with the media type of the format
+     * they are in, with a cache of one day (an icon may be changed, so it is not immutable) and
+     * with an ETag that is the SHA-256 of the bytes.
+     *
+     * @param string $repository The name of the repository, without the .mewmew suffix.
+     * @param string $iconId The identification of the icon.
+     * @param HttpRequest $request The request.
+     */
+    private function handleIcon(string $repository, string $iconId, HttpRequest $request): HttpResponse
+    {
+        if ($request->method !== 'GET') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The icon is a GET request.');
+        }
+        if ($this->iconStore === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no icon.');
+        }
+        // The shape of the identification is checked before the file is opened, so that a path is
+        // never guessed (design 5.4).
+        if (!FrontIcon::isValidId($iconId)) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such icon.');
+        }
+        $icon = $this->iconStore->read($iconId);
+        if ($icon === null) {
+            return HttpResponse::error(404, 'not_found', 'The tower holds no such icon.');
+        }
+
+        return HttpResponse::binary(200, $icon['bytes'], [
+            'Content-Type' => $icon['contentType'],
+            'Content-Length' => (string) strlen($icon['bytes']),
+            'Cache-Control' => 'public, max-age=' . FrontIconAsset::MAX_AGE,
+            'ETag' => '"' . hash('sha256', $icon['bytes']) . '"',
+        ]);
+    }
+
+    /**
+     * Answers the upload of the icon of the own account (TOWER-M2 design 5.7).
+     *
+     * The upload of the front plane calls the same application entrance as the upload of the API
+     * plane, so that the rules of the icon live in one place (design 5.7).
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function handleOwnIconUpload(HttpRequest $request): HttpResponse
+    {
+        if ($this->icons === null) {
+            return HttpResponse::error(404, 'not_found', 'The operation is not known.');
+        }
+        if ($request->method !== 'POST') {
+            return HttpResponse::error(405, 'method_not_allowed', 'The upload of an icon is a POST request.');
+        }
+
+        $user = $this->authentication->authenticate($this->credentialOf($request));
+        if ($user === null) {
+            return HttpResponse::error(
+                401,
+                'unauthorized',
+                'The upload of an icon needs a session.',
+            );
+        }
+
+        $bytes = $this->iconBytesOf($request);
+        if ($bytes === null) {
+            return HttpResponse::error(
+                400,
+                IconUploadService::REASON_INVALID_ICON,
+                'The upload carries one file in the field "' . IconUploadService::FIELD_NAME . '".',
+            );
+        }
+
+        $ownName = FrontViewer::of($user)->userName;
+        $outcome = $this->icons->upload(UserOperator::ofUser($user), $ownName, $bytes);
+        if (!$outcome->succeeded()) {
+            return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
+        }
+
+        return HttpResponse::ok([
+            'status' => 'ok',
+            'icon_id' => $outcome->iconId,
+        ]);
+    }
+
+    /**
+     * The bytes of the icon a multipart request carries, or null when it carries none.
+     *
+     * The field of the file is the one the design names (design 5.7), and the bytes themselves are
+     * looked at by the service: the name of the file the sender sent says nothing about the
+     * format of the image.
+     *
+     * @param HttpRequest $request The request.
+     */
+    private function iconBytesOf(HttpRequest $request): ?string
+    {
+        $files = $request->files();
+        $file = $files[IconUploadService::FIELD_NAME] ?? null;
+        if ($file === null) {
+            return null;
+        }
+        return $file->bytes();
     }
 
     /**

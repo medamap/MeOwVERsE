@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.8.0",
+  "conformance_version": "1.8.1",
   "fixture_id": "front.golden",
   "title": "Front routing, projection and authentication goldens",
   "spec_refs": [
@@ -67,6 +67,11 @@
         "id": "tower-front-stage-role-exclusion-v1",
         "item": "The roles of the administrators (`boss` and `top-auditor`) are outside the stages. A stage is not a permission but an attribute of the way of seeing. Only an administrator may change a stage (the member `stage` of `POST /api/v1/users` and the member `stage` of `PATCH /api/v1/users/{user_name}`). A stage the tower does not know is refused with the status 400 and the reason `invalid_stage`.",
         "decided_in": "conformance.md#第7章-714"
+      },
+      {
+        "id": "tower-icon-upload-v1",
+        "item": "The upload of the icon of a user: POST {repository}.mewmew/api/v1/users/{user_name}/icon, and the same operation on the front plane, POST {repository}.mewmew/me/icon. The request is a multipart one and it carries one file in the field `icon`. Only a PNG and a JPEG are accepted, the bytes are looked at and not the name of the file the sender sent, the bytes are at most 512 KiB and the image is at most 512 by 512 pixels, and everything else is refused with the reason `invalid_icon` (400). The identification of the icon is the first 16 hex digits of the SHA-256 of the bytes, the file of the icon lives under `data/icons/{icon_id}.{ext}` and the database holds the identification and no path. The answer is `{\"status\":\"ok\",\"icon_id\":\"...\"}`. The delivery of an icon is GET {repository}.mewmew/assets/icon/{icon_id}: the bytes are the bytes of the file, the media type is `image/png` or `image/jpeg`, the cache is `public, max-age=86400` and the ETag is the SHA-256 of the bytes. The delivery needs no authentication, and an identification that is not 16 hex digits is a 404 without a file being opened.",
+        "decided_in": "conformance.md#第7章-715"
       }
     ]
   },

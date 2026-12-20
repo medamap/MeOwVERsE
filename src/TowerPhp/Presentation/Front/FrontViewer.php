@@ -18,19 +18,24 @@ use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
  * viewer and the name the viewer logs in with. The header holds no rule of the tower, and neither
  * does this class: it is a bag of values.
  *
- * The accounts of the front carry no image yet (the user profiles are a later ticket), so the
- * avatar of the header carries the initial of the viewer. The markup of the avatar is built so
- * that an image may replace the letter without the header being restructured.
+ * The accounts of the front carry an image (TOWER-M2 design 5.4), so the avatar of the header
+ * carries the icon of the viewer when the viewer has one, and the initial of the viewer when it
+ * has none (design 5.6). The markup of the avatar is built so that the image and the letter are
+ * never drawn at the same time.
  */
 final class FrontViewer
 {
     /**
      * @param string $displayName The name the front shows for the viewer.
      * @param string $userName The name the viewer signs in with.
+     * @param string|null $iconId The identification of the icon of the viewer (TOWER-M2 design
+     *                            5.4). It is null when the viewer has no icon, and the avatar
+     *                            carries the initial of the viewer then (design 5.6).
      */
     public function __construct(
         public readonly string $displayName,
         public readonly string $userName,
+        public readonly ?string $iconId = null,
     ) {
     }
 
@@ -39,13 +44,14 @@ final class FrontViewer
      *
      * The name the front shows is the display name of the account. The name the viewer signs in
      * with is the last part of the identity of the account, because the identity of the tower is
-     * not a name a human reads.
+     * not a name a human reads. The icon of the viewer comes with the identity, and the header
+     * draws it in the avatar (design 5.6).
      *
      * @param FrontUser $user The identity of the front user.
      */
     public static function of(FrontUser $user): self
     {
-        return new self($user->displayName, self::userNameOf($user));
+        return new self($user->displayName, self::userNameOf($user), $user->iconId);
     }
 
     /**
