@@ -38,6 +38,17 @@ internal static class Program
         // itself.
         bootstrap.SeedIfAsked();
 
+        // The nodes and the actor tokens alone may be seeded, without the accounts of the front.
+        // The helper is the mirror of tools/seed_boss_actor.php of the PHP tower: a test that
+        // walks the machine plane needs the actor tokens, and it needs no account of the front.
+        if (SeedsActorsOnly(args))
+        {
+            bootstrap.SeedActors();
+            Console.WriteLine("the actor tokens of the plan are registered");
+            bootstrap.Dispose();
+            return;
+        }
+
         var app = builder.Build();
         app.Run(async context =>
         {
@@ -130,5 +141,19 @@ internal static class Program
             && int.TryParse(configured.Trim(), out var value) && value is > 0 and < 65536)
             return value;
         return DefaultPort;
+    }
+
+    /// <summary>
+    /// Whether the run seeds the nodes and the actor tokens alone.
+    /// The argument --seed-actors asks for it: the accounts of the front are not seeded, so that
+    /// a test that walks the machine plane holds no account of the front.
+    /// </summary>
+    private static bool SeedsActorsOnly(string[] args)
+    {
+        foreach (var argument in args)
+        {
+            if (string.Equals(argument, "--seed-actors", StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
 }

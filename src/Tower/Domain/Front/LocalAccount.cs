@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace MeOwVERsE.Tower.Infrastructure.Front;
+namespace MeOwVERsE.Tower.Domain.Front;
 
 /// <summary>
 /// A local account of the front (spec 5.5).
@@ -21,8 +21,19 @@ public sealed class LocalAccount
     /// <param name="displayName">The name the front shows for the user.</param>
     /// <param name="role">The role of the user.</param>
     /// <param name="domainIds">The domains the user is responsible for.</param>
+    /// <param name="stage">The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is `'1'`,
+    /// `'2'` or `'3'`, and null is the stage 1: the account without a stage is the stage 1.</param>
+    /// <param name="bio">The self introduction of the user (TOWER-M2 design 5.1). It holds at
+    /// most 500 characters, and the empty string is the user without a bio.</param>
+    /// <param name="iconId">The icon the user picked (TOWER-M2 design 5.1). It is null until the
+    /// user picks one.</param>
+    /// <param name="locale">The language tag the user reads the front in (TOWER-M2 design 5.1).
+    /// It is `'ja'` until the user changes it.</param>
+    /// <param name="createdAt">The time the account was registered (TOWER-M2 design 5.2). It is
+    /// null for the accounts that were made before it was kept.</param>
     public LocalAccount(string userId, string userName, string passwordHash, string displayName,
-        string role, IReadOnlyList<string>? domainIds = null)
+        string role, IReadOnlyList<string>? domainIds = null, string? stage = null, string bio = "",
+        string? iconId = null, string locale = "ja", string? createdAt = null)
     {
         UserId = userId;
         UserName = userName;
@@ -30,6 +41,11 @@ public sealed class LocalAccount
         DisplayName = displayName;
         Role = role;
         DomainIds = domainIds ?? Array.Empty<string>();
+        Stage = stage;
+        Bio = bio;
+        IconId = iconId;
+        Locale = locale;
+        CreatedAt = createdAt;
     }
 
     /// <summary>The identity of the user inside the tower.</summary>
@@ -49,6 +65,35 @@ public sealed class LocalAccount
 
     /// <summary>The domains the user is responsible for.</summary>
     public IReadOnlyList<string> DomainIds { get; }
+
+    /// <summary>
+    /// The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is `'1'`, `'2'` or `'3'`, and
+    /// null is the stage 1: the account without a stage is the stage 1.
+    /// </summary>
+    public string? Stage { get; }
+
+    /// <summary>
+    /// The self introduction of the user (TOWER-M2 design 5.1). It holds at most 500 characters,
+    /// and the empty string is the user without a bio.
+    /// </summary>
+    public string Bio { get; }
+
+    /// <summary>
+    /// The icon the user picked (TOWER-M2 design 5.1). It is null until the user picks one.
+    /// </summary>
+    public string? IconId { get; }
+
+    /// <summary>
+    /// The language tag the user reads the front in (TOWER-M2 design 5.1). It is `'ja'` until the
+    /// user changes it.
+    /// </summary>
+    public string Locale { get; }
+
+    /// <summary>
+    /// The time the account was registered (TOWER-M2 design 5.2). It is null for the accounts that
+    /// were made before it was kept.
+    /// </summary>
+    public string? CreatedAt { get; }
 
     /// <summary>
     /// The hash of a password, in the form the accounts store.

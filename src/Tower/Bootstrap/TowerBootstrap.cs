@@ -90,13 +90,25 @@ public sealed class TowerBootstrap : IDisposable
             _accounts,
             _clock);
 
+        // The authentication of the human front users. The provider is replaceable: the local
+        // accounts are the first implementation of the boundary, and an OIDC, SAML or LDAP
+        // provider takes its place when a company deploys the tower.
+        //
+        // The same service is the credential of the front and one of the two credential planes
+        // of the operations on the users (design 8.3).
+        var frontAuthentication = new FrontAuthenticationService(FrontAuthProvider());
+
+        // The registration and the administration of the users of the front (TOWER-M2 design
+        // 3.3). The service holds the rules of the users; the controller turns its answers into
+        // responses.
+        var users = new UserRegistrationService(_accounts);
+
         var api = new TowerController(_repositories, authentication, pull, push, queue, dequeue,
-            leaseExtend, _clock, bootstrap, bootstrapConfig);
+            leaseExtend, _clock, bootstrap, bootstrapConfig, users, frontAuthentication);
 
         // The front of the tower (spec 9). The authentication provider of the human users is
         // replaceable: the local accounts are the first implementation of the boundary, and an
         // OIDC, SAML or LDAP provider takes its place when a company deploys the tower.
-        var frontAuthentication = new FrontAuthenticationService(FrontAuthProvider());
         var front = new FrontController(_repositories, new ProjectionService(), frontAuthentication,
             FrontRenderer(), new BootstrapPageRenderer(), bootstrapConfig, bootstrap);
 
@@ -175,6 +187,19 @@ public sealed class TowerBootstrap : IDisposable
         RequireBuilt();
         ConformanceSeed.Apply(_nodes!, _tokens!, _clock!, SeedPlan.FromEnvironment());
         FrontSeedPlan.Apply(_accounts!, _clock!);
+    }
+
+    /// <summary>
+    /// Applies the plan of the nodes and the actor tokens to the tower, and nothing else.
+    ///
+    /// The plan of the accounts of the front is not applied: a test that walks the machine plane
+    /// needs the actor tokens, and it needs no account of the front. The helper is the mirror of
+    /// tools/seed_boss_actor.php of the PHP tower.
+    /// </summary>
+    public void SeedActors()
+    {
+        RequireBuilt();
+        ConformanceSeed.Apply(_nodes!, _tokens!, _clock!, SeedPlan.FromEnvironment());
     }
 
     /// <summary>Closes the database of the tower.</summary>
