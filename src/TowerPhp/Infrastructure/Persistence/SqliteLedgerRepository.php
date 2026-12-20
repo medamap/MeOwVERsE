@@ -329,6 +329,12 @@ final class SqliteLedgerRepository implements ILedgerRepository
         if ($entry->kind === EntryKind::NODE || $entry->kind === EntryKind::EVENT) {
             return null;
         }
+        if ($entry->kind === EntryKind::ACTOR_PROFILE) {
+            // The actor profile is a common entry of the repository: it belongs to no domain,
+            // so it is delivered to every scope of the repository (domain design 2.3 and
+            // TOWER-M2 design 5.5).
+            return null;
+        }
         if ($entry->ticketId !== null) {
             return $this->domainOfTicket($entry->ticketId);
         }

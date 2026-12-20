@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.8.1",
+  "conformance_version": "1.8.2",
   "fixture_id": "front.golden",
   "title": "Front routing, projection and authentication goldens",
   "spec_refs": [
@@ -72,6 +72,11 @@
         "id": "tower-icon-upload-v1",
         "item": "The upload of the icon of a user: POST {repository}.mewmew/api/v1/users/{user_name}/icon, and the same operation on the front plane, POST {repository}.mewmew/me/icon. The request is a multipart one and it carries one file in the field `icon`. Only a PNG and a JPEG are accepted, the bytes are looked at and not the name of the file the sender sent, the bytes are at most 512 KiB and the image is at most 512 by 512 pixels, and everything else is refused with the reason `invalid_icon` (400). The identification of the icon is the first 16 hex digits of the SHA-256 of the bytes, the file of the icon lives under `data/icons/{icon_id}.{ext}` and the database holds the identification and no path. The answer is `{\"status\":\"ok\",\"icon_id\":\"...\"}`. The delivery of an icon is GET {repository}.mewmew/assets/icon/{icon_id}: the bytes are the bytes of the file, the media type is `image/png` or `image/jpeg`, the cache is `public, max-age=86400` and the ETag is the SHA-256 of the bytes. The delivery needs no authentication, and an identification that is not 16 hex digits is a 404 without a file being opened.",
         "decided_in": "conformance.md#第7章-715"
+      },
+      {
+        "id": "tower-actor-profile-entry-v1",
+        "item": "The actor profile is a ledger entry of the kind `actor-profile`, and the ledger is its canonical home. The entry belongs to no domain, so it is delivered to every scope of the repository. Its payload carries the members `namespace`, `actor_id`, `display_name`, `bio`, `icon_id`, `kind` and `owner_user_id`. The identity of an actor profile is the pair of its namespace and its actor id: the entries of one identity are merged on the read side, and every field is taken from the newest entry that carries it, so a change is append only and the old entry stays in the ledger. The registration of an actor is POST {repository}.mewmew/api/v1/actors: the request carries the members `actor_id`, `display_name` and optionally `bio`, `kind` and `icon_id`, and the namespace is NOT named by the request, because it comes from the owner (the part of the user id behind the `user:` prefix). The answer is `{\"status\":\"ok\",\"actor_id\":\"actor:{namespace}:{actor_id}\",\"namespace\":\"...\",\"display_name\":\"...\"}`. The actor id holds lowercase letters, digits, hyphens and underscores, and it is 1 to 32 characters long. A registration outside the namespace of the caller is refused with the reason `permission_denied` (403), a request without a credential is refused with the reason `unauthorized` (401), and an actor id that breaks the grammar is refused with the reason `invalid_request` (400). The change of an actor is PATCH {repository}.mewmew/api/v1/actors/{namespace}/{actor_id}, and it adds a new entry: the entries of the old profile are not removed. The upload of the icon of an actor is POST {repository}.mewmew/api/v1/actors/{namespace}/{actor_id}/icon, and it answers `{\"status\":\"ok\",\"icon_id\":\"...\"}`.",
+        "decided_in": "conformance.md#第7章-716"
       }
     ]
   },

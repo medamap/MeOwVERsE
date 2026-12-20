@@ -1,5 +1,5 @@
 {
-  "conformance_version": "1.8.1",
+  "conformance_version": "1.8.2",
   "fixture_id": "lease.golden",
   "title": "Lease extension, lease expiry and candidate selection goldens",
   "spec_refs": [
