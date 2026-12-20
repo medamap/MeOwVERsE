@@ -25,6 +25,8 @@ final class UserSummary
      * @param int $actorCount The number of the actors the user owns.
      * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
      *                            `'1'`, `'2'` or `'3'`, and null is the stage 1.
+     * @param string $bio The self introduction of the user (TOWER-M2 design 5.1). It holds at most
+     *                    500 characters, and the empty string is the user without a bio.
      */
     public function __construct(
         public readonly string $userId,
@@ -34,6 +36,7 @@ final class UserSummary
         public readonly array $domainIds = [],
         public readonly int $actorCount = 0,
         public readonly ?string $stage = null,
+        public readonly string $bio = '',
     ) {
     }
 
@@ -52,6 +55,7 @@ final class UserSummary
             'domain_ids' => array_values($this->domainIds),
             'has_actors' => $this->actorCount,
             'stage' => $this->stage,
+            'bio' => $this->bio,
         ];
     }
 }

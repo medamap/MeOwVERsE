@@ -44,6 +44,10 @@ final class LocalAccountStore
                 (string) $row['role'],
                 self::decodeList((string) $row['domain_ids']),
                 self::stageOf($row),
+                self::bioOf($row),
+                self::iconIdOf($row),
+                self::localeOf($row),
+                self::createdAtOf($row),
             );
             $accounts[$account->userName] = $account;
         }
@@ -67,15 +71,20 @@ final class LocalAccountStore
     {
         $this->database->connection()->prepare(
             'INSERT INTO front_accounts
-                (user_id, user_name, password_hash, display_name, role, domain_ids, stage)
-             VALUES (:user_id, :user_name, :password_hash, :display_name, :role, :domain_ids, :stage)
+                (user_id, user_name, password_hash, display_name, role, domain_ids, stage,
+                 bio, icon_id, locale, created_at)
+             VALUES (:user_id, :user_name, :password_hash, :display_name, :role, :domain_ids, :stage,
+                 :bio, :icon_id, :locale, :created_at)
              ON CONFLICT (user_name) DO UPDATE SET
                 user_id = excluded.user_id,
                 password_hash = excluded.password_hash,
                 display_name = excluded.display_name,
                 role = excluded.role,
                 domain_ids = excluded.domain_ids,
-                stage = excluded.stage'
+                stage = excluded.stage,
+                bio = excluded.bio,
+                icon_id = excluded.icon_id,
+                locale = excluded.locale'
         )->execute([
             ':user_id' => $account->userId,
             ':user_name' => $account->userName,
@@ -84,6 +93,10 @@ final class LocalAccountStore
             ':role' => $account->role,
             ':domain_ids' => json_encode($account->domainIds),
             ':stage' => $account->stage,
+            ':bio' => $account->bio,
+            ':icon_id' => $account->iconId,
+            ':locale' => $account->locale,
+            ':created_at' => $account->createdAt,
         ]);
     }
 
@@ -213,5 +226,64 @@ final class LocalAccountStore
             }
         }
         return $values;
+    }
+
+    /**
+     * The bio of a row of the accounts, or the empty string when the row carries none.
+     *
+     * The bio is a text column, and a row that was written before the bio existed has none: the
+     * user without a bio is the empty string (TOWER-M2 design 5.2).
+     *
+     * @param array<string, mixed> $row The row of the table.
+     */
+    private static function bioOf(array $row): string
+    {
+        $value = $row['bio'] ?? null;
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * The icon of a row of the accounts, or null when the row carries none.
+     *
+     * The icon is a text column, and a row that was written before the icon existed has none: the
+     * user without an icon is null (TOWER-M2 design 5.2).
+     *
+     * @param array<string, mixed> $row The row of the table.
+     */
+    private static function iconIdOf(array $row): ?string
+    {
+        $value = $row['icon_id'] ?? null;
+        return is_string($value) ? $value : null;
+    }
+
+    /**
+     * The locale of a row of the accounts, or the default language when the row carries none.
+     *
+     * The locale is a text column, and a row that was written before the locale existed has none:
+     * the user reads the front in Japanese until the user changes the locale (TOWER-M2 design 5.2).
+     *
+     * @param array<string, mixed> $row The row of the table.
+     */
+    private static function localeOf(array $row): string
+    {
+        $value = $row['locale'] ?? null;
+        if (!is_string($value) || $value === '') {
+            return 'ja';
+        }
+        return $value;
+    }
+
+    /**
+     * The registration time of a row of the accounts, or null when the row carries none.
+     *
+     * The registration time is a text column, and a row that was written before it was kept has
+     * none (TOWER-M2 design 5.2).
+     *
+     * @param array<string, mixed> $row The row of the table.
+     */
+    private static function createdAtOf(array $row): ?string
+    {
+        $value = $row['created_at'] ?? null;
+        return is_string($value) ? $value : null;
     }
 }

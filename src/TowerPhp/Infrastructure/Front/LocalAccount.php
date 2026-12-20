@@ -25,6 +25,14 @@ final class LocalAccount
      * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
      *                            `'1'`, `'2'` or `'3'`, and null is the stage 1: the account
      *                            without a stage is the stage 1.
+     * @param string $bio The self introduction of the user (TOWER-M2 design 5.1). It holds at
+     *                    most 500 characters, and the empty string is the user without a bio.
+     * @param string|null $iconId The icon the user picked (TOWER-M2 design 5.1). It is null until
+     *                            the user picks one, and this ticket only prepares the column.
+     * @param string $locale The language tag the user reads the front in (TOWER-M2 design 5.1).
+     *                       It is `'ja'` until the user changes it.
+     * @param string|null $createdAt The time the account was registered (TOWER-M2 design 5.2). It
+     *                               is null for the accounts that were made before it was kept.
      */
     public function __construct(
         public readonly string $userId,
@@ -34,6 +42,10 @@ final class LocalAccount
         public readonly string $role,
         public readonly array $domainIds = [],
         public readonly ?string $stage = null,
+        public readonly string $bio = '',
+        public readonly ?string $iconId = null,
+        public readonly string $locale = 'ja',
+        public readonly ?string $createdAt = null,
     ) {
     }
 

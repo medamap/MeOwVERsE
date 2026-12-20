@@ -232,7 +232,11 @@ final class TowerDatabase
                 display_name  TEXT NOT NULL,
                 role          TEXT NOT NULL,
                 domain_ids    TEXT NOT NULL DEFAULT '[]',
-                stage         TEXT
+                stage         TEXT,
+                bio           TEXT NOT NULL DEFAULT '',
+                icon_id       TEXT,
+                locale        TEXT NOT NULL DEFAULT 'ja',
+                created_at    TEXT
             );
 
             CREATE TABLE IF NOT EXISTS front_sessions (
@@ -250,6 +254,7 @@ final class TowerDatabase
         );
 
         $this->addStageColumnToTheFrontAccounts();
+        $this->addProfileColumnsToTheFrontAccounts();
     }
 
     /**
@@ -276,5 +281,42 @@ final class TowerDatabase
             return;
         }
         $this->connection->exec("ALTER TABLE front_accounts ADD COLUMN stage TEXT");
+    }
+
+    /**
+     * Adds the columns of the profile to the accounts of the front when they are missing.
+     *
+     * The `CREATE TABLE IF NOT EXISTS` above does not touch a table that is already there: a
+     * database that was made before the profile columns existed keeps its own shape, and the
+     * columns are added to it here (TOWER-M2 design 5.2). The rows that are already there keep
+     * their value: a row without a bio is the user without a bio, and a row without a locale is
+     * the user that reads the front in Japanese.
+     *
+     * The migration runs every time the tower starts, and it is a no-op once the columns are
+     * there.
+     */
+    private function addProfileColumnsToTheFrontAccounts(): void
+    {
+        $statement = $this->connection->prepare("PRAGMA table_info('front_accounts')");
+        $statement->execute();
+        $columns = [];
+        foreach ($statement->fetchAll() as $row) {
+            $columns[] = (string) $row['name'];
+        }
+        if ($columns === []) {
+            // The table is not there yet (it is made by the migration above).
+            return;
+        }
+        $missing = [
+            'bio' => "bio TEXT NOT NULL DEFAULT ''",
+            'icon_id' => 'icon_id TEXT',
+            'locale' => "locale TEXT NOT NULL DEFAULT 'ja'",
+            'created_at' => 'created_at TEXT',
+        ];
+        foreach ($missing as $name => $definition) {
+            if (!in_array($name, $columns, true)) {
+                $this->connection->exec("ALTER TABLE front_accounts ADD COLUMN {$definition}");
+            }
+        }
     }
 }
