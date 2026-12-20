@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using MeOwVERsE.Tower.Domain.Bootstrap;
 using MeOwVERsE.Tower.Domain.Front;
 using MeOwVERsE.Tower.Domain.Time;
 using MeOwVERsE.Tower.Infrastructure.Persistence;
@@ -16,8 +17,11 @@ namespace MeOwVERsE.Tower.Infrastructure.Front;
 /// The store holds the hash of the password and never the password itself. A session holds the
 /// hash of its token and never the token itself, exactly like the actor tokens of the nodes do
 /// (spec 5.2).
+/// The store is also the store the registration of the first administrator writes through
+/// (TOWER-M2 design 3.2.1): the registration of the first administrator is the one that writes
+/// the account whose role is `boss`.
 /// </summary>
-public sealed class LocalAccountStore
+public sealed class LocalAccountStore : IBootstrapAccountStore
 {
     private readonly TowerDatabase _database;
 
@@ -156,6 +160,42 @@ public sealed class LocalAccountStore
     /// <summary>The hash of a session token, in the form the store keeps.</summary>
     private static string HashToken(string token) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    /// <summary>
+    /// Whether an administrator is in the tower right now.
+    /// The administrator is the account whose role is `boss` (TOWER-M2 design 2.2).
+    /// </summary>
+    public bool AdministratorExists()
+    {
+        foreach (var account in All().Values)
+        {
+            if (account.Role == FrontUser.RoleBoss) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the user name is taken already.
+    /// </summary>
+    /// <param name="userName">The name the administrator wants to use.</param>
+    public bool UserNameTaken(string userName) => Find(userName) is not null;
+
+    /// <summary>
+    /// Writes the account of the first administrator.
+    /// The store hashes the password and keeps the hash, never the password itself.
+    /// </summary>
+    /// <param name="userId">The identity of the administrator inside the tower.</param>
+    /// <param name="userName">The name the administrator logs in with.</param>
+    /// <param name="password">The password of the administrator.</param>
+    /// <param name="displayName">The name the front shows for the administrator.</param>
+    /// <param name="role">The role of the administrator.</param>
+    /// <param name="domainIds">The domains the administrator is responsible for.</param>
+    public void SaveAdministrator(string userId, string userName, string password, string displayName,
+        string role, IReadOnlyList<string> domainIds)
+    {
+        Save(new LocalAccount(userId, userName, LocalAccount.HashPassword(password), displayName, role,
+            domainIds));
+    }
 
     /// <summary>Creates a command on the connection of the tower.</summary>
     private SqliteCommand Command(string sql)

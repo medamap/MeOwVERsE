@@ -1,5 +1,7 @@
 using System.Text.Json;
+using MeOwVERsE.Tower.Application.Bootstrap;
 using MeOwVERsE.Tower.Application.Front;
+using MeOwVERsE.Tower.Domain.Bootstrap;
 using MeOwVERsE.Tower.Domain.Front;
 using MeOwVERsE.Tower.Domain.Repositories;
 
@@ -38,6 +40,9 @@ public sealed class FrontController
     private readonly ProjectionService _projection;
     private readonly FrontAuthenticationService _authentication;
     private readonly IFrontRenderer _renderer;
+    private readonly BootstrapPageRenderer? _bootstrapPage;
+    private readonly IBootstrapConfigProvider? _bootstrapConfig;
+    private readonly BootstrapService? _bootstrap;
 
     /// <summary>
     /// Creates the controller.
@@ -46,13 +51,21 @@ public sealed class FrontController
     /// <param name="projection">The service that builds the projection.</param>
     /// <param name="authentication">The service that resolves the human user.</param>
     /// <param name="renderer">The renderer of the front.</param>
+    /// <param name="bootstrapPage">The renderer of the screens of the initialization.</param>
+    /// <param name="bootstrapConfig">The finder of the configuration file of the bootstrap.</param>
+    /// <param name="bootstrap">The service of the bootstrap.</param>
     public FrontController(IRepositoryRegistry repositories, ProjectionService projection,
-        FrontAuthenticationService authentication, IFrontRenderer renderer)
+        FrontAuthenticationService authentication, IFrontRenderer renderer,
+        BootstrapPageRenderer? bootstrapPage = null, IBootstrapConfigProvider? bootstrapConfig = null,
+        BootstrapService? bootstrap = null)
     {
         _repositories = repositories;
         _projection = projection;
         _authentication = authentication;
         _renderer = renderer;
+        _bootstrapPage = bootstrapPage;
+        _bootstrapConfig = bootstrapConfig;
+        _bootstrap = bootstrap;
     }
 
     /// <summary>
@@ -71,6 +84,20 @@ public sealed class FrontController
         if (route.Segments.Count == 1 && route.Segments[0] == SignInSegment)
         {
             return HandleSignIn(method, body);
+        }
+
+        // The screen of the initialization takes the place of the projection while the tower
+        // holds no administrator (TOWER-M2 design 2.3). Every path of the repository answers the
+        // screen, and the screen carries no form: the registration is done by an API call.
+        //
+        // The screen is asked for only when the tower really holds no administrator. The state
+        // of the tower decides it, and not the configuration file: the screen never comes back
+        // once an administrator was registered, not even when that administrator was deleted
+        // (design 2.3 and 2.5).
+        var bootstrapScreen = BootstrapScreen();
+        if (bootstrapScreen is not null)
+        {
+            return HandleBootstrapScreen(route, method, query, bootstrapScreen);
         }
 
         if (method != "GET")
@@ -126,6 +153,94 @@ public sealed class FrontController
                 ["X-Tower-Front-View"] = headers["X-Tower-Front-View"],
                 ["X-Tower-Front-Provider"] = headers["X-Tower-Front-Provider"],
                 ["X-Tower-Front-Renderer"] = headers["X-Tower-Front-Renderer"]
+            });
+    }
+
+    /// <summary>
+    /// The configuration of the bootstrap, when the tower is wired for the initialization.
+    ///
+    /// The value is null when the tower holds no service of the bootstrap at all, and then the
+    /// front shows the projection as it always did.
+    ///
+    /// The screen of the initialization is shown while the tower holds no administrator. It is
+    /// shown never again once an administrator was registered: the state of the tower remembers
+    /// that an administrator was there, even after that administrator was deleted (design 2.3
+    /// and 2.5). A tower that was seeded with an administrator never shows the screen at all.
+    /// </summary>
+    private BootstrapConfig? BootstrapScreen()
+    {
+        if (_bootstrapPage is null || _bootstrapConfig is null || _bootstrap is null) return null;
+        // An administrator was registered already: the screen of the initialization is over and
+        // it never comes back (design 2.3 and 2.5).
+        if (_bootstrap.AdministratorRegistered()) return null;
+        // An administrator is in the tower right now: the tower is not uninitialized, so the
+        // screen of the initialization is not its page (design 2.3).
+        if (_bootstrap.AdministratorExists()) return null;
+        return _bootstrapConfig.Config();
+    }
+
+    /// <summary>
+    /// Answers the screen of the initialization of the tower (TOWER-M2 design 2.3 and 2.4).
+    ///
+    /// The guidance screen is shown when the configuration file exists and is enabled. The
+    /// uninitialized screen is shown when it is missing or turned off: the steps of the guidance
+    /// screen do not hold then, so another screen says which part is missing (design 2.4).
+    ///
+    /// A request that asks for the JSON form of the front gets the JSON form of the
+    /// initialization, so that the convention of the front holds on every path (design 7.1). The
+    /// document carries the state of the initialization and nothing else: no path of the
+    /// configuration file, no part of its content, and no name of a user (design 8.4).
+    /// </summary>
+    /// <param name="route">The route the request carries.</param>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="query">The query parameters of the request.</param>
+    /// <param name="config">The configuration of the bootstrap.</param>
+    private TowerResponse HandleBootstrapScreen(FrontRoute route, string method,
+        IReadOnlyDictionary<string, string> query, BootstrapConfig config)
+    {
+        if (method != "GET")
+        {
+            return TowerResponse.Error(405, "method_not_allowed", "The front is a GET request.");
+        }
+
+        if (WantsJson(query))
+        {
+            return new TowerResponse(200,
+                new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["status"] = "ok",
+                    ["repository"] = route.RepositoryFullName(),
+                    ["initialized"] = false,
+                    ["bootstrap_available"] = config.HoldsCredential(),
+                    ["administrator_registered"] = false,
+                    ["guidance"] = new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["steps"] = BootstrapPageRenderer.Steps.ToArray(),
+                        ["endpoint"] = "/" + route.RepositoryFullName() + "/api/v1/bootstrap/register",
+                        ["status_endpoint"] = "/" + route.RepositoryFullName() + "/api/v1/bootstrap/status"
+                    },
+                    ["notice"] = BootstrapPageRenderer.Notice
+                },
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Content-Type"] = JsonContentType,
+                    ["X-Tower-Front-Renderer"] = BootstrapPageRenderer.Name
+                });
+        }
+
+        var html = config.HoldsCredential()
+            ? _bootstrapPage!.RenderGuidance(route.Repository)
+            : _bootstrapPage!.RenderUninitialized(route.Repository, config);
+
+        return new TowerResponse(200,
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["html"] = html
+            },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Content-Type"] = HtmlContentType,
+                ["X-Tower-Front-Renderer"] = BootstrapPageRenderer.Name
             });
     }
 
