@@ -99,6 +99,9 @@ final class FrontUser
      *                                           front can show them.
      * @param string|null $stage The stage of the account (TOWER-11-DISCLOSURE-STAGES). It is
      *                            `'1'`, `'2'` or `'3'`, and null is the stage 1.
+     * @param string|null $iconId The identification of the icon of the account (TOWER-M2 design
+     *                            5.1 and 5.4). It is null when the account has no icon, and the
+     *                            front draws the initial of the viewer in that case (design 5.6).
      */
     public function __construct(
         public readonly string $userId,
@@ -107,6 +110,7 @@ final class FrontUser
         public readonly array $domainIds = [],
         public readonly array $attributes = [],
         public readonly ?string $stage = null,
+        public readonly ?string $iconId = null,
     ) {
     }
 

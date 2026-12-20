@@ -6,6 +6,7 @@ namespace MeOwVERsE\TowerPhp\Bootstrap\Seed;
 
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccount;
+use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
 
 /**
  * The plan of the front accounts of the tower.
@@ -92,48 +93,44 @@ final class FrontSeedPlan
      * Applies the plan to the tower.
      *
      * The seeding is idempotent: it may be run against a database that is already seeded.
+     *
+     * The profile of an account that is already in the tower is kept: the bio, the icon and the
+     * language of a user are the business of the user, and the seed does not take them away when
+     * it runs again (TOWER-M2 design 5.1 and 5.4).
      */
     public static function apply(\MeOwVERsE\TowerPhp\Bootstrap\TowerBootstrap $bootstrap): void
     {
         $store = $bootstrap->accountStore();
 
-        $store->save(new LocalAccount(
+        $store->save(self::accountOf(
+            $store,
             self::BOSS_USER_ID,
             self::BOSS_USER_NAME,
             self::fixedHash(self::BOSS_PASSWORD),
             'Boss',
             FrontUser::ROLE_BOSS,
-            [],
-            null,
-            '',
-            null,
-            'ja',
             null,
         ));
-        $store->save(new LocalAccount(
+        $store->save(self::accountOf(
+            $store,
             self::VIEWER_USER_ID,
             self::VIEWER_USER_NAME,
             self::fixedHash(self::VIEWER_PASSWORD),
             'Viewer',
             FrontUser::ROLE_VIEWER,
-            [],
-            null,
-            '',
-            null,
-            'ja',
             null,
         ));
 
         // The accounts of the stages. The account of the stage 1 carries no stage: an account
         // without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES design 3.1).
         foreach (self::STAGE_ACCOUNTS as $account) {
-            $store->save(new LocalAccount(
+            $store->save(self::accountOf(
+                $store,
                 $account['user_id'],
                 $account['user_name'],
                 self::fixedHash($account['password']),
                 $account['display_name'],
                 FrontUser::ROLE_VIEWER,
-                [],
                 $account['stage'],
             ));
         }
@@ -144,6 +141,46 @@ final class FrontSeedPlan
         foreach (self::STAGE_ACCOUNTS as $account) {
             $store->openSessionWithToken($account['user_id'], $account['token']);
         }
+    }
+
+    /**
+     * The account of the seed, with the profile of the account that is already in the tower kept.
+     *
+     * The seed names the identity, the password, the display name, the role and the stage of an
+     * account. The bio, the icon and the language of an account that is already in the tower
+     * belong to the user, and the seed leaves them alone (TOWER-M2 design 5.1 and 5.4).
+     *
+     * @param LocalAccountStore $store The store of the accounts.
+     * @param string $userId The identity of the account.
+     * @param string $userName The name of the account.
+     * @param string $passwordHash The hash of the password.
+     * @param string $displayName The name the front shows.
+     * @param string $role The role of the account.
+     * @param string|null $stage The stage of the account.
+     */
+    private static function accountOf(
+        LocalAccountStore $store,
+        string $userId,
+        string $userName,
+        string $passwordHash,
+        string $displayName,
+        string $role,
+        ?string $stage,
+    ): LocalAccount {
+        $existing = $store->find($userName);
+        return new LocalAccount(
+            $userId,
+            $userName,
+            $passwordHash,
+            $displayName,
+            $role,
+            [],
+            $stage,
+            $existing === null ? '' : $existing->bio,
+            $existing === null ? null : $existing->iconId,
+            $existing === null ? 'ja' : $existing->locale,
+            $existing === null ? null : $existing->createdAt,
+        );
     }
 
     /**

@@ -145,4 +145,35 @@ final class HttpRequest
         $decoded = json_decode($this->body, true);
         return is_array($decoded) ? $decoded : null;
     }
+
+    /**
+     * The files of a multipart request, keyed by the name of the field they came in.
+     *
+     * The tower reads no framework for the multipart: the files travel in the superglobal
+     * `$_FILES`, and the raw body of a multipart request is empty for the parser of PHP. The
+     * name of the field is the name the sender used, so that the caller asks for the field it
+     * expects and not for the first file of the request.
+     *
+     * A request that is not a multipart carries no file at all, and the method answers an empty
+     * list.
+     *
+     * @return array<string, HttpUploadedFile>
+     */
+    public function files(): array
+    {
+        $files = [];
+        foreach ($_FILES as $field => $file) {
+            if (!is_array($file) || !isset($file['name']) || !is_string($file['name'])) {
+                continue;
+            }
+            $files[(string) $field] = new HttpUploadedFile(
+                $file['name'],
+                is_string($file['type'] ?? null) ? $file['type'] : '',
+                (int) ($file['size'] ?? 0),
+                is_string($file['tmp_name'] ?? null) ? $file['tmp_name'] : '',
+                (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE),
+            );
+        }
+        return $files;
+    }
 }
