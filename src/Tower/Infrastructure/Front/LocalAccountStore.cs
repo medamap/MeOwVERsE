@@ -21,7 +21,7 @@ namespace MeOwVERsE.Tower.Infrastructure.Front;
 /// (TOWER-M2 design 3.2.1): the registration of the first administrator is the one that writes
 /// the account whose role is `boss`.
 /// </summary>
-public sealed class LocalAccountStore : IBootstrapAccountStore
+public sealed class LocalAccountStore : IBootstrapAccountStore, IUserAccountStore
 {
     private readonly TowerDatabase _database;
 
@@ -52,7 +52,12 @@ public sealed class LocalAccountStore : IBootstrapAccountStore
                 reader.GetString(reader.GetOrdinal("password_hash")),
                 reader.GetString(reader.GetOrdinal("display_name")),
                 reader.GetString(reader.GetOrdinal("role")),
-                SqliteLedgerRepository.DecodeList(reader.GetString(reader.GetOrdinal("domain_ids"))));
+                SqliteLedgerRepository.DecodeList(reader.GetString(reader.GetOrdinal("domain_ids"))),
+                StageOf(reader),
+                BioOf(reader),
+                IconIdOf(reader),
+                LocaleOf(reader),
+                CreatedAtOf(reader));
             accounts[account.UserName] = account;
         }
         return accounts;
@@ -76,14 +81,20 @@ public sealed class LocalAccountStore : IBootstrapAccountStore
     {
         using var command = Command("""
             INSERT INTO front_accounts
-                (user_id, user_name, password_hash, display_name, role, domain_ids)
-            VALUES (@user_id, @user_name, @password_hash, @display_name, @role, @domain_ids)
+                (user_id, user_name, password_hash, display_name, role, domain_ids, stage,
+                 bio, icon_id, locale, created_at)
+            VALUES (@user_id, @user_name, @password_hash, @display_name, @role, @domain_ids, @stage,
+                @bio, @icon_id, @locale, @created_at)
             ON CONFLICT (user_name) DO UPDATE SET
                 user_id = excluded.user_id,
                 password_hash = excluded.password_hash,
                 display_name = excluded.display_name,
                 role = excluded.role,
-                domain_ids = excluded.domain_ids
+                domain_ids = excluded.domain_ids,
+                stage = excluded.stage,
+                bio = excluded.bio,
+                icon_id = excluded.icon_id,
+                locale = excluded.locale
             """);
         command.Parameters.AddWithValue("@user_id", account.UserId);
         command.Parameters.AddWithValue("@user_name", account.UserName);
@@ -91,7 +102,34 @@ public sealed class LocalAccountStore : IBootstrapAccountStore
         command.Parameters.AddWithValue("@display_name", account.DisplayName);
         command.Parameters.AddWithValue("@role", account.Role);
         command.Parameters.AddWithValue("@domain_ids", JsonSerializer.Serialize(account.DomainIds));
+        command.Parameters.AddWithValue("@stage", (object?)account.Stage ?? DBNull.Value);
+        command.Parameters.AddWithValue("@bio", account.Bio);
+        command.Parameters.AddWithValue("@icon_id", (object?)account.IconId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@locale", account.Locale);
+        command.Parameters.AddWithValue("@created_at", (object?)account.CreatedAt ?? DBNull.Value);
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Deletes an account and takes its sessions away with it.
+    ///
+    /// The sessions of a deleted user are all lost: the rows of the sessions of the user are
+    /// deleted, and there is no way back. A user that is registered again is a different user
+    /// (TOWER-M2 design 3.3.5 and 8.7).
+    /// </summary>
+    /// <param name="userId">The identity of the user.</param>
+    public void Delete(string userId)
+    {
+        using (var command = Command("DELETE FROM front_sessions WHERE user_id = @user_id"))
+        {
+            command.Parameters.AddWithValue("@user_id", userId);
+            command.ExecuteNonQuery();
+        }
+        using (var command = Command("DELETE FROM front_accounts WHERE user_id = @user_id"))
+        {
+            command.Parameters.AddWithValue("@user_id", userId);
+            command.ExecuteNonQuery();
+        }
     }
 
     /// <summary>
@@ -203,5 +241,70 @@ public sealed class LocalAccountStore : IBootstrapAccountStore
         var command = _database.Connection().CreateCommand();
         command.CommandText = sql;
         return command;
+    }
+
+    /// <summary>
+    /// The stage of a row of the accounts, or null when the row carries none.
+    ///
+    /// The stage is a text column, and a row that was written before the stage existed has none:
+    /// the account without a stage is the stage 1 (TOWER-11-DISCLOSURE-STAGES).
+    /// </summary>
+    private static string? StageOf(SqliteDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal("stage");
+        if (reader.IsDBNull(ordinal)) return null;
+        var value = reader.GetString(ordinal);
+        return value.Trim().Length == 0 ? null : value;
+    }
+
+    /// <summary>
+    /// The bio of a row of the accounts, or the empty string when the row carries none.
+    ///
+    /// The bio is a text column, and a row that was written before the bio existed has none: the
+    /// user without a bio is the empty string (TOWER-M2 design 5.2).
+    /// </summary>
+    private static string BioOf(SqliteDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal("bio");
+        return reader.IsDBNull(ordinal) ? string.Empty : reader.GetString(ordinal);
+    }
+
+    /// <summary>
+    /// The icon of a row of the accounts, or null when the row carries none.
+    ///
+    /// The icon is a text column, and a row that was written before the icon existed has none: the
+    /// user without an icon is null (TOWER-M2 design 5.2).
+    /// </summary>
+    private static string? IconIdOf(SqliteDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal("icon_id");
+        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    }
+
+    /// <summary>
+    /// The locale of a row of the accounts, or the default language when the row carries none.
+    ///
+    /// The locale is a text column, and a row that was written before the locale existed has none:
+    /// the user reads the front in Japanese until the user changes the locale (TOWER-M2 design
+    /// 5.2).
+    /// </summary>
+    private static string LocaleOf(SqliteDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal("locale");
+        if (reader.IsDBNull(ordinal)) return "ja";
+        var value = reader.GetString(ordinal);
+        return value.Length == 0 ? "ja" : value;
+    }
+
+    /// <summary>
+    /// The registration time of a row of the accounts, or null when the row carries none.
+    ///
+    /// The registration time is a text column, and a row that was written before it was kept has
+    /// none (TOWER-M2 design 5.2).
+    /// </summary>
+    private static string? CreatedAtOf(SqliteDataReader reader)
+    {
+        var ordinal = reader.GetOrdinal("created_at");
+        return reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
     }
 }

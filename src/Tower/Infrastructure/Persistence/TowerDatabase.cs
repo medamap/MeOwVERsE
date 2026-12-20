@@ -214,7 +214,12 @@ public sealed class TowerDatabase : IDisposable
                 password_hash TEXT NOT NULL,
                 display_name  TEXT NOT NULL,
                 role          TEXT NOT NULL,
-                domain_ids    TEXT NOT NULL
+                domain_ids    TEXT NOT NULL DEFAULT '[]',
+                stage         TEXT,
+                bio           TEXT NOT NULL DEFAULT '',
+                icon_id       TEXT,
+                locale        TEXT NOT NULL DEFAULT 'ja',
+                created_at    TEXT
             );
 
             CREATE TABLE IF NOT EXISTS front_sessions (
@@ -229,5 +234,83 @@ public sealed class TowerDatabase : IDisposable
                 bootstrap_used_at         TEXT
             );
             """);
+
+        AddStageColumnToTheFrontAccounts();
+        AddProfileColumnsToTheFrontAccounts();
+    }
+
+    /// <summary>
+    /// Adds the column of the stage to the accounts of the front when it is missing.
+    ///
+    /// The `CREATE TABLE IF NOT EXISTS` above does not touch a table that is already there: a
+    /// database that was made before the stage existed keeps its own shape, and the column of the
+    /// stage is added to it here. The rows that are already there keep their value, and a row
+    /// without a stage is the stage 1.
+    ///
+    /// The migration runs every time the tower starts, and it is a no-op once the column is there.
+    /// </summary>
+    private void AddStageColumnToTheFrontAccounts()
+    {
+        var columns = ColumnsOf("front_accounts");
+        if (columns.Count == 0 || columns.Contains("stage"))
+        {
+            // The table is not there yet (it is made by the migration above), or the column is
+            // already there.
+            return;
+        }
+        Execute("ALTER TABLE front_accounts ADD COLUMN stage TEXT");
+    }
+
+    /// <summary>
+    /// Adds the columns of the profile to the accounts of the front when they are missing.
+    ///
+    /// The `CREATE TABLE IF NOT EXISTS` above does not touch a table that is already there: a
+    /// database that was made before the profile columns existed keeps its own shape, and the
+    /// columns are added to it here (TOWER-M2 design 5.2). The rows that are already there keep
+    /// their value: a row without a bio is the user without a bio, and a row without a locale is
+    /// the user that reads the front in Japanese.
+    ///
+    /// The migration runs every time the tower starts, and it is a no-op once the columns are
+    /// there.
+    /// </summary>
+    private void AddProfileColumnsToTheFrontAccounts()
+    {
+        var columns = ColumnsOf("front_accounts");
+        if (columns.Count == 0)
+        {
+            // The table is not there yet (it is made by the migration above).
+            return;
+        }
+        var missing = new (string Name, string Definition)[]
+        {
+            ("bio", "bio TEXT NOT NULL DEFAULT ''"),
+            ("icon_id", "icon_id TEXT"),
+            ("locale", "locale TEXT NOT NULL DEFAULT 'ja'"),
+            ("created_at", "created_at TEXT")
+        };
+        foreach (var (name, definition) in missing)
+        {
+            if (!columns.Contains(name))
+            {
+                Execute($"ALTER TABLE front_accounts ADD COLUMN {definition}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The names of the columns of a table, or an empty list when the table is not there.
+    /// </summary>
+    /// <param name="table">The name of the table.</param>
+    private List<string> ColumnsOf(string table)
+    {
+        var columns = new List<string>();
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info('{table}')";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            columns.Add(reader.GetString(reader.GetOrdinal("name")));
+        }
+        return columns;
     }
 }

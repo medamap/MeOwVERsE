@@ -2,12 +2,14 @@ using System.Text.Json;
 using MeOwVERsE.Tower.Application.Auth;
 using MeOwVERsE.Tower.Application.Bootstrap;
 using MeOwVERsE.Tower.Application.Dequeue;
+using MeOwVERsE.Tower.Application.Front;
 using MeOwVERsE.Tower.Application.Leases;
 using MeOwVERsE.Tower.Application.Pull;
 using MeOwVERsE.Tower.Application.Push;
 using MeOwVERsE.Tower.Application.Queue;
 using MeOwVERsE.Tower.Domain.Bootstrap;
 using MeOwVERsE.Tower.Domain.Entries;
+using MeOwVERsE.Tower.Domain.Front;
 using MeOwVERsE.Tower.Domain.Repositories;
 using MeOwVERsE.Tower.Domain.Scope;
 using MeOwVERsE.Tower.Domain.Time;
@@ -32,6 +34,9 @@ public sealed class TowerController
     /// <summary>The operation that answers whether the tower may still be initialized.</summary>
     public const string BootstrapStatus = "bootstrap/status";
 
+    /// <summary>The operation that registers a user of the front.</summary>
+    public const string Users = "users";
+
     private readonly IRepositoryRegistry _repositories;
     private readonly AuthenticationService _authentication;
     private readonly PullService _pull;
@@ -42,6 +47,8 @@ public sealed class TowerController
     private readonly IClock _clock;
     private readonly BootstrapService? _bootstrap;
     private readonly IBootstrapConfigProvider? _bootstrapConfig;
+    private readonly UserRegistrationService? _users;
+    private readonly FrontAuthenticationService? _frontAuthentication;
 
     /// <summary>
     /// Creates the controller.
@@ -49,7 +56,8 @@ public sealed class TowerController
     public TowerController(IRepositoryRegistry repositories, AuthenticationService authentication,
         PullService pull, PushService push, QueueService queue, DequeueService dequeue,
         LeaseExtendService leaseExtend, IClock clock,
-        BootstrapService? bootstrap = null, IBootstrapConfigProvider? bootstrapConfig = null)
+        BootstrapService? bootstrap = null, IBootstrapConfigProvider? bootstrapConfig = null,
+        UserRegistrationService? users = null, FrontAuthenticationService? frontAuthentication = null)
     {
         _repositories = repositories;
         _authentication = authentication;
@@ -61,6 +69,8 @@ public sealed class TowerController
         _clock = clock;
         _bootstrap = bootstrap;
         _bootstrapConfig = bootstrapConfig;
+        _users = users;
+        _frontAuthentication = frontAuthentication;
     }
 
     /// <summary>
@@ -106,6 +116,19 @@ public sealed class TowerController
             return HandleBootstrap(route, method, body);
         }
 
+        // The operations on the users open with the two credential planes of the design 8.3: the
+        // session of a human user and the token of an actor. They are tried in turn, and the one
+        // that went through is recorded. The permission itself is always decided by the role
+        // (design 3.3.1).
+        //
+        // The branch is BEFORE the authentication of the machine plane: the operations on the
+        // users are not the operations of the machine plane, and the actor token is one of the
+        // two credentials of the design 8.3.
+        if (route.Operation == Users || route.Operation.StartsWith(Users + "/", StringComparison.Ordinal))
+        {
+            return HandleUsers(route, method, bearer, body);
+        }
+
         Domain.Auth.AuthenticatedCaller caller;
         try
         {
@@ -127,6 +150,256 @@ public sealed class TowerController
             "test/expire-leases" => HandleExpireLeases(route),
             _ => TowerResponse.Error(404, "not_found", "The operation is not known.")
         };
+    }
+
+    /// <summary>
+    /// The operations on the users of the front (TOWER-M2 design 3.3).
+    ///
+    /// The operations are four: the registration, the list, the detail and the change of a user.
+    /// They share one shape: the credential of the request is resolved into a caller first, and
+    /// the service of the users decides what the caller may do.
+    ///
+    /// The credential is resolved out of the two planes of the design 8.3: the session of a human
+    /// user and the token of an actor. A request that carries no credential at all is refused
+    /// with a 401, and a request that carries a credential that is not the one of an
+    /// administrator is refused with a 403 `permission_denied`: the difference between the two is
+    /// the difference between an authentication and an authorization (design 3.3.1 and 3.6).
+    /// </summary>
+    /// <param name="route">The route the request carries.</param>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="bearer">The value of the authorization header, without the scheme.</param>
+    /// <param name="body">The raw body of the request.</param>
+    private TowerResponse HandleUsers(Route route, string method, string? bearer, string body)
+    {
+        if (_users is null)
+        {
+            return TowerResponse.Error(404, "not_found", "The operation is not known.");
+        }
+
+        var operator_ = OperatorOf(bearer);
+        if (operator_ is null)
+        {
+            return TowerResponse.Error(401, "unauthorized",
+                "The request carries no credential of a user.");
+        }
+
+        var segments = route.Operation.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var userName = segments.Length > 1 ? segments[1] : string.Empty;
+
+        if (userName.Length == 0)
+        {
+            if (method == "GET")
+            {
+                return HandleUserList(operator_);
+            }
+            if (method == "POST")
+            {
+                return HandleUserRegister(method, body, operator_);
+            }
+            return TowerResponse.Error(405, "method_not_allowed", "The operation is not known.");
+        }
+
+        if (method == "GET")
+        {
+            return HandleUserDetail(operator_, userName);
+        }
+        if (method == "PATCH")
+        {
+            return HandleUserUpdate(method, body, operator_, userName);
+        }
+        if (method == "DELETE")
+        {
+            return HandleUserDelete(operator_, userName);
+        }
+        return TowerResponse.Error(405, "method_not_allowed", "The operation is not known.");
+    }
+
+    /// <summary>
+    /// The caller of a request on the users (TOWER-M2 design 8.3).
+    ///
+    /// The two credential planes are tried in turn and the one that went through is recorded. A
+    /// request that carries no credential at all, or one that carries a credential that neither
+    /// plane knows, is refused with a 401.
+    /// </summary>
+    /// <param name="bearer">The value of the authorization header, without the scheme.</param>
+    private UserOperator? OperatorOf(string? bearer)
+    {
+        if (bearer is null || bearer.Trim().Length == 0)
+        {
+            return null;
+        }
+        var credential = bearer.Trim();
+
+        // The session of a human user comes first: it is the credential of the front, and the
+        // role of the account decides the permission (design 8.3).
+        if (_frontAuthentication is not null)
+        {
+            var user = _frontAuthentication.Authenticate(credential);
+            if (user is not null)
+            {
+                return UserOperator.OfUser(user);
+            }
+        }
+
+        // The token of an actor of the machine plane comes second. An actor token carries no
+        // role, so only a boss actor may administer the users (design 8.3).
+        Domain.Auth.AuthenticatedCaller caller;
+        try
+        {
+            caller = _authentication.Authenticate(credential);
+        }
+        catch (AuthenticationException)
+        {
+            return null;
+        }
+        return UserOperator.OfActor(caller.ActorId);
+    }
+
+    /// <summary>
+    /// The registration of a user of the front (TOWER-M2 design 3.3.1).
+    ///
+    /// The answer carries no session token: the user that was registered signs in on its own
+    /// (design 3.3.1).
+    /// </summary>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="body">The raw body of the request.</param>
+    /// <param name="operator_">The caller of the request.</param>
+    private TowerResponse HandleUserRegister(string method, string body, UserOperator operator_)
+    {
+        if (method != "POST")
+            return TowerResponse.Error(405, "method_not_allowed", "The registration is a POST request.");
+
+        var members = Members(body);
+        if (members is null)
+        {
+            return TowerResponse.Error(400, "invalid_request", "The registration carries a JSON object.");
+        }
+
+        var outcome = _users!.Register(operator_, members);
+        if (outcome.Succeeded() && outcome.User is not null)
+        {
+            return TowerResponse.Ok(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["status"] = "ok",
+                ["user_id"] = outcome.User.UserId,
+                ["user_name"] = outcome.User.UserName,
+                ["role"] = outcome.User.Role,
+                ["display_name"] = outcome.User.DisplayName
+            });
+        }
+        return UserError(outcome);
+    }
+
+    /// <summary>
+    /// The list of the users of the front (TOWER-M2 design 3.3.2).
+    ///
+    /// Only an administrator reads the list. The answer holds no hash of a password and no
+    /// session (design 3.3.2).
+    /// </summary>
+    /// <param name="operator_">The caller of the request.</param>
+    private TowerResponse HandleUserList(UserOperator operator_)
+    {
+        var outcome = _users!.List(operator_);
+        if (!outcome.Succeeded())
+        {
+            return UserError(outcome);
+        }
+        var users = outcome.Users.Select(summary => summary.ToWire()).ToArray();
+        return TowerResponse.Ok(new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["status"] = "ok",
+            ["users"] = users,
+            ["count"] = users.Length
+        });
+    }
+
+    /// <summary>
+    /// The detail of one user of the front (TOWER-M2 design 3.3.3).
+    /// </summary>
+    /// <param name="operator_">The caller of the request.</param>
+    /// <param name="userName">The name of the user.</param>
+    private TowerResponse HandleUserDetail(UserOperator operator_, string userName)
+    {
+        var outcome = _users!.Detail(operator_, userName);
+        if (outcome.Succeeded() && outcome.User is not null)
+        {
+            var wire = outcome.User.ToWire();
+            wire["status"] = "ok";
+            return TowerResponse.Ok(wire);
+        }
+        return UserError(outcome);
+    }
+
+    /// <summary>
+    /// The change of a user of the front (TOWER-M2 design 3.3.4).
+    /// </summary>
+    /// <param name="method">The HTTP method of the request.</param>
+    /// <param name="body">The raw body of the request.</param>
+    /// <param name="operator_">The caller of the request.</param>
+    /// <param name="userName">The name of the user.</param>
+    private TowerResponse HandleUserUpdate(string method, string body, UserOperator operator_, string userName)
+    {
+        if (method != "PATCH")
+            return TowerResponse.Error(405, "method_not_allowed", "The change is a PATCH request.");
+
+        var members = Members(body);
+        if (members is null)
+        {
+            return TowerResponse.Error(400, "invalid_request", "The change carries a JSON object.");
+        }
+        var outcome = _users!.Update(operator_, userName, members);
+        if (outcome.Succeeded() && outcome.User is not null)
+        {
+            var wire = outcome.User.ToWire();
+            wire["status"] = "ok";
+            return TowerResponse.Ok(wire);
+        }
+        return UserError(outcome);
+    }
+
+    /// <summary>
+    /// The deletion of a user of the front (TOWER-M2 design 3.3.5).
+    /// </summary>
+    /// <param name="operator_">The caller of the request.</param>
+    /// <param name="userName">The name of the user.</param>
+    private TowerResponse HandleUserDelete(UserOperator operator_, string userName)
+    {
+        var outcome = _users!.Delete(operator_, userName);
+        if (outcome.Succeeded())
+        {
+            return TowerResponse.Ok(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["status"] = "ok",
+                ["deleted"] = outcome.Deleted
+            });
+        }
+        return UserError(outcome);
+    }
+
+    /// <summary>
+    /// The error answer of an operation on the users (TOWER-M2 design 3.6).
+    ///
+    /// The envelope is the one of the conformance rule `tower-error-envelope-v1`: the body carries
+    /// a code, a detail and the status "error".
+    /// </summary>
+    /// <param name="outcome">The outcome of the operation.</param>
+    private static TowerResponse UserError(UserOperationOutcome outcome) =>
+        TowerResponse.Error(outcome.Status(), outcome.Reason, outcome.Detail);
+
+    /// <summary>
+    /// The members of a JSON object body, or null when the body is not a JSON object.
+    /// </summary>
+    /// <param name="body">The raw body of the request.</param>
+    private static Dictionary<string, JsonElement>? Members(string body)
+    {
+        var decoded = JsonBody(body);
+        if (decoded.ValueKind != JsonValueKind.Object) return null;
+        var members = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var member in decoded.EnumerateObject())
+        {
+            members[member.Name] = member.Value.Clone();
+        }
+        return members;
     }
 
     /// <summary>
