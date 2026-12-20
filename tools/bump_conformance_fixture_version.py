@@ -18,7 +18,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "conformance" / "v1"
-VERSION = "1.1.1"
+VERSION = "1.8.3"
 
 DECIDED_REF = "conformance.md#第7章"
 
@@ -341,6 +341,26 @@ DECISIONS = {
                     "{repository}.mewmew/api/v1/actors/{namespace}/{actor_id}/icon, and it "
                     "answers `{\"status\":\"ok\",\"icon_id\":\"...\"}`.",
             "decided_in": "conformance.md#第7章-716",
+        },
+        {
+            "id": "tower-ticket-badges-v1",
+            "item": "The badges of a ticket: the projection of a ticket carries a `badges` array "
+                    "of five badges, in the fixed order of the creator, the operator, the worker, "
+                    "the auditor and the top auditor. Every badge carries the members `role`, "
+                    "`actor_id`, `label`, `display_name` and `icon_url`. The creator is the actor "
+                    "of the newest entry of the kind `ticket`; the operator is the `operator` of "
+                    "the payload of that entry; the worker is the `actor` of the `report` object "
+                    "of that payload; the auditor is the `actor` of the newest verdict of the "
+                    "`verdicts` array of that payload whose stage is not `final_audit`; the top "
+                    "auditor is the `actor` of the newest verdict of that array whose stage is "
+                    "`final_audit` and whose decision is `accept`. A role nobody holds is a badge "
+                    "too: it holds no actor and no icon, and it is drawn as the grey empty "
+                    "circle. One actor that holds several roles has one badge per role, and the "
+                    "badges are never merged. The `badges` key is carried ONLY for an "
+                    "authenticated viewer: the key is left out entirely for the anonymous viewer, "
+                    "and it is never an empty array. The `icon_url` is carried only when the "
+                    "actor of the tower has an icon, and it is null otherwise.",
+            "decided_in": "conformance.md#第7章-717",
         },
     ],
     "front.levels.golden.json": [

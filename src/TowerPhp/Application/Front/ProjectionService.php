@@ -8,6 +8,7 @@ use MeOwVERsE\TowerPhp\Domain\Entries\Entry;
 use MeOwVERsE\TowerPhp\Domain\Entries\EntryKind;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\Projection;
+use MeOwVERsE\TowerPhp\Domain\Front\ProjectionBadge;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionHistoryEntry;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionItem;
 use MeOwVERsE\TowerPhp\Domain\Front\ProjectionMilestone;
@@ -57,9 +58,20 @@ use MeOwVERsE\TowerPhp\Domain\Visibility\VisibilitySubject;
  *
  * A path that addresses a node the rules do not publish is answered with a 404 and not with a
  * 403: the front must not tell that the node exists (the URI grammar of the boss, 2026-12-15).
+ *
+ * The badges of a ticket are carried only for an authenticated viewer (TOWER-M2 design 6.3). The
+ * projection service asks the badge service for them, and it leaves the key out of the wire form
+ * entirely for the anonymous viewer: the key is never an empty array.
  */
 final class ProjectionService
 {
+    /**
+     * @param TicketBadgeService $badges The service of the badges of the tickets.
+     */
+    public function __construct(private readonly TicketBadgeService $badges)
+    {
+    }
+
     /**
      * Builds the projection of a target.
      *
@@ -397,6 +409,15 @@ final class ProjectionService
         }
 
         $node = $domainId === null ? null : $tree->find($domainId);
+
+        // The badges of the ticket (TOWER-M2 design 6.3). They are carried only for an
+        // authenticated viewer: a badge is a face, and the existence of a report or of a verdict
+        // is evidence of the state transition of the ticket. The anonymous viewer gets no key at
+        // all, and not an empty array.
+        $badges = $authenticated
+            ? $this->badges->badgesOfIdentity($repository, $identity, $target->repository)
+            : [];
+
         $items = [
             new ProjectionItem(
                 $identity->id(),
@@ -412,6 +433,7 @@ final class ProjectionService
                 $labels,
                 $level,
                 $this->instructionOf($instruction, $level, $authenticated),
+                $badges === [] ? null : $badges,
             ),
         ];
 
@@ -474,6 +496,8 @@ final class ProjectionService
             $this->history($repository, $ticketId),
             $level,
             $this->totalsOfTicket($state),
+            [],
+            $badges,
         );
     }
 
@@ -824,6 +848,9 @@ final class ProjectionService
                 // The instruction belongs to the page of the ticket itself. A list of tickets
                 // carries no instruction, on no level.
                 null,
+                // The badges belong to the row of the ticket (TOWER-M2 design 6.4), and they are
+                // carried only for an authenticated viewer (design 6.3).
+                $this->badgesOfItem($repository, $identity, $target->repository, $authenticated),
             );
         }
         return $items;
@@ -927,9 +954,39 @@ final class ProjectionService
                 // The instruction belongs to the page of the ticket itself. A list of tickets
                 // carries no instruction, on no level.
                 null,
+                // The badges belong to the row of the ticket (TOWER-M2 design 6.4), and they are
+                // carried only for an authenticated viewer (design 6.3).
+                $this->badgesOfItem($repository, $identity, $target->repository, $authenticated),
             );
         }
         return $items;
+    }
+
+    /**
+     * The badges of one item of a list, or null when the viewer may not see them.
+     *
+     * The badges are carried only for an authenticated viewer (TOWER-M2 design 6.3). The anonymous
+     * viewer gets no key at all, and not an empty array, so the row of the ticket of the list
+     * carries no badge for it.
+     *
+     * @param ILedgerRepository $repository The repository.
+     * @param LedgerIdentity $identity The merged view of the ticket.
+     * @param string $repositoryName The name of the repository, for the address of the icons.
+     * @param bool $authenticated Whether the viewer is authenticated.
+     *
+     * @return array<int, ProjectionBadge>|null
+     */
+    private function badgesOfItem(
+        ILedgerRepository $repository,
+        LedgerIdentity $identity,
+        string $repositoryName,
+        bool $authenticated,
+    ): ?array {
+        if (!$authenticated) {
+            return null;
+        }
+        $badges = $this->badges->badgesOfIdentity($repository, $identity, $repositoryName);
+        return $badges === [] ? null : $badges;
     }
 
     /**

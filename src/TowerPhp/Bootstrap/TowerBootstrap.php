@@ -12,6 +12,7 @@ use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
+use MeOwVERsE\TowerPhp\Application\Front\TicketBadgeService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Application\Lease\LeaseExtendService;
 use MeOwVERsE\TowerPhp\Application\Pull\PullService;
@@ -176,7 +177,10 @@ final class TowerBootstrap
             // interval of the refresh are read out of the cookies of the visitor, so they differ
             // from one visitor to the next. The rendering happens on every request, with the
             // options of the visitor in hand.
-            new CachedProjectionService(new ProjectionService(), $this->frontProjectionCache()),
+            new CachedProjectionService(
+                new ProjectionService(new TicketBadgeService($actors)),
+                $this->frontProjectionCache(),
+            ),
             $frontAuthentication,
             $this->frontRenderer(),
             new LoginPageRenderer($themes, $panel),

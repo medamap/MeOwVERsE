@@ -473,7 +473,10 @@ cat > "${OUT}/roundtrip.php" <<'PHP'
 
 declare(strict_types=1);
 
+use MeOwVERsE\TowerPhp\Application\Front\ActorProfileService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
+use MeOwVERsE\TowerPhp\Application\Front\TicketBadgeService;
+use MeOwVERsE\TowerPhp\Application\Push\PushService;
 use MeOwVERsE\TowerPhp\Bootstrap\Autoloader;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
 use MeOwVERsE\TowerPhp\Domain\Front\Projection;
@@ -488,7 +491,7 @@ require_once $sourceRoot . '/Bootstrap/Autoloader.php';
 
 $database = new TowerDatabase($databasePath);
 $ledger = new SqliteLedgerRepository($database, $repository, new SystemClock());
-$service = new ProjectionService();
+$service = new ProjectionService(new TicketBadgeService(new ActorProfileService(new PushService())));
 $tree = $ledger->domainTree();
 
 $targets = [new FrontTarget('repository', $repository)];
