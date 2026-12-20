@@ -104,6 +104,11 @@ final class FrontSeedPlan
             'Boss',
             FrontUser::ROLE_BOSS,
             [],
+            null,
+            '',
+            null,
+            'ja',
+            null,
         ));
         $store->save(new LocalAccount(
             self::VIEWER_USER_ID,
@@ -112,6 +117,11 @@ final class FrontSeedPlan
             'Viewer',
             FrontUser::ROLE_VIEWER,
             [],
+            null,
+            '',
+            null,
+            'ja',
+            null,
         ));
 
         // The accounts of the stages. The account of the stage 1 carries no stage: an account

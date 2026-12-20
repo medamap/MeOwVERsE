@@ -85,6 +85,9 @@ final class UserPageRenderer
         $lines[] = '<li class="meta-item" data-meta="role">'
             . '<span class="meta-label">ロール</span>'
             . '<span class="meta-value">' . self::escape($user->role) . '</span></li>';
+        $lines[] = '<li class="meta-item" data-meta="bio">'
+            . '<span class="meta-label">自己紹介</span>'
+            . '<span class="meta-value">' . self::escape($user->bio) . '</span></li>';
         $lines[] = '</ul>';
         $lines[] = '</section>';
 

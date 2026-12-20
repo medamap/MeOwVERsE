@@ -59,6 +59,9 @@ final class UserRegistrationService
     /** The most number of characters a user name of a user holds. */
     public const USER_NAME_MAXIMUM = 32;
 
+    /** The most number of characters a self introduction of a user holds (TOWER-M2 design 5.1). */
+    public const BIO_MAXIMUM = 500;
+
     /** The role a registration names when the request does not name one. */
     public const DEFAULT_ROLE = FrontUser::ROLE_DELEGATE_OWNER;
 
@@ -99,6 +102,9 @@ final class UserRegistrationService
         $role = self::text($request, 'role');
         $domainIds = self::textList($request, 'domain_ids') ?? [];
         $stage = self::stageOf($request);
+        // The bio is one of the fields of the profile (TOWER-M2 design 5.1): a registration that
+        // does not name it registers the user without a bio.
+        $bio = self::text($request, 'bio') ?? '';
 
         if ($userName === null || !self::isValidUserName($userName)) {
             return UserOperationOutcome::invalidRequest(
@@ -124,6 +130,14 @@ final class UserRegistrationService
             // The stage is one the tower does not know (TOWER-11-DISCLOSURE-STAGES design 3.5).
             return UserOperationOutcome::invalidStage();
         }
+        if (mb_strlen($bio) > self::BIO_MAXIMUM) {
+            // The bio is one of the fields of the profile (TOWER-M2 design 5.1): it holds at most
+            // 500 characters, and a bio that is longer is refused with `invalid_request`.
+            return UserOperationOutcome::invalidRequest(
+                'invalid_request',
+                'The bio holds at most 500 characters.',
+            );
+        }
         if ($displayName !== null && trim($displayName) === '') {
             $displayName = null;
         }
@@ -144,6 +158,10 @@ final class UserRegistrationService
             $role,
             $domainIds,
             $stage === null ? null : $stage,
+            $bio,
+            null,
+            'ja',
+            gmdate('Y-m-d\TH:i:s\Z', time()),
         ));
 
         return UserOperationOutcome::ok($this->summaryOf($userName));
@@ -234,6 +252,9 @@ final class UserRegistrationService
         // (TOWER-11-DISCLOSURE-STAGES design 3.5).
         $stageNamed = array_key_exists('stage', $request);
         $stage = $stageNamed ? self::stageOf($request) : null;
+        // The bio is a partial change: a request that does not name it leaves the bio of the
+        // account alone (TOWER-M2 design 5.1 and 5.7).
+        $bio = self::text($request, 'bio');
 
         if (!$administrator) {
             // A user that changes itself touches its own display name and its own password only
@@ -274,6 +295,14 @@ final class UserRegistrationService
             // The stage is one the tower does not know (TOWER-11-DISCLOSURE-STAGES design 3.5).
             return UserOperationOutcome::invalidStage();
         }
+        if ($bio !== null && mb_strlen($bio) > self::BIO_MAXIMUM) {
+            // The bio is one of the fields of the profile (TOWER-M2 design 5.1): it holds at most
+            // 500 characters, and a bio that is longer is refused with `invalid_request`.
+            return UserOperationOutcome::invalidRequest(
+                'invalid_request',
+                'The bio holds at most 500 characters.',
+            );
+        }
 
         $newDisplayName = $displayName !== null && trim($displayName) !== ''
             ? $displayName
@@ -287,6 +316,9 @@ final class UserRegistrationService
         // account keeps, and a stage of null is the stage 1 (TOWER-11-DISCLOSURE-STAGES design
         // 3.5).
         $newStage = $stageNamed ? $stage : $account->stage;
+        // The bio is a partial change: a bio the request does not name is the bio the account
+        // keeps (TOWER-M2 design 5.1 and 5.7).
+        $newBio = $bio ?? $account->bio;
 
         $this->accounts->save(new LocalAccount(
             $account->userId,
@@ -296,6 +328,10 @@ final class UserRegistrationService
             $newRole,
             $newDomainIds,
             $newStage,
+            $newBio,
+            $account->iconId,
+            $account->locale,
+            $account->createdAt,
         ));
 
         return UserOperationOutcome::ok($this->summaryOf($userName));
@@ -396,6 +432,7 @@ final class UserRegistrationService
             $account->domainIds,
             0,
             $account->stage,
+            $account->bio,
         );
     }
 
