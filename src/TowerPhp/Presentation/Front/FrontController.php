@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace MeOwVERsE\TowerPhp\Presentation\Front;
 
 use MeOwVERsE\TowerPhp\Application\Bootstrap\BootstrapService;
+use MeOwVERsE\TowerPhp\Application\Front\ActorProfileService;
 use MeOwVERsE\TowerPhp\Application\Front\CachedProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\FrontAuthenticationService;
 use MeOwVERsE\TowerPhp\Application\Front\IconUploadService;
 use MeOwVERsE\TowerPhp\Application\Front\ProjectionService;
 use MeOwVERsE\TowerPhp\Application\Front\UserRegistrationService;
 use MeOwVERsE\TowerPhp\Domain\Bootstrap\BootstrapConfig;
+use MeOwVERsE\TowerPhp\Domain\Front\ActorNamespace;
+use MeOwVERsE\TowerPhp\Domain\Front\ActorProfile;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontIcon;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontResolver;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontTarget;
@@ -93,6 +96,7 @@ final class FrontController
         private readonly ?AdminPageRenderer $adminPage = null,
         private readonly ?IconUploadService $icons = null,
         private readonly ?IconStore $iconStore = null,
+        private readonly ?ActorProfileService $actors = null,
     ) {
     }
 
@@ -466,7 +470,9 @@ final class FrontController
             return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
         }
 
-        return $this->renderUserPage($route, $request, $outcome->user);
+        $actors = $this->actorsOf($route, [$user->userId]);
+
+        return $this->renderUserPage($route, $request, $outcome->user, $actors);
     }
 
     /**
@@ -509,7 +515,9 @@ final class FrontController
             return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
         }
 
-        return $this->renderUserPage($route, $request, $outcome->user);
+        $actors = $this->actorsOf($route, [$outcome->user->userId]);
+
+        return $this->renderUserPage($route, $request, $outcome->user, $actors);
     }
 
     /**
@@ -555,7 +563,9 @@ final class FrontController
             return HttpResponse::error($outcome->status(), $outcome->reason, $outcome->detail);
         }
 
-        return $this->renderAdminPage($route, $request, $outcome->users, null);
+        $actors = $this->actorsOf($route, self::userIdsOf($outcome->users));
+
+        return $this->renderAdminPage($route, $request, $outcome->users, $actors, null);
     }
 
     /**
@@ -612,7 +622,9 @@ final class FrontController
         $list = $this->users->list(UserOperator::ofUser($user));
         $users = $list->succeeded() ? $list->users : [];
 
-        return $this->renderAdminPage($route, $request, $users, $outcome->detail !== '' ? $outcome->detail : $outcome->reason);
+        $actors = $this->actorsOf($route, self::userIdsOf($users));
+
+        return $this->renderAdminPage($route, $request, $users, $actors, $outcome->detail !== '' ? $outcome->detail : $outcome->reason);
     }
 
     /**
@@ -630,6 +642,61 @@ final class FrontController
     }
 
     /**
+     * The actors of the accounts a page lists (TOWER-M2-4D).
+     *
+     * The actors are read through the same application entry as the machine plane (design 5.5):
+     * the list of each account is taken from the ledger of the repository the page belongs to.
+     * The repository is looked up with find(), and not with open(): a page never creates a
+     * repository. The list is empty when the actors are not wired or the account holds none.
+     *
+     * @param FrontRoute $route The route the request carries.
+     * @param array<int, string> $userIds The identities of the accounts the page is about.
+     *
+     * @return array<int, ActorProfile>
+     */
+    private function actorsOf(FrontRoute $route, array $userIds): array
+    {
+        if ($this->actors === null) {
+            return [];
+        }
+
+        $descriptor = $this->repositories->find($route->repository);
+        if ($descriptor === null) {
+            return [];
+        }
+
+        $repository = $this->repositories->open($descriptor->name);
+
+        $actors = [];
+        foreach ($userIds as $userId) {
+            $namespace = ActorNamespace::ofUser($userId);
+            if ($namespace === '') {
+                continue;
+            }
+            foreach ($this->actors->profilesOf($repository, $namespace) as $actor) {
+                $actors[] = $actor;
+            }
+        }
+        return $actors;
+    }
+
+    /**
+     * The identities of the users a list holds.
+     *
+     * @param array<int, UserSummary> $users
+     *
+     * @return array<int, string>
+     */
+    private static function userIdsOf(array $users): array
+    {
+        $userIds = [];
+        foreach ($users as $user) {
+            $userIds[] = $user->userId;
+        }
+        return $userIds;
+    }
+
+    /**
      * Renders the page of the administration and answers it.
      *
      * The page carries the display options of the visitor in the same way as the other screens of
@@ -638,10 +705,11 @@ final class FrontController
      * @param FrontRoute $route The route the request carries.
      * @param HttpRequest $request The request.
      * @param array<int, UserSummary> $users The users of the tower the list shows.
+     * @param array<int, ActorProfile> $actors The actors of the users the section shows.
      * @param string|null $error The error of a failed registration, when the form is answered
      *                           again.
      */
-    private function renderAdminPage(FrontRoute $route, HttpRequest $request, array $users, ?string $error): HttpResponse
+    private function renderAdminPage(FrontRoute $route, HttpRequest $request, array $users, array $actors, ?string $error): HttpResponse
     {
         $resolution = $this->resolveOptions($request);
         $context = new FrontRenderContext(
@@ -651,7 +719,7 @@ final class FrontController
             false,
         );
 
-        $html = $this->adminPage->render($route->repositoryFullName(), $users, $error, $context);
+        $html = $this->adminPage->render($route->repository, $users, $actors, $error, $context);
 
         return new HttpResponse(
             200,
@@ -690,8 +758,9 @@ final class FrontController
      * @param FrontRoute $route The route the request carries.
      * @param HttpRequest $request The request.
      * @param UserSummary $user The summary of the account the page shows.
+     * @param array<int, ActorProfile> $actors The actors of the account the section shows.
      */
-    private function renderUserPage(FrontRoute $route, HttpRequest $request, UserSummary $user): HttpResponse
+    private function renderUserPage(FrontRoute $route, HttpRequest $request, UserSummary $user, array $actors): HttpResponse
     {
         $resolution = $this->resolveOptions($request);
         $context = new FrontRenderContext(
@@ -701,7 +770,7 @@ final class FrontController
             false,
         );
 
-        $html = $this->userPages->render($route->repositoryFullName(), $user, $context);
+        $html = $this->userPages->render($route->repository, $user, $actors, $context);
 
         return new HttpResponse(
             200,

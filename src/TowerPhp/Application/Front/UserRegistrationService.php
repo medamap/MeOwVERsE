@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace MeOwVERsE\TowerPhp\Application\Front;
 
+use MeOwVERsE\TowerPhp\Domain\Front\ActorNamespace;
 use MeOwVERsE\TowerPhp\Domain\Front\FrontUser;
 use MeOwVERsE\TowerPhp\Domain\Front\UserOperationOutcome;
 use MeOwVERsE\TowerPhp\Domain\Front\UserOperator;
 use MeOwVERsE\TowerPhp\Domain\Front\UserSummary;
+use MeOwVERsE\TowerPhp\Domain\Repositories\IRepositoryRegistry;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccount;
 use MeOwVERsE\TowerPhp\Infrastructure\Front\LocalAccountStore;
 
@@ -65,8 +67,11 @@ final class UserRegistrationService
     /** The role a registration names when the request does not name one. */
     public const DEFAULT_ROLE = FrontUser::ROLE_DELEGATE_OWNER;
 
-    public function __construct(private readonly LocalAccountStore $accounts)
-    {
+    public function __construct(
+        private readonly LocalAccountStore $accounts,
+        private readonly ?ActorProfileService $actors = null,
+        private readonly ?IRepositoryRegistry $repositories = null,
+    ) {
     }
 
     /**
@@ -412,9 +417,8 @@ final class UserRegistrationService
      *
      * The summary carries no hash of a password and no session (design 3.3.2).
      *
-     * The number of the actors of the user is zero until the actors are registered: the actors
-     * are the business of the ticket that registers them, and the count reads the tower local
-     * record of them (design 3.3.2 and 5.5).
+     * The number of the actors of the user is the real count of the actors the registry ledger
+     * holds for the user (TOWER-M2-4D, design 3.3.2 and 5.5).
      *
      * @param string $userName The name of the user.
      */
@@ -430,10 +434,39 @@ final class UserRegistrationService
             $account->displayName,
             $account->role,
             $account->domainIds,
-            0,
+            $this->actorCountOf($account->userId),
             $account->stage,
             $account->bio,
         );
+    }
+
+    /**
+     * The number of the actors the registry ledger holds for a user.
+     *
+     * The count is the number of the distinct identities of the actors of the namespace of the
+     * user across every repository of the registry: one identity in two ledgers is one actor.
+     * The count is zero when the actors are not wired or the user has no namespace.
+     *
+     * @param string $userId The identity of the user.
+     */
+    private function actorCountOf(string $userId): int
+    {
+        if ($this->actors === null || $this->repositories === null) {
+            return 0;
+        }
+
+        $namespace = ActorNamespace::ofUser($userId);
+        if ($namespace === '') {
+            return 0;
+        }
+
+        $identities = [];
+        foreach ($this->repositories->all() as $descriptor) {
+            foreach ($this->actors->profilesOf($this->repositories->open($descriptor->name), $namespace) as $profile) {
+                $identities[$profile->identity()] = true;
+            }
+        }
+        return count($identities);
     }
 
     /**
