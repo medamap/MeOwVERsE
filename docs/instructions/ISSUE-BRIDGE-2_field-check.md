@@ -31,7 +31,7 @@
 
 - boss の依頼で姉さんが app.devin.ai に Automation「/devin Issue Fix」を作成（有効、トリガー = Issue comment Created、対象 medamap/ohm-kitten、条件 = 本文が `/devin` で始まること、実行者 Junichi Joubi）。URL: app.devin.ai/automations/52bc1f7730d9468f98279d19f719e14e。
 - 堂島が 18:22:39 JST に新しい `/devin` コメントを投稿 → **18:23:59 JST（約80秒後）に Devin（app/devin-ai-integration）が PR #2 を開いた**。PR は指示どおり `devin-field-check.md` を新規作成し、README の要約2行を書いたもの（+2行）。**橋の往路（Issue 発行 → `/devin` コメント → Devin が作業 → PR）が実証された**。
-- 残り： 1件あたりの消費の実測（boss の使用状況画面の再確認待ち）。クレジットを外れた請求の兆候はなし。
+- **消費の実測（2026-12-24 21:15、姉さんが boss の指示で使用状況画面を実読）**: ChatGPT クラウドクレジット $200.00 → **$199.95**、オンデマンド残高 $10.00 のまま不変、プランは Free のまま。**今回のセッション（Issue を読んで2行のファイルを作り PR を開くまで）の消費は $0.05**。使い捨ての軽い作業の値であり、本番チケットでは当然もっと掛かる前提で読むこと。クレジットを外れた請求は発生していない。これで実地確認の未実測は無くなった。
 
 ## 後始末
 
