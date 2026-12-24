@@ -27,6 +27,12 @@
 - 橋の設計への含意: 設計の前提「発行 → 割り当て／メンションで Devin が反応する」は、正確には「発行 →（リポジトリに Automation が設定済みなら）`/devin` コメントで起動」になる。前提条件が1つ増えるだけで、橋の形は変わらない。MCT-0076 の報告と設計メモへの反映は監査の段で行う。
 - 次の手: boss が app.devin.ai で ohm-kitten 用の Automation を作成 → 堂島が Issue #1 で再確認し、セッションが始まったら消費を実測する。消費はここまで $0。
 
+## 第4ラウンド： Automation 経由で起動成功（2026-12-24 18:22〜18:24）
+
+- boss の依頼で姉さんが app.devin.ai に Automation「/devin Issue Fix」を作成（有効、トリガー = Issue comment Created、対象 medamap/ohm-kitten、条件 = 本文が `/devin` で始まること、実行者 Junichi Joubi）。URL: app.devin.ai/automations/52bc1f7730d9468f98279d19f719e14e。
+- 堂島が 18:22:39 JST に新しい `/devin` コメントを投稿 → **18:23:59 JST（約80秒後）に Devin（app/devin-ai-integration）が PR #2 を開いた**。PR は指示どおり `devin-field-check.md` を新規作成し、README の要約2行を書いたもの（+2行）。**橋の往路（Issue 発行 → `/devin` コメント → Devin が作業 → PR）が実証された**。
+- 残り： 1件あたりの消費の実測（boss の使用状況画面の再確認待ち）。クレジットを外れた請求の兆候はなし。
+
 ## 後始末
 
-- Issue #1 は確認完了まで開いたままにする（使い捨て明記済み）。橋の本番利用では使わない。
+- Issue #1 と PR #2 は実地確認の記録として残す（使い捨て明記済み）。橋の本番利用では使わない。PR #2 をマージするか閉じるかは boss の判断。
