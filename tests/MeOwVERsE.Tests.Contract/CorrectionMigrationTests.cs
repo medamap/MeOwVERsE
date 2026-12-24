@@ -51,7 +51,7 @@ public sealed class CorrectionMigrationTests : IDisposable
     private void CreateV27()
     {
         var migrations = Migrations();
-        Assert.Equal(28, migrations.Length);
+        Assert.Equal(29, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(27)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','27')");
@@ -96,7 +96,7 @@ public sealed class CorrectionMigrationTests : IDisposable
         CreateV27();
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"29\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0028'"));
         // The old table is gone; the new one holds the three rows with their identity kept.
         Assert.Equal("[[0]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='verdict_prompts'"));
@@ -137,7 +137,7 @@ public sealed class CorrectionMigrationTests : IDisposable
     {
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"29\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='corrections'"));
         Assert.Equal("[[0]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='verdict_prompts'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));

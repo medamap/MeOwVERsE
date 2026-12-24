@@ -479,6 +479,23 @@ public sealed partial class SqliteTicketingDatabase : ITicketingTransaction, IDi
             FROM verdict_prompts vp JOIN verdicts v ON v.verdict_id = vp.verdict_id;
         DROP TABLE verdict_prompts;
         CREATE INDEX corrections_ticket_state ON corrections(ticket_id,state);
+        """,
+        """
+        -- ISSUE-BRIDGE-1: the external references of a ticket (the GitHub/GitLab Issues it
+        -- points at). Additive only: a new table, no existing table, column or row is touched.
+        -- The registered values are kept as they were given: the bridge records what the host
+        -- said, so the URL and the number are not checked against each other. The identity of
+        -- a reference is (service, repository, number, role): registering the same identity
+        -- twice on the same ticket is idempotent.
+        CREATE TABLE external_refs (
+            ref_id TEXT PRIMARY KEY NOT NULL, ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
+            service TEXT NOT NULL CHECK(service IN ('github','gitlab')),
+            repository TEXT NOT NULL, number INTEGER NOT NULL CHECK(number>0), url TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('bridge_issue','reference')),
+            registered_by TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE INDEX external_refs_ticket ON external_refs(ticket_id);
+        CREATE UNIQUE INDEX external_refs_identity ON external_refs(ticket_id,service,repository,number,role);
+        CREATE INDEX external_refs_lookup ON external_refs(service,repository,number);
         """];
 
 

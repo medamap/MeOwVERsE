@@ -46,7 +46,7 @@ public sealed class VerdictPromptMigrationTests : IDisposable
     private void CreateV25()
     {
         var migrations = Migrations();
-        Assert.Equal(28, migrations.Length);
+        Assert.Equal(29, migrations.Length);
         Sql("CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)");
         foreach (var migration in migrations.Take(25)) Sql(migration);
         Sql("INSERT INTO meta VALUES('schema_version','25')");
@@ -73,7 +73,7 @@ public sealed class VerdictPromptMigrationTests : IDisposable
         CreateV25();
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"29\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0026'"));
         // CORRECT-1 (v28) generalized the table: verdict_prompts is gone, corrections holds the rows.
         Assert.Equal("[[0]]", Rows("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='verdict_prompts'"));
@@ -111,7 +111,7 @@ public sealed class VerdictPromptMigrationTests : IDisposable
     {
         using (var database = new SqliteTicketingDatabase(Connection)) { }
 
-        Assert.Equal("[[\"28\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
+        Assert.Equal("[[\"29\"]]", Rows("SELECT value FROM meta WHERE key='schema_version'"));
         Assert.Equal("[[1]]", Rows("SELECT count(*) FROM meta WHERE key='migration:0026'"));
         Assert.Equal("[]", Rows("PRAGMA foreign_key_check"));
     }

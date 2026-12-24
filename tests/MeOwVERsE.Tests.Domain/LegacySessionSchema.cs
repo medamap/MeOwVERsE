@@ -3,9 +3,15 @@ namespace MeOwVERsE.Tests.Domain;
 // Historical fixtures remove the 0018 seed/metadata and undo 0017 before replay.
 internal static class LegacySessionSchema
 {
+    // Undo the external reference migration so a replay from an older schema can run again.
+    // The new table is dropped and the migration marker is removed.
+    internal const string RestoreV28 = """
+        DROP TABLE IF EXISTS external_refs;
+        DELETE FROM meta WHERE key='migration:0029';
+        """;
     // Undo the corrections migration so a replay from an older schema can run again.
     // verdict_prompts is restored empty, corrections is dropped, the marker is removed.
-    internal const string RestoreV27 = """
+    internal const string RestoreV27 = RestoreV28 + """
         CREATE TABLE verdict_prompts (
             verdict_id TEXT PRIMARY KEY NOT NULL REFERENCES verdicts(verdict_id),
             ticket_id TEXT NOT NULL REFERENCES tickets(ticket_id),
