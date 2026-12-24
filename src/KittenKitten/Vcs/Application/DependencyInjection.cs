@@ -16,6 +16,10 @@ public static class DependencyInjection
         services.TryAddSingleton<IVcsAdapter, CliVcsAdapter>();
         services.TryAddSingleton<IProjectVcsAdapter, CliVcsAdapter>();
         services.TryAddSingleton<VcsService>();
+        // The bridge to the external Issues (ISSUE-BRIDGE-2). The publisher delegates the access to
+        // the host CLI's own login state; kk holds no token.
+        services.TryAddSingleton<IIssuePublisher, CliIssuePublisher>();
+        services.TryAddSingleton<IssueBridgeService>();
         return services;
     }
     public static IServiceCollection AddVcsSqlite(this IServiceCollection services, string connectionString, VcsCliOptions? options = null)

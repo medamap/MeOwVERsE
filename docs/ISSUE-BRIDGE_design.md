@@ -15,3 +15,12 @@
 - `src/KittenKitten/Vcs/` に Vcs 部品が既にある：チケットの作業ブランチと PR／MR のリンク（VcsLink）、操作ごとの boss 承認（VcsApproval）、動詞は `vcs branch|list|approve|push|create|status|merge`。これは「自前のワーカーの成果を PR／MR にする」ための部品で、今回の橋（外部エージェントへ Issue で仕事を渡す）とは向きが逆。土台（CLI アダプタ、ホスト種別 Github／Gitlab）は再利用する。
 - 未起票キューにあった **EXTREF-1**（チケットへ外部 Issue 参照を複数貼り、番号から検索できるようにする。2026-12-06 に CSC
 ...[truncated 5124 chars]
+## 訂正（2026-12-24、MCT-0076 の実地確認で判明）
+
+Devin の起動方法について、本設計の想定（割り当てまたはメンションで Devin が反応する）は GitHub では成り立たない。Devin 公式ドキュメント（docs.devin.ai/integrations/gh）の明記と、OHM-Kitten の使い捨て Issue での3ラウンドの実測（消費 $0、無反応）が一致した：
+
+- 組み込みの起動は「オープンな PR へのコメント先頭の `/devin`」のみ。**Issue へのコメントは無視される**。
+- GitHub App は Issue の assignee になれないため、「Issue を Devin に割り当てる」付け方も GitHub には存在しない（Linear／Jira にはある）。
+- GitHub Issue から Devin を始める正規の手順は、app.devin.ai で**リポジトリごとに Automation を作る**こと（トリガー = Issue／Issue コメントのイベント、条件 = ラベルまたは `/devin` で始まるコメント）。
+
+したがって橋の運用は「`kk issue publish` で発行 →（対象リポジトリに Automation が設定済みなら）`/devin` コメントで起動」となる。Automation の作成は Devin アカウント側の操作で、リポジトリごとに1回だけ要る。実地確認の記録は `docs/instructions/ISSUE-BRIDGE-2_field-check.md`。
