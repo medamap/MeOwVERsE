@@ -23,6 +23,7 @@ public static class DependencyInjection
         services.AddTicketingSqlite(connectionString).AddVcs();
         if (options is not null) services.Replace(ServiceDescriptor.Singleton(options));
         services.TryAddSingleton<IVcsStore, SqliteVcsStore>();
+        services.TryAddSingleton<IExternalRefStore, SqliteExternalRefStore>();
         return services;
     }
 }

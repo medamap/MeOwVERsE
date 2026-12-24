@@ -114,7 +114,7 @@ public static class Program
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "correct", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "tower", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "ref", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "correct", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "tower", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -644,6 +644,7 @@ public static class Program
                     corrections = CorrectionCounts(Resolve<ICorrectionStore>(), ticket.Id),
                     events = Resolve<ITicketEventStore>().GetAll().Where(e => e.TicketId == ticket.Id),
                     vcs_links = Resolve<VcsService>().List(ticket.Id),
+                    external_refs = Resolve<IExternalRefStore>().GetByTicket(ticket.Id).Select(ExternalRefView).ToArray(),
                     force_operations = Resolve<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
                 });
             });
@@ -706,6 +707,34 @@ public static class Program
                 var ticket = Required(id);
                 Emit(Resolve<ICorrectionStore>().GetByTicket(ticket.Id).Select(CorrectionView).ToArray());
             });
+            // The bridge to the external Issues (ISSUE-BRIDGE-1). The ticket stays the source of
+            // truth: a reference is a mirror, never a driver of the ticket's state.
+            var externalRefs = Deferred<IExternalRefStore>();
+            app.Add("ref add", ([Argument] string id, string service, string repo, int number,
+                string url, string role) =>
+            {
+                var ticket = Required(id);
+                var reference = new ExternalRef(Guid.NewGuid(), ticket.Id,
+                    Parse<VcsHost>(service.Replace("-", "_")), repo, number, url,
+                    Parse<ExternalRefRole>(role.Replace("-", "_")), actor, Resolve<IClock>().UtcNow);
+                Emit(ExternalRefView(externalRefs.Value.Register(reference)));
+            });
+            app.Add("ref list", ([Argument] string id) =>
+            {
+                var ticket = Required(id);
+                Emit(externalRefs.Value.GetByTicket(ticket.Id).Select(ExternalRefView).ToArray());
+            });
+            app.Add("ref find", (string service, string repo, int number) =>
+            {
+                var host = Parse<VcsHost>(service.Replace("-", "_"));
+                // The number alone does not name a ticket: every ticket that carries a
+                // reference to that Issue is reported.
+                Emit(externalRefs.Value.FindTickets(host, repo, number).Select(ticket => new
+                {
+                    ticket = TicketView(repository.Value.Get(ticket)!),
+                    references = externalRefs.Value.GetByTicket(ticket).Select(ExternalRefView).ToArray()
+                }).ToArray());
+            });
             app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
                 Emit(workflow.Value.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
             app.Add("document capture", ([Argument] string reference) =>
@@ -743,6 +772,7 @@ public static class Program
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
                     "Verdict prompt: verdict <ticket-id> --result reject --reason <text> --model <model> --session <session> [--reason-code <code>] [--reason-location <path>] [--prompt <text> | --prompt-file <path>] stores the correction instruction with the rejection; the next spawn or resume of the ticket delivers it. Only a reject accepts a prompt, the two forms are mutually exclusive, and a blank or unreadable prompt is an argument error.\n" +
                     "Corrections: correct <ticket-id> (--prompt <text> | --prompt-file <path>) [--supersedes <correction-id>] registers a correction instruction outside a verdict, while the ticket is in progress, processed, in review, rejected, interrupted or on hold; only the ticket's auditor, a top-level auditor or the boss may register one, and registering when two or more corrections were already delivered prints an escalation warning without blocking. correct list <ticket-id> shows the ticket's corrections in registration order, and show includes their pending/delivered/superseded counts.\n" +
+                    "External references: ref add <ticket-id> --service github|gitlab --repo <owner/name> --number <n> --url <url> --role bridge_issue|reference attaches an external Issue reference to the ticket; the registered values are kept as they were given and the URL and the number are not checked against each other. Registering the same (service, repository, number, role) twice on the same ticket is idempotent: the reference that is already there is returned. ref list <ticket-id> shows the ticket's references in registration order, ref find --service <service> --repo <owner/name> --number <n> shows the tickets that carry a reference to that Issue, and show includes the ticket's external_refs. The ticket stays the source of truth: a reference never changes the ticket's state.\n" +
                     "Archive: archive <ticket-id> --action <token> --files <paths> [--summary <text>] stores the files as a zip archive for the ticket; the summary defaults to the ticket title and the participant slots are frozen at build time. archive list [--ticket <ticket-id>] [--participant <participant-id>] [--summary <substring>] searches the archive index; the participant filter matches either frozen slot and the summary filter is a case-insensitive substring match. archive restore <archive-id> and archive preserve <archive-id> restore or preserve the stored zip.\n" +
                     "Tower client: --tower-url <url> (or MEOWVERSE_TOWER_URL), --tower-repository <name> (or MEOWVERSE_TOWER_REPOSITORY; default cscp); the actor token is read from the environment variable MEOWVERSE_TOWER_TOKEN and is never written to disk. tower hold <kind> <payload-json> [--ticket <id>] creates an entry and holds it for sending; tower push sends the held entries (an entry is marked as sent only when the tower takes it, a refused entry stays held with its reason); tower pull fetches the entries after the stored watermark and applies them into the local replica (the watermark moves only after the entries are applied); tower state shows the watermark, the held entries, the refusals and the replica. The client state lives in <MewMew>/tower-client.db, outside the kk schema.\nAnchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
@@ -848,6 +878,19 @@ public static class Program
         var counts = store.CountByState(id);
         return new { pending = counts.Pending, delivered = counts.Delivered, superseded = counts.Superseded };
     }
+
+    private static object ExternalRefView(ExternalRef reference) => new
+    {
+        ref_id = reference.RefId.ToString("D"),
+        ticket_id = reference.TicketId.Value,
+        service = ExternalRefTokens.ServiceToken(reference.Service),
+        repository = reference.Repository,
+        number = reference.Number,
+        url = reference.Url,
+        role = ExternalRefTokens.RoleToken(reference.Role),
+        registered_by = reference.RegisteredBy.Value,
+        created_at = reference.CreatedAt
+    };
 
     private static object TicketView(Ticket t) => new
     {
