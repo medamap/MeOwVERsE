@@ -9,5 +9,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MeOwVERsE.Tests.Domain" />
+    <InternalsVisibleTo Include="MeOwVERsE.Tests.Contract" />
   </ItemGroup>
 </Project>

@@ -15,6 +15,28 @@
 - `src/KittenKitten/Vcs/` に Vcs 部品が既にある：チケットの作業ブランチと PR／MR のリンク（VcsLink）、操作ごとの boss 承認（VcsApproval）、動詞は `vcs branch|list|approve|push|create|status|merge`。これは「自前のワーカーの成果を PR／MR にする」ための部品で、今回の橋（外部エージェントへ Issue で仕事を渡す）とは向きが逆。土台（CLI アダプタ、ホスト種別 Github／Gitlab）は再利用する。
 - 未起票キューにあった **EXTREF-1**（チケットへ外部 Issue 参照を複数貼り、番号から検索できるようにする。2026-12-06 に CSC
 ...[truncated 5124 chars]
+## 4. 橋状態の対応表
+
+`kk issue sync` が staging（`MewMew/Staging/<ticket>/issue-sync.json`）に書く橋状態は、ホスト側の状態を次の表で決める。判定は**上から順に**評価し、最初に該当した行が勝つ。
+
+| 順 | 条件 | 橋状態 | 意味 |
+|---|---|---|---|
+| 1 | Issue に紐づく PR／MR のうち **マージ済み（merged）** がある | `delivered` | 仕事はホストに届いた。**Issue の open／closed より先に判定する**（後から Issue が閉じられても、届いたことは届いた）。 |
+| 2 | Issue が **closed** | `detached` | 橋の行き先がなくなった。 |
+| 3 | Issue が open で、**マージされずに close された PR／MR** がある | `returned` | 差し戻された。手を入れる必要がある。 |
+| 4 | Issue が open で **ドラフトでない open の PR／MR** がある | `in-review` | 仕事はできあがって、レビューを待っている。 |
+| 5 | Issue が open で **ドラフト（draft）の PR／MR** がある | `working` | 仕事は進行中。ドラフトは書きかけで、まだレビューを請う段階にない。 |
+| 6 | Issue が open で **PR／MR なし** | `published` | 公開済みだが、まだ何も動いていない。 |
+
+PR／MR が複数あるときは、PR／MR 同士では `merged` > `closed`（マージでない）> `draft` > `open` の順に強い方が勝つ（上の行の判定順どおり）。
+
+### 4.1 対応の注意点
+
+- 4 行目（`in-review`）と 5 行目（`working`）を取り違えないこと。**ドラフトは `working`（進行中）、ドラフトでない open は `in-review`（レビュー待ち）** である。両者は表の意味が逆であってはならない。
+- 1 行目（マージ済み → `delivered`）は 2 行目（Issue が closed → `detached`）より**先**に判定する。届いた仕事は、Issue が後で閉じられても `delivered` である。
+- `unpublished` は本表の外の別扱いである。チケットに `bridge_issue` 参照がないとき（`kk issue publish` による発行がまだないとき）は `unpublished` となり、ホストには問い合わせない。
+- この表は `src/KittenKitten/Vcs/Domain/IssueSync.cs` の `IssueBridgeStateRule.Decide` にそのまま実装され、`tests/MeOwVERsE.Tests.Domain/IssueSyncTests.cs`・`tests/MeOwVERsE.Tests.Contract/IssueSyncContractTests.cs`・`tests/MeOwVERsE.Tests.E2E/IssueSyncCliTests.cs` で検査される。
+
 ## 訂正（2026-12-24、MCT-0076 の実地確認で判明）
 
 Devin の起動方法について、本設計の想定（割り当てまたはメンションで Devin が反応する）は GitHub では成り立たない。Devin 公式ドキュメント（docs.devin.ai/integrations/gh）の明記と、OHM-Kitten の使い捨て Issue での3ラウンドの実測（消費 $0、無反応）が一致した：
