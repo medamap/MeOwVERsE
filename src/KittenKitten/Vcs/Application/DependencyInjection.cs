@@ -20,6 +20,10 @@ public static class DependencyInjection
         // the host CLI's own login state; kk holds no token.
         services.TryAddSingleton<IIssuePublisher, CliIssuePublisher>();
         services.TryAddSingleton<IssueBridgeService>();
+        // The bridge that reads the state back from the host (ISSUE-BRIDGE-3). The reader delegates
+        // the access to the host CLI's own login state; kk holds no token.
+        services.TryAddSingleton<IIssueStateReader, CliIssueStateReader>();
+        services.TryAddSingleton<IssueSyncService>();
         return services;
     }
     public static IServiceCollection AddVcsSqlite(this IServiceCollection services, string connectionString, VcsCliOptions? options = null)
