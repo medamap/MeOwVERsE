@@ -7,4 +7,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MeOwVERsE.Tests.Domain" />
+  </ItemGroup>
 </Project>
