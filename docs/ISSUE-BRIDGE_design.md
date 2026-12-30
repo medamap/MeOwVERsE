@@ -15,6 +15,42 @@
 - `src/KittenKitten/Vcs/` に Vcs 部品が既にある：チケットの作業ブランチと PR／MR のリンク（VcsLink）、操作ごとの boss 承認（VcsApproval）、動詞は `vcs branch|list|approve|push|create|status|merge`。これは「自前のワーカーの成果を PR／MR にする」ための部品で、今回の橋（外部エージェントへ Issue で仕事を渡す）とは向きが逆。土台（CLI アダプタ、ホスト種別 Github／Gitlab）は再利用する。
 - 未起票キューにあった **EXTREF-1**（チケットへ外部 Issue 参照を複数貼り、番号から検索できるようにする。2026-12-06 に CSC
 ...[truncated 5124 chars]
+## 3. 橋渡しの仕様
+
+> 注記: この節（§3）の本文は、当初コミット `87a1850` の時点で `...[truncated 5124 chars]` という切り詰めマークとともに登録されていた（MCT-0076 の実装時にファイルが切られた）。以下は MCT-0079 で復旧・追記した要約であり、正本は各チケットの指示書（`docs/instructions/ISSUE-BRIDGE-1_instruction.md`／`ISSUE-BRIDGE-2_instruction.md`／`ISSUE-BRIDGE-3_instruction.md`）とワーカー報告にある。
+
+### 3-1 外部参照（external_refs）
+
+`kk ref add <ticket> --service github|gitlab --repo <owner/name> --number <n> --url <url> --role bridge_issue|reference` でチケットへ外部 Issue 参照を貼り、`kk ref list <ticket>` と `kk ref find --service <s> --repo <r> --number <n>` で引き当て、`kk show <ticket>` の `external_refs` 配列に現れる。同一 (service, repository, number, role) の二重登録は冪等。URL と番号の不整合は検査しない。列構成は ISSUE-BRIDGE-1 の指示書（スキーマ v29 の追加型移行）を参照。
+
+### 3-2 `kk issue publish`（ISSUE-BRIDGE-2／ISSUE-BRIDGE-4）
+
+`kk issue publish <ticket> --host github|gitlab --repo <owner/name> [--assign <user>]` は、チケットを Issue として外部エージェントへ引き渡す。kk チケットが正本であり、発行はチケットの状態を変えない。
+
+- タイトル: チケットのタイトル。
+- 本文: 指示書ファイルの内容＋末尾の機械可読マーカー `<!-- kk: ticket=<ticket-id> project=<project-id> -->`。
+- 発行: `gh issue create`（github）／`glab issue create`（gitlab）。kk はトークンを持たず、ホスト CLI のログイン状態へ委譲する（全体オプション `--github-cli`／`--gitlab-cli` で差し替え可能）。
+- 登録: 発行が成功したあとだけ `external_refs` へ role=bridge_issue で登録する（番号・URL は CLI の出力から取る）。
+- 冪等: 同じ host・repository の bridge_issue 参照が既にあれば、新規発行せず既存を返す（`already_published: true`）。
+- 失敗: ホスト CLI が失敗したら Issue を作らず参照も登録せず、理由を添えて非ゼロで終わる（中途半端な記録を残さない）。
+
+#### 3-2-1 橋用タイトル／本文の上書きファイル（ISSUE-BRIDGE-4）
+
+publish は、橋専用の上書きファイルを任意で読む。**指示書ファイルそのものは変更しない**（上書きは別ファイルで持つ。指示書は家の作業指示としてそのまま残す）。
+
+- 置き場所: 指示書ファイルと同じディレクトリで、指示書ファイル名へ `.issue.md` を付けたファイル（指示書が `Instructions/FOO_instruction.md` なら `Instructions/FOO_instruction.issue.md`）。互換のため、指示書ファイル名そのものに `.issue.md` を付けた `FOO_instruction.md.issue.md` も上書きファイルとして扱う（両方が存在するときは、拡張子を外した側の名前が優先）。
+- 形式: 最初の非空行が Issue のタイトル（先頭の `# ` は取り除く）。残り全体が Issue の本文。
+- 振舞い:
+  - 上書きファイルが**無い**とき: 従来どおり（タイトル＝チケット名、本文＝指示書ファイルの内容）。既存の使い方は一切変わらない。
+  - 上書きファイルが**ある**とき: タイトルと本文は上書きファイルから取る。**本文の出所だけが変わり、末尾のマーカーの付け方は従来どおり**（マーカーは引き続き本文の末尾に付く）。
+  - 上書きファイルのタイトル行が空のとき: 理由つきの1行エラーで失敗し、Issue も external_refs の記録も残さない。
+
+実装: `src/KittenKitten/Vcs/Domain/IssueBridge.cs` の `IssueBridgeOverride`（置き場の探索と形式の解析）、`src/KittenKitten/Vcs/Application/IssueBridgeService.cs`（上書きがあるときだけタイトルと本文を差し替える）。
+
+### 3-3 `kk issue sync`（ISSUE-BRIDGE-3）
+
+`kk issue sync <ticket>`（および `kk issue sync --all`）は、ホスト側の Issue と PR／MR の状態を読み戻して staging（`MewMew/Staging/<ticket>/issue-sync.json` と `issue-sync-log.jsonl`）へ書く。橋状態の判定は §4 の対応表による。sync は Issue を読む側であり、タイトル／本文の生成には関与しない。
+
 ## 4. 橋状態の対応表
 
 `kk issue sync` が staging（`MewMew/Staging/<ticket>/issue-sync.json`）に書く橋状態は、ホスト側の状態を次の表で決める。判定は**上から順に**評価し、最初に該当した行が勝つ。
