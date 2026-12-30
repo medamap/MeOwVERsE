@@ -41,8 +41,17 @@ public sealed class IssueBridgeService(ITicketRepository tickets, IExternalRefSt
             string.Equals(reference.Repository, normalized, StringComparison.Ordinal));
         if (existing is not null) return new(existing, true);
         var instruction = ReadInstruction(ticket);
-        var body = IssueBridgeMarker.Body(instruction, id, ProjectId);
-        var published = await publisher.PublishAsync(new(host, normalized, ticket.Title, body, assignee,
+        var title = ticket.Title;
+        var body = instruction.Content;
+        var overridePath = IssueBridgeOverride.Find(instruction.Path);
+        if (overridePath is not null)
+        {
+            var over = IssueBridgeOverride.Parse(File.ReadAllText(overridePath), overridePath);
+            title = over.Title;
+            body = over.Body;
+        }
+        var published = await publisher.PublishAsync(new(host, normalized, title,
+            IssueBridgeMarker.Body(body, id, ProjectId), assignee,
             string.IsNullOrWhiteSpace(WorkingDirectory) ? null : WorkingDirectory), cancellationToken);
         // The registration happens only after the host confirmed the Issue: a failed publication
         // leaves no record behind.
@@ -52,7 +61,7 @@ public sealed class IssueBridgeService(ITicketRepository tickets, IExternalRefSt
     }
 
     /// <summary>The ticket's instruction, read from the file the ticket points at.</summary>
-    private string ReadInstruction(Ticket ticket)
+    private InstructionFile ReadInstruction(Ticket ticket)
     {
         var reference = ticket.InstructionRef;
         if (string.IsNullOrWhiteSpace(reference))
@@ -60,6 +69,9 @@ public sealed class IssueBridgeService(ITicketRepository tickets, IExternalRefSt
         var path = Path.GetFullPath(reference, InstructionRoot);
         if (!File.Exists(path))
             throw new InvalidOperationException($"Ticket instruction '{reference}' was not found under '{InstructionRoot}'.");
-        return File.ReadAllText(path);
+        return new(path, File.ReadAllText(path));
     }
+
+    /// <summary>The instruction file: where it is and what it says.</summary>
+    private sealed record InstructionFile(string Path, string Content);
 }
