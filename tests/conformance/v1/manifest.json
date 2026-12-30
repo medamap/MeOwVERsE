@@ -1,0 +1,68 @@
+{
+  "conformance_version": "1.8.3",
+  "fixture_set": "tower-conformance",
+  "spec_refs": [
+    "TOWER_spec.md",
+    "TOWER_domain_design.md"
+  ],
+  "notes": [
+    "The manifest pins the digest of every fixture file. The harness verifies these digests in --self-test mode.",
+    "A change to a fixture file is a specification change. See docs/tower/conformance.md."
+  ],
+  "files": [
+    {
+      "name": "entries.canonical.json",
+      "fixture_id": "entries.canonical",
+      "sha256": "9bea7bf173541f1740582d885d774a5710af6663a72d78aa230728aa5535db14",
+      "cases": 33
+    },
+    {
+      "name": "push.golden.json",
+      "fixture_id": "push.golden",
+      "sha256": "29ff545c463b70ccf6fd66d2696e2b369f3ab942874358049576aeec48fb87af",
+      "cases": 32
+    },
+    {
+      "name": "pull.golden.json",
+      "fixture_id": "pull.golden",
+      "sha256": "36a05f749e95519f715ef7ad2f4b7dbf844ecdb5adf001e3f38fb8c7d6af338b",
+      "cases": 8
+    },
+    {
+      "name": "queue.golden.json",
+      "fixture_id": "queue.golden",
+      "sha256": "f8fd3fc84bc5c4c2d56c4c87e44980002d9be2a10c19fe46669aab875ac24aa6",
+      "cases": 7
+    },
+    {
+      "name": "dequeue.golden.json",
+      "fixture_id": "dequeue.golden",
+      "sha256": "67c8bd75e232571ba53b2459c506a7aade5566ed99eb0723861a791a84ef36ce",
+      "cases": 8
+    },
+    {
+      "name": "rules.cases.json",
+      "fixture_id": "rules.cases",
+      "sha256": "e18c5babea38b8541e902de71e73a9c4a13c2ffcf6afc3432825e037bc4cd39c",
+      "cases": 24
+    },
+    {
+      "name": "lease.golden.json",
+      "fixture_id": "lease.golden",
+      "sha256": "54e2dee8915770e7b9dc6b1f3362d8d31463964d3abe1e41de8ea112a45f8b2f",
+      "cases": 11
+    },
+    {
+      "name": "front.golden.json",
+      "fixture_id": "front.golden",
+      "sha256": "f9fd2360757a90564556abec361c23e673e66b619ef7296cb737865a38d22232",
+      "cases": 26
+    },
+    {
+      "name": "front.levels.golden.json",
+      "fixture_id": "front.levels.golden",
+      "sha256": "1c21409698c7216056e4c7fbccabcb32438d7202c0e07a92105faa5d72265bfc",
+      "cases": 76
+    }
+  ]
+}

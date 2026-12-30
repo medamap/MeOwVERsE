@@ -1,0 +1,49 @@
+# The rules of the document root of the domain (the Sakura deployment of the tower).
+#
+# The document root is ~/www/cscp.meowverse.poppo.farm and it holds nothing of the tower: the
+# application tree lives at /home/cyancobra6/apps/meowverse/ and the SQLite database lives under
+# that tree, outside the web root. The rules of this file make the document root a one purpose
+# door:
+#
+#   1. a request that is not an existing file is handed over to index.php, which is the shim of
+#      the front controller of the tower,
+#   2. a request for a SQLite file is refused, whatever its path is. The database is outside the
+#      web root already, so the rule is defence in depth: it holds even when the database is
+#      copied into the document root by mistake.
+#
+# The rules are the ones the shared host of Sakura runs: Apache with mod_rewrite.
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # The Authorization header does not reach PHP on this host (Apache consumes it before the
+    # handler runs), so the tower would see every request as unauthenticated. Copy the header
+    # into an environment variable of the name PHP turns into the header. The rule runs before
+    # the hand-over to the shim, in the same request.
+    RewriteCond %{HTTP:Authorization} ^(.+)$
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+
+    # The database is outside the web root. The rule below is the second wall of the two: it
+    # refuses every request for a SQLite file, whatever its path is, so that a mistake in the
+    # layout cannot expose the ledger of the tower.
+    RewriteRule (?i)\.(sqlite|sqlite3|db)(-(wal|shm|journal))?$ - [F,L]
+
+    # Every request that does not address an existing file of the document root is handed over to
+    # the shim. The shim hands the request over to the front controller of the tower.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# The same refusal without mod_rewrite: a request for a SQLite file is refused by the
+# authorization of the file itself. The rule is inside a test of the module, so a host without
+# mod_rewrite keeps the refusals it can make.
+<IfModule !mod_rewrite.c>
+    <FilesMatch "(?i)\.(sqlite|sqlite3|db)(-(wal|shm|journal))?$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+# The index of the directory is never served: the shim answers every path.
+DirectoryIndex index.php
+Options -Indexes

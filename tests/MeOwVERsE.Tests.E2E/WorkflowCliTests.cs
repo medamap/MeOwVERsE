@@ -1179,7 +1179,10 @@ public sealed partial class WorkflowCliTests : IDisposable
         if (prompt is not null) args.AddRange(["--prompt", prompt]);
         Ok("worker", args.ToArray());
         var actual = File.ReadAllText(capture);
-        var original = prompt ?? "instruction.md";
+        // CORRECT-1 D-3: the entrance opens with the ticket's instruction reference; an
+        // explicit prompt follows as its own "# Operator instruction" section.
+        var original = prompt is null ? "instruction.md"
+            : "instruction.md\n\n# Operator instruction\n" + prompt;
         // The staging area rides in its own section at the end of the prompt.
         var tail = StagingTail(id);
         Assert.StartsWith(original, actual);
@@ -1238,12 +1241,13 @@ public sealed partial class WorkflowCliTests : IDisposable
         var actual = File.ReadAllText(capture);
         // The staging area rides in its own section at the end of the prompt.
         var tail = StagingTail(id);
-        Assert.StartsWith("original prompt", actual);
+        const string head = "instruction.md\n\n# Operator instruction\noriginal prompt";
+        Assert.StartsWith(head, actual);
         Assert.EndsWith(tail, actual);
-        if (language is null) Assert.Equal("original prompt" + tail, actual);
+        if (language is null) Assert.Equal(head + tail, actual);
         else
         {
-            Assert.StartsWith("original prompt\n\n# User-facing language\n", actual);
+            Assert.StartsWith(head + "\n\n# User-facing language\n", actual);
             Assert.Contains("User-facing language: ja (set manually).", actual);
             Assert.Contains("Write user-facing texts, including report summaries and progress notes, in ja.", actual);
         }

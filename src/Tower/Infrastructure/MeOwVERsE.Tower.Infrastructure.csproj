@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MeOwVERsE.Tower.Infrastructure</AssemblyName>
+    <RootNamespace>MeOwVERsE.Tower.Infrastructure</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Domain/MeOwVERsE.Tower.Domain.csproj" />
+    <ProjectReference Include="../Application/MeOwVERsE.Tower.Application.csproj" />
+  </ItemGroup>
+</Project>

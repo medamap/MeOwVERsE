@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using MeOwVERsE.Cli.Infrastructure;
 using MeOwVERsE.KittenKitten.Core.Infrastructure;
@@ -24,6 +25,9 @@ using MeOwVERsE.KittenKitten.Verification.Application;
 using MeOwVERsE.KittenKitten.Verification.Domain;
 using MeOwVERsE.KittenKitten.Judgment.Application;
 using MeOwVERsE.KittenKitten.Judgment.Domain;
+using MeOwVERsE.KittenKitten.Tower.Application;
+using MeOwVERsE.KittenKitten.Tower.Domain;
+using MeOwVERsE.KittenKitten.Tower.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using static MeOwVERsE.KittenKitten.Registry.Application.TicketCommandService;
@@ -81,10 +85,12 @@ public static class Program
             string prefix = "KKT-";
             string gitCli = "git", githubCli = "gh", gitlabCli = "glab";
             string fakeScript = Path.Combine(AppContext.BaseDirectory, "fake-cli", "fake-cli.sh"), fakeScenario = "success";
+            string? towerUrl = Environment.GetEnvironmentVariable("MEOWVERSE_TOWER_URL");
+            string towerRepository = Environment.GetEnvironmentVariable("MEOWVERSE_TOWER_REPOSITORY") ?? "cscp";
             for (var i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--json") continue;
-                if (args[i] is "--project" or "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli")
+                if (args[i] is "--project" or "--registry-db" or "--db" or "--actor" or "--workspace" or "--mew-mew" or "--fake-script" or "--fake-scenario" or "--git-cli" or "--github-cli" or "--gitlab-cli" or "--tower-url" or "--tower-repository")
                 {
                     var option = args[i];
                     if (++i == args.Length || args[i].StartsWith("--")) throw new ArgumentException($"{option} requires a value.");
@@ -101,12 +107,14 @@ public static class Program
                         case "--mew-mew": mewMew = args[i]; break;
                         case "--fake-script": fakeScript = args[i]; break;
                         case "--fake-scenario": fakeScenario = args[i]; break;
+                        case "--tower-url": towerUrl = args[i]; break;
+                        case "--tower-repository": towerRepository = args[i]; break;
                     }
                 }
                 else remaining.Add(args[i]);
             }
             if (remaining.FirstOrDefault() == "kk") remaining.RemoveAt(0);
-            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "version", "--help", "-h"];
+            string[] commandNames = ["progress", "snapshot", "anchor", "doctor", "probe", "prompt", "actor", "participant", "project", "milestone", "wizard", "delegation", "rollback", "vcs", "ref", "issue", "register", "register-batch", "relation", "assign", "list", "show", "ready", "hold", "unhold", "cancel", "force-grant", "force", "transition", "spawn", "resume", "interrupt", "execution", "report", "review", "verdict", "correct", "accept", "document", "archive", "context", "handoff", "handoff-confirm", "handoff-status", "tower", "version", "--help", "-h"];
             if (remaining.Count > 0 && !commandNames.Contains(remaining[0]))
                 throw new ArgumentException($"Unknown command: {remaining[0]}");
             void Emit(object value) => output.WriteLine(JsonSerializer.Serialize(value, json ? Json : new(Json) { WriteIndented = true }));
@@ -116,7 +124,9 @@ public static class Program
             ConsoleApp.LogError = message => failure = message;
             if (remaining.SequenceEqual(new[] { "version" }))
             {
-                Emit(new { version = "0.1.0" });
+                var informational = typeof(Program).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+                Emit(new { version = informational.Split('+')[0] });
                 return 0;
             }
             // Help is available before project/actor setup.
@@ -217,6 +227,9 @@ public static class Program
             mewMew = Path.GetFullPath(mewMew ?? ".mewmew", workspace);
             services.AddAgentDispatchSqlite(connection, new FakeCliInvocation(Path.GetFullPath(fakeScript), fakeScenario))
                 .AddArchiveSqlite(connection, mewMew);
+            // The client state of the tower is a store of its own under the MewMew folder, so the kk
+            // schema stays untouched.
+            services.AddTowerClient(mewMew);
             services.AddSingleton(new WorkflowPaths(workspace, mewMew, Path.GetFullPath(help ? ":memory:" : db!) + "\n" + workspace));
             services.AddConsultSqlite(connection, workspace, mewMew);
             if (projectCommand || help)
@@ -469,6 +482,79 @@ public static class Program
                 Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Status, actor, workspace)));
             app.Add("vcs merge", async ([Argument] string link, string? auth = null) =>
                 Emit(await vcs.Value.ExecuteAsync(Guid.Parse(link), VcsOperation.Merge, actor, workspace, auth)));
+
+            // The client of a tower: the node side of the push and the pull (spec chapter 7).
+            // The client state (the watermark, the entries held for sending and the refusals of
+            // the tower) lives in a store of its own under the MewMew folder, so the kk schema
+            // stays untouched.
+            var towerClient = Deferred<TowerClientService>();
+            var towerReplica = Deferred<ITowerClientStore>();
+            object TowerState()
+            {
+                var state = towerClient.Value.State(towerRepository);
+                return new
+                {
+                    repository = state.Repository,
+                    watermark = state.Watermark,
+                    held = state.Held.Select(held => new
+                    {
+                        id = held.Id, held.Kind, held.TicketId, held.Sha256, held.CreatedAt
+                    }).ToArray(),
+                    rejections = state.Rejections.Select(rejection => new
+                    {
+                        id = rejection.Id, rejection.Reason, rejection.Detail, rejection.RejectedAt
+                    }).ToArray(),
+                    replica = towerReplica.Value.Replica(towerRepository).Select(entry => new
+                    {
+                        id = entry.Id, entry.Watermark, entry.Kind, entry.TicketId, entry.Sha256
+                    }).ToArray()
+                };
+            }
+            TowerConnection Tower() => new(
+                towerUrl ?? throw new ArgumentException("--tower-url or MEOWVERSE_TOWER_URL is required."),
+                towerRepository,
+                TowerClientService.ReadToken());
+            app.Add("tower push", async () =>
+            {
+                var outcomes = await towerClient.Value.PushAsync(Tower());
+                Emit(new
+                {
+                    repository = towerRepository,
+                    results = outcomes.Select(outcome => new
+                    {
+                        id = outcome.Id, outcome.Status, outcome.Watermark, outcome.Reason, outcome.Detail
+                    }).ToArray(),
+                    state = TowerState()
+                });
+            });
+            app.Add("tower pull", async () =>
+            {
+                var applied = await towerClient.Value.PullAsync(Tower(), (entry, _) =>
+                {
+                    // The local replica of a node keeps the entries the tower holds. The replica is
+                    // the sidecar store itself: an applied entry is remembered there, so that the
+                    // node can show what it has taken.
+                    towerReplica.Value.Apply(towerRepository, entry);
+                    return Task.CompletedTask;
+                });
+                Emit(new
+                {
+                    repository = towerRepository,
+                    applied = applied.Select(entry => new { entry.Id, entry.Kind, entry.Watermark }).ToArray(),
+                    state = TowerState()
+                });
+            });
+            app.Add("tower hold", ([Argument] string kind, string payload, string? ticketId = null) =>
+            {
+                // Holds an entry for sending without pushing it. The payload is a JSON object.
+                using var document = JsonDocument.Parse(payload);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException("The payload of an entry must be a JSON object.");
+                var entry = towerClient.Value.Create(towerRepository, kind, document.RootElement, ticketId,
+                    actorName);
+                Emit(new { entry = new { entry.Id, entry.Kind, entry.TicketId, entry.Sha256 }, state = TowerState() });
+            });
+            app.Add("tower state", () => Emit(TowerState()));
             app.Add("context", async () => Emit(await Resolve<ContextService>().RegenerateAsync()));
             app.Add("context gc", (int keep = 5, double minAgeHours = 24, bool dryRun = false) =>
                 Emit(Resolve<ContextGcService>().Prune(actor, keep, minAgeHours, dryRun)));
@@ -548,15 +634,17 @@ public static class Program
                     verdicts = Resolve<IVerdictLedger>().GetByTicket(ticket.Id),
                     // The instruction written with a rejection: its state tells the operator
                     // whether a correction is still waiting for the next execution.
-                    verdict_prompts = Resolve<IVerdictPromptStore>().GetByTicket(ticket.Id).Select(p => new
+                    verdict_prompts = Resolve<ICorrectionStore>().GetByTicket(ticket.Id).Select(p => new
                     {
-                        verdict_id = p.VerdictId.ToString("D"),
-                        state = VerdictPrompt.Token(p.State),
+                        verdict_id = (p.VerdictId ?? p.CorrectionId).ToString("D"),
+                        state = Correction.Token(p.State),
                         delivered_session_id = p.DeliveredSessionId,
                         prompt = p.Prompt
                     }),
+                    corrections = CorrectionCounts(Resolve<ICorrectionStore>(), ticket.Id),
                     events = Resolve<ITicketEventStore>().GetAll().Where(e => e.TicketId == ticket.Id),
                     vcs_links = Resolve<VcsService>().List(ticket.Id),
+                    external_refs = Resolve<IExternalRefStore>().GetByTicket(ticket.Id).Select(ExternalRefView).ToArray(),
                     force_operations = Resolve<IForceOperationStore>().GetAll().Where(o => o.TicketId == ticket.Id)
                 });
             });
@@ -569,7 +657,13 @@ public static class Program
             app.Add("unhold", ([Argument] string id) => EmitTicket(Value(ticketing.Value.Unhold(new(id), actor, "Unhold"))));
             app.Add("transition", ([Argument] string id, string to, string reason, string? session = null) =>
                 EmitTicket(commands.Value.Transition(new(id), Parse<TicketStatus>(to), actor, reason, session)));
-            app.Add("cancel", ([Argument] string id, string reason) => EmitTicket(commands.Value.Cancel(new(id), actor, reason)));
+            var workflowForCancel = Deferred<WorkflowCommands>();
+            app.Add("cancel", ([Argument] string id, string reason) =>
+            {
+                var cancelled = commands.Value.Cancel(new(id), actor, reason);
+                workflowForCancel.Value.ClosePendingCorrections(new(id));
+                EmitTicket(cancelled);
+            });
             app.Add("force-grant", (string reason) => Emit(commands.Value.Grant(actor, reason)));
             app.Add("force", ([Argument] string id, string to, string reason, string auth) =>
                 EmitTicket(commands.Value.Force(new(id), Parse<TicketStatus>(to), actor, auth, reason, workspace)));
@@ -600,6 +694,104 @@ public static class Program
                 if (result is not ("accept" or "reject" or "fail")) throw new ArgumentException("Result must be accept, reject or fail.");
                 Emit(workflow.Value.Verdict(new(id), actor, Parse<VerdictDecision>(result), reason, model, session,
                     reasonCode, reasonLocation, reverses is null ? null : Guid.Parse(reverses), prompt, promptFile));
+            });
+            app.Add("correct", ([Argument] string id, string? prompt = null, string? promptFile = null, string? supersedes = null) =>
+            {
+                var result = workflow.Value.Correct(new(id), actor, prompt, promptFile, supersedes);
+                if (result.EscalationWarning)
+                    error.WriteLine("warning: this ticket already has two or more delivered corrections; treat another correction as an escalation signal (ask why, or change the lane) rather than a routine steer.");
+                Emit(CorrectionView(result.Correction));
+            });
+            app.Add("correct list", ([Argument] string id) =>
+            {
+                var ticket = Required(id);
+                Emit(Resolve<ICorrectionStore>().GetByTicket(ticket.Id).Select(CorrectionView).ToArray());
+            });
+            // The bridge to the external Issues (ISSUE-BRIDGE-1). The ticket stays the source of
+            // truth: a reference is a mirror, never a driver of the ticket's state.
+            var externalRefs = Deferred<IExternalRefStore>();
+            app.Add("ref add", ([Argument] string id, string service, string repo, int number,
+                string url, string role) =>
+            {
+                var ticket = Required(id);
+                var reference = new ExternalRef(Guid.NewGuid(), ticket.Id,
+                    Parse<VcsHost>(service.Replace("-", "_")), repo, number, url,
+                    Parse<ExternalRefRole>(role.Replace("-", "_")), actor, Resolve<IClock>().UtcNow);
+                Emit(ExternalRefView(externalRefs.Value.Register(reference)));
+            });
+            app.Add("ref list", ([Argument] string id) =>
+            {
+                var ticket = Required(id);
+                Emit(externalRefs.Value.GetByTicket(ticket.Id).Select(ExternalRefView).ToArray());
+            });
+            app.Add("ref find", (string service, string repo, int number) =>
+            {
+                var host = Parse<VcsHost>(service.Replace("-", "_"));
+                // The number alone does not name a ticket: every ticket that carries a
+                // reference to that Issue is reported.
+                Emit(externalRefs.Value.FindTickets(host, repo, number).Select(ticket => new
+                {
+                    ticket = TicketView(repository.Value.Get(ticket)!),
+                    references = externalRefs.Value.GetByTicket(ticket).Select(ExternalRefView).ToArray()
+                }).ToArray());
+            });
+            // The bridge that hands a ticket over to an external agent (ISSUE-BRIDGE-2). The
+            // published Issue is a mirror: the kk ticket stays the source of truth and its state
+            // never changes because of it.
+            var issueBridge = Deferred<IssueBridgeService>();
+            // The project the marker names: the root marker is the canonical identity, the named
+            // project comes next, and the ticket prefix is the last resort so the marker always
+            // carries something.
+            string BridgeProjectId() =>
+                ProjectRootIdentity.ProjectIdOf(workspace!) ?? projectId ?? prefix.TrimEnd('-');
+            app.Add("issue publish", async ([Argument] string id, string host, string repo, string? assign = null) =>
+            {
+                var ticket = Required(id);
+                var bridge = issueBridge.Value;
+                bridge.InstructionRoot = mewMew;
+                bridge.ProjectId = BridgeProjectId();
+                bridge.WorkingDirectory = workspace!;
+                var outcome = await bridge.PublishAsync(ticket.Id, Parse<VcsHost>(host.Replace("-", "_")), repo,
+                    assign, actor);
+                Emit(new
+                {
+                    ticket_id = ticket.Id.Value,
+                    service = ExternalRefTokens.ServiceToken(outcome.Reference.Service),
+                    repository = outcome.Reference.Repository,
+                    number = outcome.Reference.Number,
+                    url = outcome.Reference.Url,
+                    role = ExternalRefTokens.RoleToken(outcome.Reference.Role),
+                    ref_id = outcome.Reference.RefId.ToString("D"),
+                    registered_by = outcome.Reference.RegisteredBy.Value,
+                    created_at = outcome.Reference.CreatedAt,
+                    already_published = outcome.AlreadyPublished
+                });
+            });
+            // The bridge that reads the host side back (ISSUE-BRIDGE-3). The sync writes the two
+            // staging files and nothing else: the kk ticket's state is never changed, the verdict
+            // and the acceptance stay with the person in charge.
+            var issueSync = Deferred<IssueSyncService>();
+            app.Add("issue sync", async ([Argument] string id) =>
+            {
+                var ticket = Required(id);
+                var sync = issueSync.Value;
+                sync.StagingRoot = Path.Combine(workspace!, "MewMew", "Staging");
+                sync.WorkingDirectory = workspace!;
+                var outcome = await sync.SyncAsync(ticket.Id);
+                // The result is reported either way: a failure carries its reason.
+                if (!outcome.Ok) Environment.ExitCode = 1;
+                Emit(IssueSyncView(outcome));
+            });
+            app.Add("issue sync --all", async () =>
+            {
+                var sync = issueSync.Value;
+                sync.StagingRoot = Path.Combine(workspace!, "MewMew", "Staging");
+                sync.WorkingDirectory = workspace!;
+                // One broken ticket does not stop the round: every outcome is reported, and the
+                // failure of a ticket is recorded with its reason in that ticket's log line.
+                var outcomes = await sync.SyncAllAsync();
+                if (outcomes.Any(outcome => !outcome.Ok)) Environment.ExitCode = 1;
+                Emit(outcomes.Select(IssueSyncView).ToArray());
             });
             app.Add("accept", ([Argument] string id, string reason = "Boss final acceptance", string? session = null, string? auth = null) =>
                 Emit(workflow.Value.Accept(new(id), actor, reason, session ?? Guid.NewGuid().ToString("D"), auth)));
@@ -637,8 +829,12 @@ public static class Program
                     "Participant slots: register --implementer <participant-id> --auditor <participant-id> stores the implementer and auditor participant slots on the created ticket; assign <ticket-id> --implementer <participant-id> --auditor <participant-id> --clear-implementer --clear-auditor updates only the named slots and clears the others. Both fail explicitly for an unregistered participant or an unknown ticket. The slots are separate from --assignee, which stays an actor.\n" +
                     "Relations: relation add|remove <from> <to> --kind blocks|requires-info|relates; for blocks, from is blocked by to; requires-info and relates retain the from -> to direction.\n" +
                     "Verdict prompt: verdict <ticket-id> --result reject --reason <text> --model <model> --session <session> [--reason-code <code>] [--reason-location <path>] [--prompt <text> | --prompt-file <path>] stores the correction instruction with the rejection; the next spawn or resume of the ticket delivers it. Only a reject accepts a prompt, the two forms are mutually exclusive, and a blank or unreadable prompt is an argument error.\n" +
+                    "Corrections: correct <ticket-id> (--prompt <text> | --prompt-file <path>) [--supersedes <correction-id>] registers a correction instruction outside a verdict, while the ticket is in progress, processed, in review, rejected, interrupted or on hold; only the ticket's auditor, a top-level auditor or the boss may register one, and registering when two or more corrections were already delivered prints an escalation warning without blocking. correct list <ticket-id> shows the ticket's corrections in registration order, and show includes their pending/delivered/superseded counts.\n" +
+                    "External references: ref add <ticket-id> --service github|gitlab --repo <owner/name> --number <n> --url <url> --role bridge_issue|reference attaches an external Issue reference to the ticket; the registered values are kept as they were given and the URL and the number are not checked against each other. Registering the same (service, repository, number, role) twice on the same ticket is idempotent: the reference that is already there is returned. ref list <ticket-id> shows the ticket's references in registration order, ref find --service <service> --repo <owner/name> --number <n> shows the tickets that carry a reference to that Issue, and show includes the ticket's external_refs. The ticket stays the source of truth: a reference never changes the ticket's state.\n" +
+                    "Issue bridge: issue publish <ticket-id> --host github|gitlab --repo <owner/name> [--assign <user>] publishes the ticket's instruction as an Issue on the host. The body is the instruction followed by the machine-readable marker <!-- kk: ticket=<ticket-id> project=<project-id> -->, and the title is the ticket's title. When an override file sits next to the instruction (the instruction's file name with .issue.md appended, so FOO_instruction.md is overridden by FOO_instruction.issue.md), its first non-empty line becomes the Issue's title (a leading '# ' is removed) and the rest of the file becomes the body; the machine-readable marker is appended the same way as before. An override without a title line is refused: the command ends with a non-zero exit code and the reason, and no Issue and no reference are left behind. The publication uses gh issue create (github) or glab issue create (gitlab); kk holds no token, so the access is delegated to the login state of that CLI, whose executable is replaceable through the global --github-cli / --gitlab-cli options. A successful publication registers an external reference with the role bridge_issue, which then shows up in ref list and in show. The publication is idempotent: when the ticket already carries a bridge_issue reference on the same host and repository, nothing is published, the reference that is already there is returned and already_published is true. When the CLI fails, no Issue is created, no reference is registered and the command ends with a non-zero exit code and the reason.\n" +
+                    "Issue sync: issue sync <ticket-id> reads the state of the Issue and of the pull／merge requests tied to it back from the host (gh issue view / gh pr list, or the glab equivalents) and writes two files into the ticket's staging area: MewMew/Staging/<ticket-id>/issue-sync.json (the latest snapshot: the moment of the read, the state of the Issue, the pull／merge requests and the bridge state) and MewMew/Staging/<ticket-id>/issue-sync-log.jsonl (one appended line per sync). The bridge state is one of unpublished, published, working, in-review, delivered, returned or detached: a merged pull／merge request is delivered before the state of the Issue is looked at, a closed Issue detaches the bridge, an open Issue without a pull／merge request is published, a draft pull／merge request is working, an open one that is not a draft is in-review and a closed one is returned. issue sync --all syncs every ticket that carries a bridge_issue reference; one failing ticket does not stop the round, and its failure is recorded with its reason in its own log line. The sync writes the staging files and nothing else: the ticket's state is never changed, and the verdict and the acceptance stay with the person in charge.\n" +
                     "Archive: archive <ticket-id> --action <token> --files <paths> [--summary <text>] stores the files as a zip archive for the ticket; the summary defaults to the ticket title and the participant slots are frozen at build time. archive list [--ticket <ticket-id>] [--participant <participant-id>] [--summary <substring>] searches the archive index; the participant filter matches either frozen slot and the summary filter is a case-insensitive substring match. archive restore <archive-id> and archive preserve <archive-id> restore or preserve the stored zip.\n" +
-                    "Anchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
+                    "Tower client: --tower-url <url> (or MEOWVERSE_TOWER_URL), --tower-repository <name> (or MEOWVERSE_TOWER_REPOSITORY; default cscp); the actor token is read from the environment variable MEOWVERSE_TOWER_TOKEN and is never written to disk. tower hold <kind> <payload-json> [--ticket <id>] creates an entry and holds it for sending; tower push sends the held entries (an entry is marked as sent only when the tower takes it, a refused entry stays held with its reason); tower pull fetches the entries after the stored watermark and applies them into the local replica (the watermark moves only after the entries are applied); tower state shows the watermark, the held entries, the refusals and the replica. The client state lives in <MewMew>/tower-client.db, outside the kk schema.\nAnchor: anchor init|checkpoint --actor <registered-actor>; stores local checkpoints in <workspace>/.mewmew-anchor.\nContext: context (regenerate); context gc [--keep 5] [--min-age-hours 24] [--dry-run] (explicit generation cleanup).\nGlobal options: --registry-db <installed-app-db> (or MEOWVERSE_REGISTRY_DB; default $HOME/.local/share/meowverse/installation.db), --db <path> (or MEOWVERSE_DB), --project <id> (resolve through registry), --actor <actor-id>, --json\nWorkflow options: --workspace <dir> (or MEOWVERSE_WORKSPACE; fallback cwd), --mew-mew <dir> (or MEOWVERSE_MEW_MEW; fallback .mewmew under workspace), --fake-script <path>, --fake-scenario <name>\nProject discovery: missing paths use the nearest ancestor (including cwd) containing a .mewmew directory, up to the filesystem root: DB .mewmew/project.db, workspace project root, MewMew MewMew/ under root. Resolution: explicit --db / MEOWVERSE_DB → nearest root marker .meowverse/project.json via registry (or local .mewmew discovery without registry) → --project <id> via registry → guidance error when a registry is given. Registry project commands use the registry DB ahead of root markers; explicit --db / MEOWVERSE_DB still wins.\nProject: project init --plan <json> [--existing] | --resume <id>; project approve <presentation> --result <text> --decision approve; project show|present|resume <id>; project list; project switch <id> (legacy/informational only; selected means last switched project); project mark --project-id <id> [--root <dir>] [--force]. project language [<code>|--detect|--clear-override] uses the root-resolved project DB and accepts any active registered non-system actor. project wind [calm|breeze|gout] and project outbox [<path>|off] also use the root-resolved project DB; outbox changes require an active human boss and relative paths resolve against the workspace. Other project commands use the installation DB (--registry-db or --db). Use --existing to initialize an existing checkout while preserving its history and origin.\nDelegation: delegation grant --operations acceptance,force,push,merge,rollback --reason <text> [--milestone <id>] [--expires <datetime>]; delegation list; delegation revoke <id>; force/accept/vcs push/vcs merge --auth <delegation-id>. Money operations are excluded. Rollback: check out the milestone branch with a clean tree, then rollback <milestone> --target <ancestor> --auth <id> --what <failure> --why <cause> --avoidance <prevention>. Requires rollback and force scopes, records high importance memory before Git, restores the milestone tree in a new commit and compensates tickets to ready. Failed or pending rollback requires inspection of Git and event history before retry.\nParticipant: participant register <id> --name <display-name> --kind <human|persona|agent|external>  [--affiliation <text>] [--notes <text>]; participant list; participant show <id>; participant bind <id> --actor-id <actor-id>; participant unbind <id> --actor-id <actor-id>. Registration is idempotent: an already registered id keeps the stored participant unchanged. Binding fails explicitly for an unregistered participant or actor. The bound actor id uses --actor-id because --actor is the global acting-actor option.\nVCS options: --git-cli <path>, --github-cli <path>, --gitlab-cli <path>; vcs branch <ticket> --host github|gitlab --branch <name> --base-branch <name>; vcs approve <link> --operation push|merge --reason <text>; vcs push|merge <link> --auth <id>; vcs create <link> --title <text> [--body <text>]; vcs status <link>; vcs list <ticket>";
                 if (json) Emit(new { help = text }); else output.WriteLine(text);
             }
             if (Environment.ExitCode == 0 && capture.Exception is null && (before is not null || initialOutboxExport))
@@ -721,6 +917,50 @@ public static class Program
         }
         throw new ArgumentException($"Unknown {typeof(T).Name}: {name}");
     }
+
+    private static object CorrectionView(Correction correction) => new
+    {
+        correction_id = correction.CorrectionId.ToString("D"),
+        ticket_id = correction.TicketId.Value,
+        source = Correction.SourceToken(correction.Source),
+        verdict_id = correction.VerdictId?.ToString("D"),
+        author = correction.Author,
+        session = correction.Session,
+        state = Correction.Token(correction.State),
+        superseded_by = correction.SupersededBy?.ToString("D"),
+        delivered_session_id = correction.DeliveredSessionId,
+        prompt = correction.Prompt,
+        created_at = correction.CreatedAt
+    };
+
+    private static object CorrectionCounts(ICorrectionStore store, TicketId id)
+    {
+        var counts = store.CountByState(id);
+        return new { pending = counts.Pending, delivered = counts.Delivered, superseded = counts.Superseded };
+    }
+
+    private static object ExternalRefView(ExternalRef reference) => new
+    {
+        ref_id = reference.RefId.ToString("D"),
+        ticket_id = reference.TicketId.Value,
+        service = ExternalRefTokens.ServiceToken(reference.Service),
+        repository = reference.Repository,
+        number = reference.Number,
+        url = reference.Url,
+        role = ExternalRefTokens.RoleToken(reference.Role),
+        registered_by = reference.RegisteredBy.Value,
+        created_at = reference.CreatedAt
+    };
+
+    private static object IssueSyncView(IssueSyncOutcome outcome) => new
+    {
+        ticket_id = outcome.TicketId.Value,
+        ok = outcome.Ok,
+        bridge_state = outcome.BridgeState is null ? null : IssueBridgeStateTokens.Token(outcome.BridgeState.Value),
+        reason = outcome.Reason,
+        snapshot_path = outcome.SnapshotPath,
+        log_path = outcome.LogPath
+    };
 
     private static object TicketView(Ticket t) => new
     {

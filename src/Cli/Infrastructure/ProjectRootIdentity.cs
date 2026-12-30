@@ -31,6 +31,13 @@ public static class ProjectRootIdentity
         return null;
     }
 
+    /// <summary>The project id the root marker of a directory names, or null when there is none.</summary>
+    public static string? ProjectIdOf(string root)
+    {
+        var path = MarkerPath(root);
+        return File.Exists(path) ? Read(path) : null;
+    }
+
     public static string Write(string root, string projectId, bool force = false)
     {
         if (!Guid.TryParse(projectId, out var id) || id == Guid.Empty)

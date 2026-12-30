@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MeOwVERsE.Tower.Presentation</AssemblyName>
+    <RootNamespace>MeOwVERsE.Tower.Presentation</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Domain/MeOwVERsE.Tower.Domain.csproj" />
+    <ProjectReference Include="../Application/MeOwVERsE.Tower.Application.csproj" />
+  </ItemGroup>
+  <!-- The themes of the front (MCT-0029, TOWER-6-THEME). The themes are discovered from the
+       directory of the themes at the runtime, so the style sheets travel with the assembly. -->
+  <ItemGroup>
+    <Content Include="Front/Themes/*.css" CopyToOutputDirectory="PreserveNewest"
+             Link="Themes/%(Filename)%(Extension)" />
+    <Content Include="Front/Themes/themes.json" CopyToOutputDirectory="PreserveNewest"
+             Link="Themes/themes.json" />
+  </ItemGroup>
+</Project>
